@@ -1,0 +1,9 @@
+name = "TredioModel"
+defaultTargets = ["TredioModel", "model"]
+
+[[lean_lib]]
+name = "TredioModel"
+
+[[lean_exe]]
+name = "model"
+root = "Main"

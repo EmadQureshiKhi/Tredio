@@ -1,0 +1,61 @@
+/-
+The perps loss order at settlement (`instructions/perps.rs`, `close`): the position's margin goes
+to the pool first; a positive equity pays the fee and then the trader, the trader first when the
+pool cannot pay both, and the pool never pays more than it holds. Funding: the receiving side is
+credited at most what the paying side is charged.
+-/
+namespace TredioModel.Perps
+
+structure Settled where
+  pool : Nat
+  payout : Nat
+  fee : Nat
+  shortfall : Nat
+  deriving Repr
+
+/-- `equity` is `none` when it is zero or negative (the pool keeps the margin, nothing is paid). -/
+def settle (pool margin : Nat) (equity : Option Nat) (fee : Nat) : Settled :=
+  let cash := pool + margin
+  match equity with
+  | none => { pool := cash, payout := 0, fee := 0, shortfall := 0 }
+  | some eq =>
+    let feeCharged := min fee eq
+    let wanted := eq - feeCharged
+    let payout := min wanted cash
+    let fee' := min feeCharged (cash - payout)
+    { pool := cash - payout - fee', payout, fee := fee', shortfall := wanted - payout }
+
+/-- Value is conserved: what the pool held plus the margin equals what is left, paid out and charged. -/
+theorem settle_conserves (pool margin fee : Nat) (equity : Option Nat) :
+    let r := settle pool margin equity fee
+    r.pool + r.payout + r.fee = pool + margin := by
+  unfold settle
+  cases equity <;> simp only [Nat.min_def] <;> (repeat' split) <;> omega
+
+/-- The trader is never paid more than its equity, nor more than the pool can pay. -/
+theorem payout_bounded (pool margin fee eq : Nat) :
+    let r := settle pool margin (some eq) fee
+    r.payout ≤ eq ∧ r.payout ≤ pool + margin := by
+  unfold settle
+  simp only [Nat.min_def]
+  repeat' split
+  all_goals omega
+
+/-- A shortfall is exactly what the trader was owed and the pool could not pay; it arises only when the pool is emptied. -/
+theorem shortfall_only_when_empty (pool margin fee eq : Nat) :
+    let r := settle pool margin (some eq) fee
+    r.shortfall > 0 → r.pool = 0 := by
+  unfold settle
+  simp only [Nat.min_def]
+  repeat' split
+  all_goals omega
+
+/-- Funding over an interval: the larger side pays `per` per contract (rounded up at the source);
+each contract of the smaller side receives `per * payers / receivers`, rounded down. -/
+def received (per payers receivers : Nat) : Nat := per * payers / receivers * receivers
+
+theorem funding_received_le_paid (per payers receivers : Nat) : received per payers receivers ≤ per * payers := by
+  unfold received
+  exact Nat.div_mul_le_self (per * payers) receivers
+
+end TredioModel.Perps
