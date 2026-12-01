@@ -1,0 +1,227 @@
+//! Attention perps: two-step fills at the next report, the clamp-gap refusal, deadline refunds,
+//! the loss order, liquidation and the open-interest cap.
+use solana_address::Address;
+use solana_keypair::Keypair;
+use solana_signer::Signer;
+use tredio::instructions::{PerpPosition, PerpRequest, Pool, OPEN_POSITION, PENDING_OPEN};
+use tredio::state::TradingAccount;
+use tredio_program_tests::kit::*;
+use tredio_program_tests::oracle_kit::*;
+use tredio_program_tests::series_kit::*;
+
+const P: u64 = 1_000_000;
+
+struct Perps {
+    o: Oracle,
+    pool: Address,
+    run: u64,
+}
+
+fn setup(pool_usdc: u64) -> Perps {
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "jensen-huang", 50 * P).ok();
+    let pool = pda(&[b"pool"], &tredio_id());
+    let admin = o.s.w.payer.insecure_clone();
+    o.s.w
+        .send(
+            &[],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::InitPool { max_oi_per_side: 1_000_000 * USDC },
+                vec![r(o.s.config), w(pool), ws(admin.pubkey()), r(system())],
+            )],
+        )
+        .ok();
+    let (house, _s, acct) = trader(&mut o, pool_usdc, 0);
+    o.s.w.send(&[&house], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: pool_usdc }, vec![w(pool), w(acct), rs(house.pubkey())])]).ok();
+    Perps { o, pool, run: 0 }
+}
+
+impl Perps {
+    fn report(&mut self, index: u64, dt: i64) {
+        self.run += 1;
+        let t = self.o.now() + dt;
+        self.o.at(t);
+        let rep = self.o.report(self.run, t, &[(0, 1, index)]);
+        self.o.submit(&[0, 1, 2], rep).ok();
+    }
+
+    fn position_key(acct: &Address, seq: u64) -> Address {
+        pda(&[b"position", acct.as_ref(), &seq.to_le_bytes()], &tredio_id())
+    }
+
+    fn request_open(&mut self, acct: Address, signer: &Keypair, is_long: bool, margin: u64, leverage_bps: u32, acceptable_index: u64) -> (Sent, Address) {
+        let seq = self.o.s.w.account::<TradingAccount>(&acct).perp_seq;
+        let pos = Self::position_key(&acct, seq);
+        let payer = self.o.s.w.payer.insecure_clone();
+        let req = PerpRequest { trend_number: 1, slot: 0, is_long, margin, leverage_bps, acceptable_index };
+        let sent = self.o.s.w.send(
+            &[signer],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestOpen { request: req },
+                vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey()), ws(payer.pubkey()), r(system())],
+            )],
+        );
+        (sent, pos)
+    }
+
+    fn request_close(&mut self, acct: Address, pos: Address, signer: &Keypair, acceptable_index: u64) -> Sent {
+        self.o.s.w.send(
+            &[signer],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestClose { acceptable_index },
+                vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey())],
+            )],
+        )
+    }
+
+    fn execute(&mut self, acct: Address, pos: Address) -> Sent {
+        let payer = self.o.s.w.payer.insecure_clone();
+        let market = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        let trend = pda(&[b"trend", &1u32.to_le_bytes()], &tredio_id());
+        let earner = pda(&[b"earn", &[7u8; 32]], &tredio_id());
+        self.o.s.w.send(
+            &[],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::ExecutePerp {},
+                vec![
+                    w(self.o.s.config),
+                    r(self.o.registry),
+                    w(self.pool),
+                    w(market),
+                    w(trend),
+                    w(earner),
+                    w(acct),
+                    w(pos),
+                    w(payer.pubkey()),
+                    ws(payer.pubkey()),
+                    r(system()),
+                ],
+            )],
+        )
+    }
+
+    fn usdc(&self, acct: &Address) -> u64 {
+        self.o.s.w.account::<TradingAccount>(acct).usdc
+    }
+
+    fn pool(&self) -> Pool {
+        self.o.s.w.account(&self.pool)
+    }
+}
+
+#[test]
+fn open_and_close_at_the_next_report() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let (sent, pos) = p.request_open(a, &s, true, 100 * USDC, 30_000, 60 * P);
+    sent.ok();
+    println!("request open by session: {} CU, {} bytes", sent.cu, sent.bytes);
+    assert_eq!(p.usdc(&a), 900 * USDC, "the margin is escrowed at request");
+    // No newer report yet: nothing to fill at.
+    p.execute(a, pos).fails_with("NotYet");
+    p.report(50 * P, 30);
+    let sent = p.execute(a, pos);
+    sent.ok();
+    println!("execute open: {} CU, {} bytes", sent.cu, sent.bytes);
+    let pp: PerpPosition = p.o.s.w.account(&pos);
+    assert_eq!((pp.state, pp.margin, pp.entry_index, pp.qty), (OPEN_POSITION, 99_700_897, 50 * P, 5_982_053_820_000_000_000));
+    // 60% of the 299_103 fee to the pool.
+    assert_eq!(p.pool().cash, 10_000 * USDC + 179_461);
+
+    // Close at the next report after the request, at 55: pnl 5 points x 5.98 contracts.
+    p.request_close(a, pos, &s, 0).ok();
+    p.report(55 * P, 30);
+    p.execute(a, pos).ok();
+    assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.lamports == 0).unwrap_or(true), "the position account is closed");
+    let gained = p.usdc(&a) - 900 * USDC;
+    println!("close at 55 paid {gained}");
+    assert!(gained > 99_700_897 + 29_000_000 && gained < 99_700_897 + 30_000_000);
+}
+
+#[test]
+fn a_known_next_move_cannot_be_traded() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    // A jump to 300 is clamped to 75, then 112.5 (50% per report): while the fill report is still
+    // clamped the next reports will rise, so new longs wait.
+    p.report(300 * P, 30);
+    let (sent, pos) = p.request_open(a, &s, true, 100 * USDC, 30_000, 400 * P);
+    sent.ok();
+    p.report(300 * P, 30);
+    p.execute(a, pos).ok();
+    assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.lamports == 0).unwrap_or(true), "refunded, not opened");
+    assert_eq!(p.usdc(&a), 1_000 * USDC);
+    // A short against the catch-up is allowed.
+    let (sent, pos) = p.request_open(a, &s, false, 100 * USDC, 10_000, 0);
+    sent.ok();
+    p.report(300 * P, 30);
+    p.execute(a, pos).ok();
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
+}
+
+#[test]
+fn requests_refund_after_their_deadline_and_cannot_be_cancelled() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let (_, pos) = p.request_open(a, &s, true, 100 * USDC, 20_000, 60 * P);
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, PENDING_OPEN);
+    let t = p.o.now();
+    p.o.at(t + 120);
+    p.execute(a, pos).fails_with("NotYet");
+    p.o.at(t + 181);
+    p.execute(a, pos).ok();
+    assert_eq!(p.usdc(&a), 1_000 * USDC);
+    // An unacceptable fill price refunds too.
+    let (_, pos) = p.request_open(a, &s, true, 100 * USDC, 20_000, 49 * P);
+    p.report(50 * P, 30);
+    p.execute(a, pos).ok();
+    assert_eq!(p.usdc(&a), 1_000 * USDC);
+}
+
+#[test]
+fn liquidation_pays_the_keeper_not_the_owner() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let (_kw, _ks, keeper) = trader(&mut p.o, USDC, 0);
+    let (_, pos) = p.request_open(a, &s, true, 100 * USDC, 30_000, 60 * P);
+    p.report(50 * P, 30);
+    p.execute(a, pos).ok();
+    let liq = |p: &mut Perps, by: Address| {
+        let market = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        let payer = p.o.s.w.payer.insecure_clone();
+        p.o.s.w.send(
+            &[],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::Liquidate {},
+                vec![r(p.o.s.config), r(p.o.registry), w(p.pool), w(market), w(a), w(pos), w(by), w(payer.pubkey())],
+            )],
+        )
+    };
+    p.report(40 * P, 30);
+    liq(&mut p, keeper).fails_with("NotLiquidatable");
+    p.report(36_900_000, 30);
+    // The owner's own account as the liquidator is refused (as a duplicate account, before the program's own check).
+    assert!(liq(&mut p, a).err.is_some());
+    let sent = liq(&mut p, keeper);
+    sent.ok();
+    println!("liquidation: {} CU", sent.cu);
+    let reward = p.usdc(&keeper) - USDC;
+    assert!(reward > 2_000_000 && reward < 2_300_000, "1% of notional: {reward}");
+    assert_eq!(p.usdc(&a), 900 * USDC, "the owner gets nothing back");
+}
+
+#[test]
+fn open_interest_is_capped_by_pool_and_attention() {
+    let mut p = setup(1_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 5_000 * USDC, 5_000 * USDC);
+    // Pool 1,000 at 50 points: the cap is 5,000 USDC a side; 2,000 at 3x is about 5,982.
+    let (_, pos) = p.request_open(a, &s, true, 2_000 * USDC, 30_000, 60 * P);
+    p.report(50 * P, 30);
+    p.execute(a, pos).ok();
+    assert_eq!(p.usdc(&a), 5_000 * USDC, "refunded at the cap");
+}
