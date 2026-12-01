@@ -1,0 +1,36 @@
+{
+  "name": "tredio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Trade the world's attention on Solana: an oracle of independent signers scores trends from 0 to 100 on chain, and people trade that index on Tredio's own programs (Up/Down series on an order book, attention perps, trend coins), with sessions enforced on chain and fees paid by a sponsor.",
+  "author": "Emad Qureshi",
+  "license": "MIT",
+  "packageManager": "pnpm@10.7.0",
+  "engines": {
+    "node": ">=22",
+    "bun": ">=1.3"
+  },
+  "scripts": {
+    "build:programs": "cd programs && for p in tredio tredio-faucet; do (cd $p && NO_DNA=1 cargo-build-sbf --tools-version v1.57 --sbf-out-dir ../target/deploy) || exit 1; done",
+    "test:programs": "cd programs/tests && cargo test --release",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "pnpm -r --if-present lint",
+    "dev": "bun scripts/dev.ts",
+    "verify": "bun scripts/verify.ts",
+    "audit:index": "bun scripts/audit-index.ts",
+    "security": "bun scripts/security.ts"
+  },
+  "devDependencies": {
+    "@noble/curves": "2.2.0",
+    "@noble/hashes": "2.0.1",
+    "@solana-program/system": "0.16.0",
+    "@solana-program/token": "0.18.0",
+    "@solana/kit": "8.6.0",
+    "@tredio/autopilot": "workspace:*",
+    "@tredio/mcp": "workspace:*",
+    "@tredio/sdk": "workspace:*",
+    "@types/bun": "1.3.1",
+    "typescript": "5.9.3"
+  }
+}
