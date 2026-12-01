@@ -1,0 +1,606 @@
+//! The order book: price-time priority over ticks of 0.001 USDC (1 to 999) in lots of 0.001 token,
+//! one market account per series holding the Up book, the Down book and the makers' seats.
+//!
+//! Takers settle against their own trading account and position in the same instruction; makers'
+//! proceeds land in their seat inside the market, so a fill never needs the maker's accounts and
+//! no crank is needed to trade. Anyone may later move a seat's balance back to its owner.
+//!
+//! Every fill is at the maker's tick; the taker pays a fee on filled USDC only. Orders a session
+//! key places are anchored: they may not fill more than 0.10 USDC away from the attention-implied
+//! value. A sweep that stops at the fill cap never leaves its remainder resting across the book.
+//!
+//! The market is a keypair account (too large for a program to create), recorded in its series.
+use anchor_lang::prelude::*;
+
+use crate::error::TredioError;
+use crate::instructions::series::{init_position, Position, Series, OPEN};
+use crate::math::fair_up_usdc;
+use crate::registry::{Registry, STATUS_RETIRED};
+use crate::state::{action, pause, Config, TradingAccount};
+
+pub const SEATS: usize = 128;
+pub const DEPTH: usize = 128;
+pub const TICK: u64 = 1_000;
+pub const MIN_TICK: u16 = 1;
+pub const MAX_TICK: u16 = 999;
+pub const LOT: u64 = 1_000;
+pub const ONE_USDC: u64 = 1_000_000;
+pub const MAX_DEVIATION: u64 = 100_000;
+pub const MAX_FILLS: u8 = 40;
+pub const BPS: u64 = 10_000;
+
+pub const SIDE_UP: u8 = 0;
+pub const SIDE_DOWN: u8 = 1;
+pub const BUY: u8 = 0;
+pub const SELL: u8 = 1;
+pub const GTC: u8 = 0;
+pub const POST_ONLY: u8 = 1;
+pub const IOC: u8 = 2;
+
+#[zero_copy]
+#[repr(C)]
+#[derive(Default, Debug)]
+pub struct Seat {
+    /// The trading account this seat belongs to; default when free.
+    pub owner: Pubkey,
+    pub usdc: u64,
+    pub up: u64,
+    pub down: u64,
+    /// Resting orders of this seat.
+    pub orders: u32,
+    pub _pad: u32,
+}
+
+#[zero_copy]
+#[repr(C)]
+#[derive(Default, Debug)]
+pub struct Order {
+    pub size: u64,
+    pub seq: u64,
+    pub tick: u16,
+    pub seat: u16,
+    pub _pad: [u8; 4],
+}
+
+#[account(zero_copy)]
+#[repr(C)]
+pub struct Market {
+    pub series: u64,
+    pub rent_payer: Pubkey,
+    /// Taker fees not yet swept to the protocol.
+    pub fees: u64,
+    pub volume_usdc: u64,
+    pub trades: u64,
+    pub seq: u64,
+    /// Orders in each book: 0 Up bids, 1 Up asks, 2 Down bids, 3 Down asks.
+    pub len: [u16; 4],
+    pub last_tick: [u16; 2],
+    pub _pad: [u8; 4],
+    pub seats: [Seat; SEATS],
+    /// Bids ascend by tick and asks descend, so the best order is always last; equal ticks keep
+    /// time priority (the oldest nearest the end).
+    pub books: [[Order; DEPTH]; 4],
+}
+
+fn side_bal(p: &mut Position, side: u8) -> &mut u64 {
+    if side == SIDE_UP {
+        &mut p.up
+    } else {
+        &mut p.down
+    }
+}
+
+pub fn cost(size: u64, tick: u16) -> Result<u64> {
+    (size / LOT).checked_mul(tick as u64).ok_or_else(|| error!(TredioError::Overflow))
+}
+
+pub fn fee_on(usdc: u64, bps: u16) -> Result<u64> {
+    Ok(u64::try_from((usdc as u128).checked_mul(bps as u128).ok_or(TredioError::Overflow)? / BPS as u128).map_err(|_| TredioError::Overflow)?)
+}
+
+/// The worst tick an anchored order may fill at: a buy pays at most fair + 0.10 (rounded down to a
+/// tick), a sell gets at least fair - 0.10 (rounded up); a requested tick can only tighten it.
+pub fn anchored_limit(dir: u8, fair: u64, requested: u16) -> u16 {
+    if dir == BUY {
+        let t = ((fair + MAX_DEVIATION) / TICK).min(MAX_TICK as u64) as u16;
+        t.min(requested)
+    } else {
+        let t = (fair.saturating_sub(MAX_DEVIATION).div_ceil(TICK) as u16).max(MIN_TICK);
+        t.max(requested)
+    }
+}
+
+fn crosses(dir: u8, best: u16, limit: u16) -> bool {
+    if dir == BUY {
+        best <= limit
+    } else {
+        best >= limit
+    }
+}
+
+impl Market {
+    fn book_of(side: u8, bids: bool) -> usize {
+        side as usize * 2 + if bids { 0 } else { 1 }
+    }
+
+    fn best(&self, b: usize) -> Option<Order> {
+        let n = self.len[b] as usize;
+        (n > 0).then(|| self.books[b][n - 1])
+    }
+
+    fn seat_of(&self, owner: &Pubkey) -> Option<usize> {
+        self.seats.iter().position(|s| s.owner == *owner)
+    }
+
+    fn take_seat(&mut self, owner: &Pubkey) -> Result<usize> {
+        if let Some(i) = self.seat_of(owner) {
+            return Ok(i);
+        }
+        let i = self.seats.iter().position(|s| s.owner == Pubkey::default()).ok_or(TredioError::BookFull)?;
+        self.seats[i].owner = *owner;
+        Ok(i)
+    }
+
+    /// Returns an order's lock to its seat: a bid's USDC, an ask's tokens.
+    fn refund_to_seat(&mut self, b: usize, o: &Order) -> Result<()> {
+        let s = &mut self.seats[o.seat as usize];
+        if b % 2 == 0 {
+            s.usdc = s.usdc.checked_add(cost(o.size, o.tick)?).ok_or(TredioError::Overflow)?;
+        } else if b < 2 {
+            s.up = s.up.checked_add(o.size).ok_or(TredioError::Overflow)?;
+        } else {
+            s.down = s.down.checked_add(o.size).ok_or(TredioError::Overflow)?;
+        }
+        s.orders = s.orders.saturating_sub(1);
+        Ok(())
+    }
+
+    fn remove(&mut self, b: usize, at: usize) {
+        let n = self.len[b] as usize;
+        self.books[b].copy_within(at + 1..n, at);
+        self.len[b] -= 1;
+    }
+
+    fn insert(&mut self, b: usize, o: Order) -> Result<()> {
+        let n = self.len[b] as usize;
+        require!(n < DEPTH, TredioError::BookFull);
+        let bids = b % 2 == 0;
+        let mut at = n;
+        while at > 0 {
+            let x = &self.books[b][at - 1];
+            let worse_or_equal = if bids { x.tick >= o.tick } else { x.tick <= o.tick };
+            if !worse_or_equal {
+                break;
+            }
+            at -= 1;
+        }
+        self.books[b].copy_within(at..n, at + 1);
+        self.books[b][at] = o;
+        self.len[b] += 1;
+        Ok(())
+    }
+}
+
+#[event]
+pub struct MarketListed {
+    pub series: u64,
+    pub market: Pubkey,
+}
+
+#[event]
+pub struct Trade {
+    pub series: u64,
+    pub side: u8,
+    pub taker_dir: u8,
+    pub maker_seq: u64,
+    pub maker: Pubkey,
+    pub taker: Pubkey,
+    pub tick: u16,
+    pub size: u64,
+    pub usdc: u64,
+    pub fee: u64,
+}
+
+#[event]
+pub struct OrderPlaced {
+    pub series: u64,
+    pub side: u8,
+    pub dir: u8,
+    pub seq: u64,
+    pub owner: Pubkey,
+    pub tick: u16,
+    pub size: u64,
+}
+
+#[event]
+pub struct OrderCancelled {
+    pub series: u64,
+    pub side: u8,
+    pub dir: u8,
+    pub seq: u64,
+    pub owner: Pubkey,
+    pub remaining: u64,
+}
+
+#[event]
+pub struct OrderSkipped {
+    pub series: u64,
+    pub owner: Pubkey,
+    /// 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed.
+    pub reason: u8,
+    pub unfilled: u64,
+}
+
+#[event]
+pub struct SeatCollected {
+    pub series: u64,
+    pub owner: Pubkey,
+    pub usdc: u64,
+    pub up: u64,
+    pub down: u64,
+}
+
+#[event]
+pub struct FeesSwept {
+    pub series: u64,
+    pub amount: u64,
+}
+
+#[derive(Accounts)]
+pub struct InitMarket<'info> {
+    #[account(mut, seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    /// Created in the same transaction by a System `createAccount`, claimed here once.
+    #[account(zero)]
+    pub market: AccountLoader<'info, Market>,
+    pub payer: Signer<'info>,
+}
+
+/// Anyone (the keeper) gives an open series its market.
+pub fn init_market(ctx: Context<InitMarket>) -> Result<()> {
+    let s = &mut ctx.accounts.series;
+    require!(s.market == Pubkey::default(), TredioError::MarketExists);
+    require!(s.outcome == OPEN, TredioError::SeriesClosed);
+    s.market = ctx.accounts.market.key();
+    let mut m = ctx.accounts.market.load_init()?;
+    m.series = s.id;
+    m.rent_payer = ctx.accounts.payer.key();
+    emit!(MarketListed { series: s.id, market: s.market });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct Place<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(init_if_needed, payer = payer, space = 8 + Position::INIT_SPACE, seeds = [b"pos", account.key().as_ref(), series.id.to_le_bytes().as_ref()], bump)]
+    pub position: Box<Account<'info, Position>>,
+    pub signer: Signer<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct OrderArgs {
+    pub side: u8,
+    pub dir: u8,
+    pub tick: u16,
+    pub size: u64,
+    pub tif: u8,
+    pub max_fills: u8,
+}
+
+/// Places an order: fills what crosses (up to `max_fills`), then rests the rest unless IOC.
+pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
+    require!(ctx.accounts.config.paused & pause::BOOK == 0, TredioError::Paused);
+    require!(o.side <= SIDE_DOWN && o.dir <= SELL && o.tif <= IOC, TredioError::BadOrder);
+    require!((MIN_TICK..=MAX_TICK).contains(&o.tick), TredioError::BadOrder);
+    require!(o.size > 0 && o.size % LOT == 0, TredioError::BadOrder);
+    require!(o.max_fills >= 1 && o.max_fills <= MAX_FILLS, TredioError::BadOrder);
+    let now = Clock::get()?.unix_timestamp;
+    let series = &ctx.accounts.series;
+    require!(series.outcome == OPEN && now < series.expiry, TredioError::SeriesClosed);
+    let fee_bps = ctx.accounts.config.taker_fee_bps;
+    let signer = ctx.accounts.signer.key();
+    let account_key = ctx.accounts.account.key();
+
+    // Session orders are anchored to the attention-implied value of an index that is fresh and
+    // not retired.
+    let mut limit = o.tick;
+    if ctx.accounts.account.is_session(&signer) {
+        let r = ctx.accounts.registry.load()?;
+        let t = r.slot_of(series.slot, series.trend_number)?;
+        require!(t.status != STATUS_RETIRED && t.is_fresh(r.params.staleness_limit, now), TredioError::IndexStale);
+        let up = u64::try_from(fair_up_usdc(t.index, series.opening_index, (series.expiry - now) as u64)?).map_err(|_| TredioError::Overflow)?;
+        let fair = if o.side == SIDE_UP { up } else { ONE_USDC - up };
+        limit = anchored_limit(o.dir, fair, o.tick);
+    }
+
+    let mut m = ctx.accounts.market.load_mut()?;
+    let maker_book = Market::book_of(o.side, o.dir == SELL);
+    let crossing = m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit));
+    if o.tif == POST_ONLY && crossing {
+        emit!(OrderSkipped { series: series.id, owner: account_key, reason: 1, unfilled: o.size });
+        return Ok(());
+    }
+
+    let (mut filled, mut usdc_total, mut fee_total, mut fills) = (0u64, 0u64, 0u64, 0u8);
+    while filled < o.size && fills < o.max_fills {
+        let Some(best) = m.best(maker_book) else { break };
+        if !crosses(o.dir, best.tick, limit) {
+            break;
+        }
+        let at = m.len[maker_book] as usize - 1;
+        if m.seats[best.seat as usize].owner == account_key {
+            // Self-trade prevention: the resting order is cancelled, its lock goes to the seat.
+            m.refund_to_seat(maker_book, &best)?;
+            m.remove(maker_book, at);
+            emit!(OrderCancelled { series: series.id, side: o.side, dir: 1 - o.dir, seq: best.seq, owner: account_key, remaining: best.size });
+            continue;
+        }
+        let q = best.size.min(o.size - filled);
+        let usdc = cost(q, best.tick)?;
+        let fee = fee_on(usdc, fee_bps)?;
+        let maker = m.seats[best.seat as usize].owner;
+        {
+            let seat = &mut m.seats[best.seat as usize];
+            if o.dir == BUY {
+                seat.usdc = seat.usdc.checked_add(usdc).ok_or(TredioError::Overflow)?;
+            } else if o.side == SIDE_UP {
+                seat.up = seat.up.checked_add(q).ok_or(TredioError::Overflow)?;
+            } else {
+                seat.down = seat.down.checked_add(q).ok_or(TredioError::Overflow)?;
+            }
+        }
+        if q == best.size {
+            m.seats[best.seat as usize].orders = m.seats[best.seat as usize].orders.saturating_sub(1);
+            m.remove(maker_book, at);
+        } else {
+            m.books[maker_book][at].size -= q;
+        }
+        filled += q;
+        usdc_total = usdc_total.checked_add(usdc).ok_or(TredioError::Overflow)?;
+        fee_total = fee_total.checked_add(fee).ok_or(TredioError::Overflow)?;
+        fills += 1;
+        m.fees = m.fees.checked_add(fee).ok_or(TredioError::Overflow)?;
+        m.volume_usdc = m.volume_usdc.saturating_add(usdc);
+        m.trades += 1;
+        m.last_tick[o.side as usize] = best.tick;
+        emit!(Trade { series: series.id, side: o.side, taker_dir: o.dir, maker_seq: best.seq, maker, taker: account_key, tick: best.tick, size: q, usdc, fee });
+    }
+
+    // The taker settles against its own account and position.
+    let a = &mut ctx.accounts.account;
+    let p = &mut ctx.accounts.position;
+    init_position(p, account_key, series.id, ctx.bumps.position, ctx.accounts.payer.key());
+    let mut outflow = 0u64;
+    if o.dir == BUY {
+        let paid = usdc_total.checked_add(fee_total).ok_or(TredioError::Overflow)?;
+        a.debit(paid)?;
+        outflow = paid;
+        let b = side_bal(p, o.side);
+        *b = b.checked_add(filled).ok_or(TredioError::Overflow)?;
+    } else {
+        let b = side_bal(p, o.side);
+        *b = b.checked_sub(filled).ok_or(TredioError::InsufficientTokens)?;
+        a.credit(usdc_total - fee_total)?;
+    }
+
+    let left = o.size - filled;
+    if left > 0 && o.tif != IOC {
+        if m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit)) {
+            // The fill cap stopped the sweep: resting now would cross the book, so the rest is dropped.
+            emit!(OrderSkipped { series: series.id, owner: account_key, reason: 2, unfilled: left });
+        } else {
+            if o.dir == BUY {
+                let lock = cost(left, limit)?;
+                a.debit(lock)?;
+                outflow = outflow.checked_add(lock).ok_or(TredioError::Overflow)?;
+            } else {
+                let b = side_bal(p, o.side);
+                *b = b.checked_sub(left).ok_or(TredioError::InsufficientTokens)?;
+            }
+            let seat = m.take_seat(&account_key)?;
+            m.seats[seat].orders += 1;
+            m.seq += 1;
+            let seq = m.seq;
+            m.insert(Market::book_of(o.side, o.dir == BUY), Order { size: left, seq, tick: limit, seat: seat as u16, _pad: [0; 4] })?;
+            emit!(OrderPlaced { series: series.id, side: o.side, dir: o.dir, seq, owner: account_key, tick: limit, size: left });
+        }
+    }
+    a.authorize(&signer, action::PLACE_ORDER, outflow, now)
+}
+
+#[derive(Accounts)]
+pub struct Cancel<'info> {
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(mut, seeds = [b"pos", account.key().as_ref(), series.id.to_le_bytes().as_ref()], bump = position.bump)]
+    pub position: Box<Account<'info, Position>>,
+    pub signer: Signer<'info>,
+}
+
+/// Cancels the caller's resting order `seq`; its lock returns to the account or position.
+/// Allowed after expiry too.
+pub fn cancel(ctx: Context<Cancel>, side: u8, dir: u8, seq: u64) -> Result<()> {
+    require!(side <= SIDE_DOWN && dir <= SELL, TredioError::BadOrder);
+    let now = Clock::get()?.unix_timestamp;
+    let account_key = ctx.accounts.account.key();
+    ctx.accounts.account.authorize(&ctx.accounts.signer.key(), action::CANCEL_ORDER, 0, now)?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    let b = Market::book_of(side, dir == BUY);
+    let n = m.len[b] as usize;
+    let at = m.books[b][..n].iter().position(|x| x.seq == seq).ok_or(TredioError::UnknownOrder)?;
+    let o = m.books[b][at];
+    require!(m.seats[o.seat as usize].owner == account_key, TredioError::NotAuthorized);
+    m.remove(b, at);
+    m.seats[o.seat as usize].orders = m.seats[o.seat as usize].orders.saturating_sub(1);
+    if dir == BUY {
+        ctx.accounts.account.credit(cost(o.size, o.tick)?)?;
+    } else {
+        let p = &mut ctx.accounts.position;
+        let bal = if side == SIDE_UP { &mut p.up } else { &mut p.down };
+        *bal = bal.checked_add(o.size).ok_or(TredioError::Overflow)?;
+    }
+    emit!(OrderCancelled { series: ctx.accounts.series.id, side, dir, seq, owner: account_key, remaining: o.size });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct Collect<'info> {
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(init_if_needed, payer = payer, space = 8 + Position::INIT_SPACE, seeds = [b"pos", account.key().as_ref(), series.id.to_le_bytes().as_ref()], bump)]
+    pub position: Box<Account<'info, Position>>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Anyone moves a seat's balances back to its owner's account and position; an empty seat with no
+/// resting orders is freed for another maker.
+pub fn collect(ctx: Context<Collect>) -> Result<()> {
+    let account_key = ctx.accounts.account.key();
+    let mut m = ctx.accounts.market.load_mut()?;
+    let i = m.seat_of(&account_key).ok_or(TredioError::UnknownOrder)?;
+    let (usdc, up, down, orders) = {
+        let s = &mut m.seats[i];
+        let v = (s.usdc, s.up, s.down, s.orders);
+        s.usdc = 0;
+        s.up = 0;
+        s.down = 0;
+        v
+    };
+    if orders == 0 {
+        m.seats[i].owner = Pubkey::default();
+    }
+    ctx.accounts.account.credit(usdc)?;
+    let p = &mut ctx.accounts.position;
+    init_position(p, account_key, ctx.accounts.series.id, ctx.bumps.position, ctx.accounts.payer.key());
+    p.up = p.up.checked_add(up).ok_or(TredioError::Overflow)?;
+    p.down = p.down.checked_add(down).ok_or(TredioError::Overflow)?;
+    emit!(SeatCollected { series: ctx.accounts.series.id, owner: account_key, usdc, up, down });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct MarketUpkeep<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+}
+
+/// After expiry anyone cancels up to `max` resting orders (oldest-best first); locks go to seats.
+pub fn cancel_expired(ctx: Context<MarketUpkeep>, max: u8) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    require!(now >= ctx.accounts.series.expiry, TredioError::NotExpired);
+    let mut m = ctx.accounts.market.load_mut()?;
+    let mut left = max.min(60);
+    for b in [1usize, 3, 0, 2] {
+        while left > 0 {
+            let Some(o) = m.best(b) else { break };
+            let at = m.len[b] as usize - 1;
+            let owner = m.seats[o.seat as usize].owner;
+            m.refund_to_seat(b, &o)?;
+            m.remove(b, at);
+            emit!(OrderCancelled { series: m.series, side: (b / 2) as u8, dir: if b % 2 == 0 { BUY } else { SELL }, seq: o.seq, owner, remaining: o.size });
+            left -= 1;
+        }
+    }
+    Ok(())
+}
+
+/// Anyone moves a market's taker fees to the protocol's fee balance.
+pub fn sweep_fees(ctx: Context<MarketUpkeep>) -> Result<()> {
+    let mut m = ctx.accounts.market.load_mut()?;
+    let amount = m.fees;
+    m.fees = 0;
+    let c = &mut ctx.accounts.config;
+    c.fees = c.fees.checked_add(amount).ok_or(TredioError::Overflow)?;
+    emit!(FeesSwept { series: m.series, amount });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchored_limits_match_the_vectors() {
+        assert_eq!(anchored_limit(BUY, 500_000, MAX_TICK), 600);
+        assert_eq!(anchored_limit(BUY, 500_000, 580), 580);
+        assert_eq!(anchored_limit(SELL, 500_000, MIN_TICK), 400);
+        assert_eq!(anchored_limit(SELL, 500_500, MIN_TICK), 401);
+        assert_eq!(anchored_limit(SELL, 50_000, MIN_TICK), MIN_TICK);
+        assert_eq!(anchored_limit(BUY, 950_000, MAX_TICK), MAX_TICK);
+    }
+
+    #[test]
+    fn costs_and_fees() {
+        assert_eq!(cost(10_000, 500).unwrap(), 5_000);
+        assert_eq!(fee_on(5_000, 30).unwrap(), 15);
+        assert_eq!(fee_on(333, 30).unwrap(), 0);
+    }
+
+    #[test]
+    fn layout() {
+        assert_eq!(std::mem::size_of::<Market>(), 88 + 128 * 64 + 4 * 128 * 24);
+    }
+}
+
+#[derive(Accounts)]
+pub struct CloseMarket<'info> {
+    #[account(mut, seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+    /// CHECK: receives the market's rent; must be whoever paid it (checked against the market).
+    #[account(mut)]
+    pub rent_payer: UncheckedAccount<'info>,
+}
+
+#[event]
+pub struct MarketClosed {
+    pub series: u64,
+    pub market: Pubkey,
+}
+
+/// Anyone closes an expired market once its books are empty, every seat is collected and its fees
+/// are swept; the rent returns to whoever paid it.
+pub fn close_market(ctx: Context<CloseMarket>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    require!(now >= ctx.accounts.series.expiry, TredioError::NotExpired);
+    {
+        let m = ctx.accounts.market.load()?;
+        require!(m.rent_payer == ctx.accounts.rent_payer.key(), TredioError::NotAuthorized);
+        require!(m.len.iter().all(|n| *n == 0), TredioError::MarketNotEmpty);
+        require!(m.fees == 0, TredioError::MarketNotEmpty);
+        require!(m.seats.iter().all(|s| s.usdc == 0 && s.up == 0 && s.down == 0 && s.orders == 0), TredioError::MarketNotEmpty);
+    }
+    let market = ctx.accounts.market.key();
+    ctx.accounts.market.close(ctx.accounts.rent_payer.to_account_info())?;
+    let s = &mut ctx.accounts.series;
+    s.market = Pubkey::default();
+    emit!(MarketClosed { series: s.id, market });
+    Ok(())
+}
