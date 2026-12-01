@@ -1,0 +1,828 @@
+//! Attention perps: a long or short on a trend's index, isolated margin up to 3x, 10% maintenance,
+//! skew funding, the pool as counterparty, an open-interest cap scaled by attention, permissionless
+//! liquidation, and a shortfall shared first come, first served.
+//!
+//! One contract (1e18 units of `qty`) is worth 1 USDC per index point.
+//!
+//! Every open and close is two steps, so nobody trades against the pool at a value already known
+//! to be stale: `request_perp` records the order with the registry's current run id and escrows
+//! the margin; `execute_perp` (anyone; the keeper) fills it at the first index a newer report set,
+//! read from the registry's history even if later reports exist. A request cannot be cancelled;
+//! it is refunded only if no newer report arrives before its deadline. While a report's raw value
+//! is more than `GAP_BPS` away from its clamped index, the next reports' direction is known, so
+//! new positions in that direction are refused until the index catches up.
+//!
+//! PDA seeds:
+//! - `["perp", trend number]`: a trend's perp market (funding state).
+//! - `["pool"]`: the pool.
+//! - `["position", account, seq]`: a request or an open position.
+//! - `["earn", surfacer]`: curation rewards owed to whoever surfaced a trend.
+use anchor_lang::prelude::*;
+
+use crate::error::TredioError;
+use crate::math::{mul_div_ceil, mul_div_floor, UWAD};
+use crate::registry::{Registry, Trend, INDEX_SCALE, STATUS_ACTIVE, STATUS_RETIRED};
+use crate::state::{action, pause, Config, TradingAccount};
+
+pub const ONE_USDC: u128 = 1_000_000;
+pub const BPS: u128 = 10_000;
+pub const MAX_LEVERAGE_BPS: u32 = 30_000;
+pub const MAINTENANCE_MARGIN_BPS: u128 = 1_000;
+pub const TRADE_FEE_BPS: u128 = 10;
+pub const LIQUIDATION_REWARD_BPS: u128 = 100;
+/// What a keeper earns for removing a position with nothing left (paid by the pool, if it can).
+pub const BAD_DEBT_REWARD: u128 = 100_000;
+pub const POOL_FEE_SHARE_BPS: u128 = 6_000;
+pub const CURATION_FEE_SHARE_BPS: u128 = 1_500;
+pub const FUNDING_RATE_PER_SEC_AT_FULL_SKEW: u128 = 500_000_000_000;
+pub const OI_POOL_MULTIPLE: u128 = 5;
+pub const ATTENTION_REFERENCE_INDEX: u64 = 25 * INDEX_SCALE;
+pub const MIN_ATTENTION_FACTOR: u128 = UWAD / 5;
+pub const MIN_MARGIN: u128 = ONE_USDC;
+pub const MAX_POSITIONS_PER_OWNER: u8 = 32;
+/// How long a request waits for a newer report before it can be refunded.
+pub const REQUEST_TTL: i64 = 180;
+/// Raw-to-clamped gap beyond which opens in the gap's direction wait.
+pub const GAP_BPS: u128 = 100;
+
+pub const PENDING_OPEN: u8 = 0;
+pub const OPEN_POSITION: u8 = 1;
+pub const PENDING_CLOSE: u8 = 2;
+
+#[account]
+#[derive(InitSpace)]
+pub struct PerpMarket {
+    pub trend_number: u32,
+    pub long_qty: u128,
+    pub short_qty: u128,
+    /// Cumulative funding per contract (USDC x 1e18), positive = owed by that side.
+    pub cum_long: i128,
+    pub cum_short: i128,
+    pub last_time: i64,
+    pub last_mark: u64,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Pool {
+    /// Realised pool cash (USDC).
+    pub cash: u64,
+    pub total_margin: u64,
+    pub max_oi_per_side: u64,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct PerpPosition {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub trend_number: u32,
+    pub slot: u8,
+    pub state: u8,
+    pub is_long: bool,
+    pub leverage_bps: u32,
+    pub acceptable_index: u64,
+    /// The registry's last run id when the pending request was made.
+    pub request_run: u64,
+    pub deadline: i64,
+    pub entry_index: u64,
+    pub qty: u128,
+    /// USDC: escrowed for a pending open, net margin once open.
+    pub margin: u64,
+    pub entry_funding: i128,
+    pub opened_at: i64,
+    pub rent_payer: Pubkey,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Earner {
+    pub owner: Pubkey,
+    pub claimable: u64,
+    pub earned: u64,
+    pub bump: u8,
+}
+
+#[event]
+pub struct PerpRequested {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub trend_number: u32,
+    pub close: bool,
+    pub is_long: bool,
+    pub margin: u64,
+    pub leverage_bps: u32,
+    pub acceptable_index: u64,
+    pub request_run: u64,
+}
+
+#[event]
+pub struct PerpRefunded {
+    pub account: Pubkey,
+    pub seq: u64,
+    /// 1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;
+    /// 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move.
+    pub reason: u8,
+    pub margin: u64,
+}
+
+#[event]
+pub struct PositionOpened {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub trend_number: u32,
+    pub is_long: bool,
+    pub qty: u128,
+    pub margin: u64,
+    pub entry_index: u64,
+    pub fee: u64,
+    pub fill_run: u64,
+}
+
+#[event]
+pub struct PositionClosed {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub trend_number: u32,
+    pub exit_index: u64,
+    pub pnl: i64,
+    pub funding: i64,
+    pub fee: u64,
+    pub payout: u64,
+    pub retired: bool,
+}
+
+#[event]
+pub struct PositionLiquidated {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub liquidator: Pubkey,
+    pub exit_index: u64,
+    pub equity: i64,
+    pub reward: u64,
+}
+
+#[event]
+pub struct SocializedLoss {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub shortfall: u64,
+}
+
+#[event]
+pub struct FundingAccrued {
+    pub trend_number: u32,
+    pub cum_long: i128,
+    pub cum_short: i128,
+    pub mark: u64,
+    pub at: i64,
+}
+
+#[event]
+pub struct CurationAccrued {
+    pub trend_number: u32,
+    pub surfacer: Pubkey,
+    pub amount: u64,
+}
+
+#[event]
+pub struct PoolDeposit {
+    pub from: Pubkey,
+    pub amount: u64,
+    pub cash: u64,
+}
+
+fn ov() -> Error {
+    error!(TredioError::Overflow)
+}
+
+fn to_u64(v: u128) -> Result<u64> {
+    u64::try_from(v).map_err(|_| ov())
+}
+
+pub fn notional(qty: u128, index: u64) -> Result<u128> {
+    mul_div_floor(qty, (index as u128).checked_mul(ONE_USDC).ok_or_else(ov)?, UWAD * INDEX_SCALE as u128)
+}
+
+pub fn oi_cap(pool: u128, max_per_side: u128, index: u64) -> Result<u128> {
+    let factor = if index >= ATTENTION_REFERENCE_INDEX { UWAD } else { mul_div_floor(index as u128, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR) };
+    Ok(mul_div_floor(pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)?, factor, UWAD)?.min(max_per_side))
+}
+
+/// Funding rate per second (WAD), positive when longs pay shorts.
+pub fn rate(long_qty: u128, short_qty: u128) -> Result<i128> {
+    let total = long_qty.checked_add(short_qty).ok_or_else(ov)?;
+    if total == 0 || long_qty == short_qty {
+        return Ok(0);
+    }
+    let r = mul_div_floor(long_qty.abs_diff(short_qty), FUNDING_RATE_PER_SEC_AT_FULL_SKEW, total)?.min(FUNDING_RATE_PER_SEC_AT_FULL_SKEW) as i128;
+    Ok(if long_qty > short_qty { r } else { -r })
+}
+
+/// Cumulative funding up to `now` at the stored mark: the paying side rounds up, the receiving
+/// side down; funding paid while the receiving side is empty stays with the pool.
+pub fn pending_cumulative(m: &PerpMarket, now: i64) -> Result<(i128, i128)> {
+    let (mut cl, mut cs) = (m.cum_long, m.cum_short);
+    if m.last_time == 0 || now <= m.last_time {
+        return Ok((cl, cs));
+    }
+    let r = rate(m.long_qty, m.short_qty)?;
+    if r == 0 {
+        return Ok((cl, cs));
+    }
+    let dt = (now - m.last_time) as u128;
+    let per = mul_div_ceil(r.unsigned_abs().checked_mul(dt).ok_or_else(ov)?, (m.last_mark as u128).checked_mul(ONE_USDC).ok_or_else(ov)?, INDEX_SCALE as u128)?;
+    let per_i = i128::try_from(per).map_err(|_| ov())?;
+    if r > 0 {
+        cl = cl.checked_add(per_i).ok_or_else(ov)?;
+        if m.short_qty > 0 {
+            cs = cs.checked_sub(i128::try_from(mul_div_floor(per, m.long_qty, m.short_qty)?).map_err(|_| ov())?).ok_or_else(ov)?;
+        }
+    } else {
+        cs = cs.checked_add(per_i).ok_or_else(ov)?;
+        if m.long_qty > 0 {
+            cl = cl.checked_sub(i128::try_from(mul_div_floor(per, m.short_qty, m.long_qty)?).map_err(|_| ov())?).ok_or_else(ov)?;
+        }
+    }
+    Ok((cl, cs))
+}
+
+pub fn funding_owed(qty: u128, delta: i128) -> Result<i128> {
+    Ok(if delta >= 0 {
+        i128::try_from(mul_div_ceil(qty, delta as u128, UWAD * UWAD)?).map_err(|_| ov())?
+    } else {
+        -i128::try_from(mul_div_floor(qty, delta.unsigned_abs(), UWAD * UWAD)?).map_err(|_| ov())?
+    })
+}
+
+/// Gains round down and losses round up, in the pool's favour.
+pub fn pnl_of(is_long: bool, qty: u128, entry: u64, index: u64) -> Result<i128> {
+    let mv = index.abs_diff(entry) as u128;
+    let gain = (index >= entry) == is_long;
+    let d = UWAD * INDEX_SCALE as u128;
+    let x = qty.checked_mul(mv).ok_or_else(ov)?;
+    let amount = if gain { mul_div_floor(x, ONE_USDC, d)? } else { mul_div_ceil(x, ONE_USDC, d)? };
+    let a = i128::try_from(amount).map_err(|_| ov())?;
+    Ok(if gain { a } else { -a })
+}
+
+/// The fee split: 60% to the pool, 15% to curation, the rest (and the rounding) to the protocol.
+pub fn split_fee(fee: u128) -> (u128, u128, u128) {
+    let to_pool = fee * POOL_FEE_SHARE_BPS / BPS;
+    let to_curation = fee * CURATION_FEE_SHARE_BPS / BPS;
+    (to_pool, to_curation, fee - to_pool - to_curation)
+}
+
+/// Net margin, fee, notional and quantity for an open of `margin` at `leverage_bps` and `index`.
+pub fn open_terms(margin: u128, leverage_bps: u32, index: u64) -> Result<(u128, u128, u128, u128)> {
+    let net = mul_div_floor(margin, BPS * BPS, BPS * BPS + leverage_bps as u128 * TRADE_FEE_BPS)?;
+    let fee = margin - net;
+    let notional_usdc = net * leverage_bps as u128 / BPS;
+    let qty = mul_div_floor(notional_usdc, UWAD, index as u128)?;
+    Ok((net, fee, notional_usdc, qty))
+}
+
+fn accrue(m: &mut PerpMarket, mark: u64, now: i64, update_mark: bool) -> Result<()> {
+    let (cl, cs) = pending_cumulative(m, now)?;
+    m.cum_long = cl;
+    m.cum_short = cs;
+    if now > m.last_time {
+        m.last_time = now;
+    }
+    if update_mark || m.last_mark == 0 {
+        m.last_mark = mark;
+    }
+    emit!(FundingAccrued { trend_number: m.trend_number, cum_long: cl, cum_short: cs, mark: m.last_mark, at: now });
+    Ok(())
+}
+
+fn equity_of(p: &PerpPosition, m: &PerpMarket, index: u64) -> Result<(i128, i128, i128)> {
+    let cum = if p.is_long { m.cum_long } else { m.cum_short };
+    let funding = funding_owed(p.qty, cum.checked_sub(p.entry_funding).ok_or_else(ov)?)?;
+    let pnl = pnl_of(p.is_long, p.qty, p.entry_index, index)?;
+    let equity = (p.margin as i128).checked_add(pnl).ok_or_else(ov)?.checked_sub(funding).ok_or_else(ov)?;
+    Ok((equity, pnl, funding))
+}
+
+/// Books a fee: the pool share to the pool, the curation share to the trend's surfacer (or the
+/// protocol when nobody surfaced it), the rest to the protocol.
+fn book_fee(fee: u128, pool: &mut Pool, config: &mut Config, trend: &mut Trend, earner: &mut Earner) -> Result<()> {
+    let (to_pool, to_curation, to_protocol) = split_fee(fee);
+    pool.cash = pool.cash.checked_add(to_u64(to_pool)?).ok_or_else(ov)?;
+    let mut protocol = to_protocol;
+    if trend.surfacer == Pubkey::default() {
+        protocol += to_curation;
+    } else if to_curation > 0 {
+        let c = to_u64(to_curation)?;
+        earner.owner = trend.surfacer;
+        earner.claimable = earner.claimable.checked_add(c).ok_or_else(ov)?;
+        earner.earned = earner.earned.checked_add(c).ok_or_else(ov)?;
+        emit!(CurationAccrued { trend_number: trend.number, surfacer: trend.surfacer, amount: c });
+    }
+    config.fees = config.fees.checked_add(to_u64(protocol)?).ok_or_else(ov)?;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct InitPool<'info> {
+    #[account(seeds = [b"config"], bump = config.bump, has_one = admin @ TredioError::NotAdmin)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(init, payer = admin, space = 8 + Pool::INIT_SPACE, seeds = [b"pool"], bump)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn init_pool(ctx: Context<InitPool>, max_oi_per_side: u64) -> Result<()> {
+    require!((1_000 * ONE_USDC..=100_000_000 * ONE_USDC).contains(&(max_oi_per_side as u128)), TredioError::BadParams);
+    let p = &mut ctx.accounts.pool;
+    p.max_oi_per_side = max_oi_per_side;
+    p.bump = ctx.bumps.pool;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct DepositPool<'info> {
+    #[account(seeds = [b"pool"], bump = pool.bump, mut)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    pub owner: Signer<'info>,
+}
+
+/// The owner of a trading account adds USDC from it to the pool. It backs traders and cannot be
+/// withdrawn (the pool has no shares).
+pub fn deposit_pool(ctx: Context<DepositPool>, amount: u64) -> Result<()> {
+    require!(amount > 0, TredioError::ZeroAmount);
+    let a = &mut ctx.accounts.account;
+    require!(a.is_owner(&ctx.accounts.owner.key()), TredioError::NotAuthorized);
+    a.debit(amount)?;
+    let p = &mut ctx.accounts.pool;
+    p.cash = p.cash.checked_add(amount).ok_or_else(ov)?;
+    emit!(PoolDeposit { from: a.key(), amount, cash: p.cash });
+    Ok(())
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct PerpRequest {
+    pub trend_number: u32,
+    pub slot: u8,
+    pub is_long: bool,
+    pub margin: u64,
+    pub leverage_bps: u32,
+    pub acceptable_index: u64,
+}
+
+#[derive(Accounts)]
+pub struct RequestOpen<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(init, payer = payer, space = 8 + PerpPosition::INIT_SPACE, seeds = [b"position", account.key().as_ref(), account.perp_seq.to_le_bytes().as_ref()], bump)]
+    pub position: Box<Account<'info, PerpPosition>>,
+    pub signer: Signer<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Requests an open; the margin (fee included) is escrowed now and counts toward a session's cap.
+pub fn request_open(ctx: Context<RequestOpen>, r: PerpRequest) -> Result<()> {
+    require!(ctx.accounts.config.paused & pause::PERPS == 0, TredioError::Paused);
+    require!(r.leverage_bps > 0 && r.leverage_bps <= MAX_LEVERAGE_BPS, TredioError::BadLeverage);
+    require!(r.margin > 0, TredioError::ZeroAmount);
+    let now = Clock::get()?.unix_timestamp;
+    let reg = ctx.accounts.registry.load()?;
+    let t = reg.slot_of(r.slot, r.trend_number)?;
+    require!(t.status == STATUS_ACTIVE, TredioError::TrendNotActive);
+    require!(t.is_fresh(reg.params.staleness_limit, now), TredioError::IndexStale);
+    let a = &mut ctx.accounts.account;
+    require!(a.open_perps < MAX_POSITIONS_PER_OWNER, TredioError::TooManyPositions);
+    a.authorize(&ctx.accounts.signer.key(), action::PERP_ORDER, r.margin, now)?;
+    a.debit(r.margin)?;
+    a.open_perps += 1;
+    let seq = a.perp_seq;
+    a.perp_seq = seq.checked_add(1).ok_or_else(ov)?;
+    let p = &mut ctx.accounts.position;
+    p.account = a.key();
+    p.seq = seq;
+    p.trend_number = r.trend_number;
+    p.slot = r.slot;
+    p.state = PENDING_OPEN;
+    p.is_long = r.is_long;
+    p.leverage_bps = r.leverage_bps;
+    p.acceptable_index = r.acceptable_index;
+    p.request_run = reg.last_run_id;
+    p.deadline = now + REQUEST_TTL;
+    p.margin = r.margin;
+    p.rent_payer = ctx.accounts.payer.key();
+    p.bump = ctx.bumps.position;
+    emit!(PerpRequested { account: p.account, seq, trend_number: r.trend_number, close: false, is_long: r.is_long, margin: r.margin, leverage_bps: r.leverage_bps, acceptable_index: r.acceptable_index, request_run: p.request_run });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct RequestClose<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(mut, has_one = account @ TredioError::NotAuthorized, seeds = [b"position", account.key().as_ref(), position.seq.to_le_bytes().as_ref()], bump = position.bump)]
+    pub position: Box<Account<'info, PerpPosition>>,
+    pub signer: Signer<'info>,
+}
+
+/// Requests a close at the next report; allowed while the trend is Active or Cooling.
+pub fn request_close(ctx: Context<RequestClose>, acceptable_index: u64) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    ctx.accounts.account.authorize(&ctx.accounts.signer.key(), action::PERP_ORDER, 0, now)?;
+    let reg = ctx.accounts.registry.load()?;
+    let p = &mut ctx.accounts.position;
+    require!(p.state == OPEN_POSITION, TredioError::NotOpen);
+    let t = reg.slot_of(p.slot, p.trend_number)?;
+    require!(t.status != STATUS_RETIRED, TredioError::RetiredTrend);
+    p.state = PENDING_CLOSE;
+    p.acceptable_index = acceptable_index;
+    p.request_run = reg.last_run_id;
+    p.deadline = now + REQUEST_TTL;
+    emit!(PerpRequested { account: p.account, seq: p.seq, trend_number: p.trend_number, close: true, is_long: p.is_long, margin: p.margin, leverage_bps: p.leverage_bps, acceptable_index, request_run: p.request_run });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ExecutePerp<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(mut, seeds = [b"pool"], bump = pool.bump)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(init_if_needed, payer = payer, space = 8 + PerpMarket::INIT_SPACE, seeds = [b"perp", position.trend_number.to_le_bytes().as_ref()], bump)]
+    pub market: Box<Account<'info, PerpMarket>>,
+    #[account(mut, seeds = [b"trend", position.trend_number.to_le_bytes().as_ref()], bump = trend.bump)]
+    pub trend: Box<Account<'info, Trend>>,
+    #[account(init_if_needed, payer = payer, space = 8 + Earner::INIT_SPACE, seeds = [b"earn", trend.surfacer.as_ref()], bump)]
+    pub earner: Box<Account<'info, Earner>>,
+    #[account(mut, address = position.account @ TredioError::NotAuthorized)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(mut, seeds = [b"position", position.account.as_ref(), position.seq.to_le_bytes().as_ref()], bump = position.bump)]
+    pub position: Box<Account<'info, PerpPosition>>,
+    /// CHECK: receives the position account's rent when it closes; must be the recorded payer.
+    #[account(mut, address = position.rent_payer @ TredioError::NotAuthorized)]
+    pub rent_payer: UncheckedAccount<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Anyone fills a pending request at the first index a newer report set, or refunds it after its
+/// deadline. Refusals of the order itself refund it instead of failing, so the keeper's call
+/// always clears it.
+pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let (fill, retired, gap_long, gap_short, active) = {
+        let reg = ctx.accounts.registry.load()?;
+        let p = &ctx.accounts.position;
+        require!(p.state == PENDING_OPEN || p.state == PENDING_CLOSE, TredioError::NotPending);
+        let t = reg.slot_of(p.slot, p.trend_number)?;
+        let gap = |a: u64, b: u64| (a as u128) * BPS > (b as u128) * (BPS + GAP_BPS);
+        (t.first_after(p.request_run), t.status == STATUS_RETIRED, gap(t.raw, t.index), gap(t.index, t.raw), t.status == STATUS_ACTIVE)
+    };
+    let m = &mut ctx.accounts.market;
+    if m.trend_number == 0 {
+        m.trend_number = ctx.accounts.position.trend_number;
+        m.bump = ctx.bumps.market;
+    }
+    let e = &mut ctx.accounts.earner;
+    if e.bump == 0 {
+        e.bump = ctx.bumps.earner;
+    }
+    let Some(cp) = fill else {
+        require!(now > ctx.accounts.position.deadline || retired, TredioError::NotYet);
+        return refund_or_reopen(ctx, 1);
+    };
+    let p = &ctx.accounts.position;
+    let acceptable = if p.is_long == (p.state == PENDING_OPEN) { cp.index <= p.acceptable_index } else { cp.index >= p.acceptable_index };
+    if !acceptable {
+        return refund_or_reopen(ctx, 2);
+    }
+    if p.state == PENDING_OPEN {
+        if !active {
+            return refund_or_reopen(ctx, 3);
+        }
+        if (p.is_long && gap_long) || (!p.is_long && gap_short) {
+            return refund_or_reopen(ctx, 7);
+        }
+        open(ctx, cp.index, cp.run, now)
+    } else {
+        close(ctx, cp.index, now, false)
+    }
+}
+
+/// A pending open is refunded and its account closed; a pending close goes back to open.
+fn refund_or_reopen(ctx: Context<ExecutePerp>, reason: u8) -> Result<()> {
+    let p = &mut ctx.accounts.position;
+    emit!(PerpRefunded { account: p.account, seq: p.seq, reason, margin: if p.state == PENDING_OPEN { p.margin } else { 0 } });
+    if p.state == PENDING_CLOSE {
+        p.state = OPEN_POSITION;
+        return Ok(());
+    }
+    let a = &mut ctx.accounts.account;
+    a.credit(p.margin)?;
+    a.open_perps = a.open_perps.saturating_sub(1);
+    p.close(ctx.accounts.rent_payer.to_account_info())
+}
+
+fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()> {
+    let p = &ctx.accounts.position;
+    let (net, fee, _notional_usdc, qty) = open_terms(p.margin as u128, p.leverage_bps, index)?;
+    if net < MIN_MARGIN {
+        return refund_or_reopen(ctx, 4);
+    }
+    if qty == 0 {
+        return refund_or_reopen(ctx, 5);
+    }
+    let m = &ctx.accounts.market;
+    let side_qty = if p.is_long { m.long_qty } else { m.short_qty }.checked_add(qty).ok_or_else(ov)?;
+    if notional(side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index)? {
+        return refund_or_reopen(ctx, 6);
+    }
+    let m = &mut ctx.accounts.market;
+    accrue(m, index, now, true)?;
+    if p.is_long {
+        m.long_qty = side_qty;
+    } else {
+        m.short_qty = side_qty;
+    }
+    let entry_funding = if p.is_long { m.cum_long } else { m.cum_short };
+    book_fee(fee, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner)?;
+    let pool = &mut ctx.accounts.pool;
+    let net64 = to_u64(net)?;
+    pool.total_margin = pool.total_margin.checked_add(net64).ok_or_else(ov)?;
+    let p = &mut ctx.accounts.position;
+    p.state = OPEN_POSITION;
+    p.entry_index = index;
+    p.qty = qty;
+    p.margin = net64;
+    p.entry_funding = entry_funding;
+    p.opened_at = now;
+    emit!(PositionOpened { account: p.account, seq: p.seq, trend_number: p.trend_number, is_long: p.is_long, qty, margin: net64, entry_index: index, fee: to_u64(fee)?, fill_run: run });
+    Ok(())
+}
+
+/// The loss order: the margin goes to the pool; a positive equity pays the fee then the trader,
+/// the trader first if the pool cannot pay both; what the pool cannot pay is a logged shortfall.
+fn close(ctx: Context<ExecutePerp>, index: u64, now: i64, retired: bool) -> Result<()> {
+    let m = &mut ctx.accounts.market;
+    accrue(m, index, now, !retired)?;
+    let p = &ctx.accounts.position;
+    let (equity, pnl, funding) = equity_of(p, m, index)?;
+    if p.is_long {
+        m.long_qty = m.long_qty.checked_sub(p.qty).ok_or_else(ov)?;
+    } else {
+        m.short_qty = m.short_qty.checked_sub(p.qty).ok_or_else(ov)?;
+    }
+    let fee = if retired { 0 } else { notional(p.qty, index)? * TRADE_FEE_BPS / BPS };
+    let pool = &mut ctx.accounts.pool;
+    pool.total_margin = pool.total_margin.checked_sub(p.margin).ok_or_else(ov)?;
+    pool.cash = pool.cash.checked_add(p.margin).ok_or_else(ov)?;
+    let (mut payout, mut fee_charged) = (0u128, 0u128);
+    if equity > 0 {
+        let eq = equity as u128;
+        fee_charged = fee.min(eq);
+        payout = eq - fee_charged;
+        let cash = pool.cash as u128;
+        if payout > cash {
+            emit!(SocializedLoss { account: p.account, seq: p.seq, shortfall: to_u64(payout - cash)? });
+            payout = cash;
+        }
+        fee_charged = fee_charged.min(cash - payout);
+        pool.cash = to_u64(cash - payout - fee_charged)?;
+    }
+    book_fee(fee_charged, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner)?;
+    let a = &mut ctx.accounts.account;
+    a.credit(to_u64(payout)?)?;
+    a.open_perps = a.open_perps.saturating_sub(1);
+    let p = &ctx.accounts.position;
+    emit!(PositionClosed {
+        account: p.account,
+        seq: p.seq,
+        trend_number: p.trend_number,
+        exit_index: index,
+        pnl: i64::try_from(pnl).map_err(|_| ov())?,
+        funding: i64::try_from(funding).map_err(|_| ov())?,
+        fee: to_u64(fee_charged)?,
+        payout: to_u64(payout)?,
+        retired,
+    });
+    ctx.accounts.position.close(ctx.accounts.rent_payer.to_account_info())
+}
+
+/// Anyone settles a position of a retired trend at its final index, with funding up to the
+/// retirement and no fee.
+pub fn settle_retired(ctx: Context<ExecutePerp>) -> Result<()> {
+    let (index, retired_at) = {
+        let reg = ctx.accounts.registry.load()?;
+        let p = &ctx.accounts.position;
+        require!(p.state == OPEN_POSITION || p.state == PENDING_CLOSE, TredioError::NotOpen);
+        let t = reg.slot_of(p.slot, p.trend_number)?;
+        require!(t.status == STATUS_RETIRED, TredioError::TrendNotRetired);
+        (t.index, t.status_since)
+    };
+    close(ctx, index, retired_at, true)
+}
+
+#[derive(Accounts)]
+pub struct Liquidate<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(mut, seeds = [b"pool"], bump = pool.bump)]
+    pub pool: Box<Account<'info, Pool>>,
+    #[account(mut, seeds = [b"perp", position.trend_number.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, PerpMarket>>,
+    #[account(mut, address = position.account @ TredioError::NotAuthorized)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(mut, seeds = [b"position", position.account.as_ref(), position.seq.to_le_bytes().as_ref()], bump = position.bump)]
+    pub position: Box<Account<'info, PerpPosition>>,
+    /// The liquidator's own trading account, which receives the reward.
+    #[account(mut)]
+    pub liquidator: Box<Account<'info, TradingAccount>>,
+    /// CHECK: receives the position account's rent; must be the recorded payer.
+    #[account(mut, address = position.rent_payer @ TredioError::NotAuthorized)]
+    pub rent_payer: UncheckedAccount<'info>,
+}
+
+/// Anyone removes a position below maintenance at the latest fresh index. The pool keeps the
+/// margin; the liquidator earns 1% of notional (bounded by the equity and the pool), or a small
+/// fixed reward for a position with nothing left. An owner cannot liquidate itself for the reward.
+pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let index = {
+        let reg = ctx.accounts.registry.load()?;
+        let p = &ctx.accounts.position;
+        require!(p.state == OPEN_POSITION || p.state == PENDING_CLOSE, TredioError::NotOpen);
+        let t = reg.slot_of(p.slot, p.trend_number)?;
+        require!(t.status != STATUS_RETIRED, TredioError::RetiredTrend);
+        require!(t.is_fresh(reg.params.staleness_limit, now), TredioError::IndexStale);
+        t.index
+    };
+    require!(ctx.accounts.liquidator.key() != ctx.accounts.account.key(), TredioError::NotAuthorized);
+    let m = &mut ctx.accounts.market;
+    accrue(m, index, now, true)?;
+    let p = &ctx.accounts.position;
+    let (equity, _pnl, _funding) = equity_of(p, m, index)?;
+    let n = notional(p.qty, index)?;
+    require!(equity < (n * MAINTENANCE_MARGIN_BPS / BPS) as i128, TredioError::NotLiquidatable);
+    if p.is_long {
+        m.long_qty = m.long_qty.checked_sub(p.qty).ok_or_else(ov)?;
+    } else {
+        m.short_qty = m.short_qty.checked_sub(p.qty).ok_or_else(ov)?;
+    }
+    let pool = &mut ctx.accounts.pool;
+    pool.total_margin = pool.total_margin.checked_sub(p.margin).ok_or_else(ov)?;
+    pool.cash = pool.cash.checked_add(p.margin).ok_or_else(ov)?;
+    let cash = pool.cash as u128;
+    let reward = if equity > 0 { (n * LIQUIDATION_REWARD_BPS / BPS).min(equity as u128).min(cash) } else { BAD_DEBT_REWARD.min(cash) };
+    pool.cash = to_u64(cash - reward)?;
+    ctx.accounts.liquidator.credit(to_u64(reward)?)?;
+    let a = &mut ctx.accounts.account;
+    a.open_perps = a.open_perps.saturating_sub(1);
+    emit!(PositionLiquidated { account: p.account, seq: p.seq, liquidator: ctx.accounts.liquidator.key(), exit_index: index, equity: i64::try_from(equity).map_err(|_| ov())?, reward: to_u64(reward)? });
+    ctx.accounts.position.close(ctx.accounts.rent_payer.to_account_info())
+}
+
+#[derive(Accounts)]
+pub struct PokePerp<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(mut, seeds = [b"perp", market.trend_number.to_le_bytes().as_ref()], bump = market.bump)]
+    pub market: Box<Account<'info, PerpMarket>>,
+}
+
+/// Anyone accrues a market's funding to now; the mark moves only to a fresh index, and funding of
+/// a retired trend stops at its retirement.
+pub fn poke_perp(ctx: Context<PokePerp>, slot: u8) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let reg = ctx.accounts.registry.load()?;
+    let m = &mut ctx.accounts.market;
+    let t = reg.slot_of(slot, m.trend_number)?;
+    let fresh = t.is_fresh(reg.params.staleness_limit, now);
+    let until = if t.status == STATUS_RETIRED { t.status_since.max(m.last_time) } else { now };
+    accrue(m, t.index, until, fresh && t.status != STATUS_RETIRED)
+}
+
+#[derive(Accounts)]
+pub struct AddMargin<'info> {
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    #[account(mut, has_one = account @ TredioError::NotAuthorized, seeds = [b"position", account.key().as_ref(), position.seq.to_le_bytes().as_ref()], bump = position.bump)]
+    pub position: Box<Account<'info, PerpPosition>>,
+    #[account(mut, seeds = [b"pool"], bump = pool.bump)]
+    pub pool: Box<Account<'info, Pool>>,
+    pub signer: Signer<'info>,
+}
+
+pub fn add_margin(ctx: Context<AddMargin>, amount: u64) -> Result<()> {
+    require!(amount > 0, TredioError::ZeroAmount);
+    let now = Clock::get()?.unix_timestamp;
+    let a = &mut ctx.accounts.account;
+    a.authorize(&ctx.accounts.signer.key(), action::PERP_ORDER, amount, now)?;
+    a.debit(amount)?;
+    let p = &mut ctx.accounts.position;
+    require!(p.state == OPEN_POSITION, TredioError::NotOpen);
+    p.margin = p.margin.checked_add(amount).ok_or_else(ov)?;
+    let pool = &mut ctx.accounts.pool;
+    pool.total_margin = pool.total_margin.checked_add(amount).ok_or_else(ov)?;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ClaimCuration<'info> {
+    #[account(mut, seeds = [b"earn", account.key().as_ref()], bump = earner.bump)]
+    pub earner: Box<Account<'info, Earner>>,
+    #[account(mut)]
+    pub account: Box<Account<'info, TradingAccount>>,
+    pub signer: Signer<'info>,
+}
+
+/// Whoever surfaced a trend claims its curation rewards into its trading account.
+pub fn claim_curation(ctx: Context<ClaimCuration>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let a = &mut ctx.accounts.account;
+    a.authorize(&ctx.accounts.signer.key(), action::CLAIM, 0, now)?;
+    let e = &mut ctx.accounts.earner;
+    let amount = e.claimable;
+    require!(amount > 0, TredioError::ZeroAmount);
+    e.claimable = 0;
+    a.credit(amount)?;
+    emit!(CurationClaimed { owner: a.key(), amount });
+    Ok(())
+}
+
+#[event]
+pub struct CurationClaimed {
+    pub owner: Pubkey,
+    pub amount: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: u64 = INDEX_SCALE;
+
+    #[test]
+    fn open_terms_match_the_vectors() {
+        assert_eq!(open_terms(100_000_000, 30_000, 50 * P).unwrap(), (99_700_897, 299_103, 299_102_691, 5_982_053_820_000_000_000));
+        assert_eq!(open_terms(100_000_000, 10_000, 50 * P).unwrap(), (99_900_099, 99_901, 99_900_099, 1_998_001_980_000_000_000));
+        assert_eq!(open_terms(123_456_789, 27_500, 50_012_345).unwrap(), (123_118_213, 338_576, 338_575_085, 6_769_830_228_916_480_520));
+        assert_eq!(notional(5_982_053_820_000_000_000, 50 * P).unwrap(), 299_102_691);
+        assert_eq!(split_fee(299_103), (179_461, 44_865, 74_777));
+    }
+
+    #[test]
+    fn oi_caps() {
+        let max = 1_000_000 * ONE_USDC;
+        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 50 * P).unwrap(), 5_000_000_000);
+        assert_eq!(oi_cap(10_000 * ONE_USDC, max, 12_500_000).unwrap(), 25_000_000_000);
+        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 10 * P).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 0).unwrap(), 1_000_000_000);
+        assert_eq!(oi_cap(1_000_000 * ONE_USDC, max, 50 * P).unwrap(), 1_000_000_000_000);
+    }
+
+    #[test]
+    fn rates_and_pnl() {
+        assert_eq!(rate(3, 1).unwrap(), 250_000_000_000);
+        assert_eq!(rate(1, 3).unwrap(), -250_000_000_000);
+        assert_eq!(rate(1, 0).unwrap(), 500_000_000_000);
+        assert_eq!(rate(0, 0).unwrap(), 0);
+        assert_eq!(pnl_of(true, 5_982_053_820_000_000_000, 50 * P, 49 * P).unwrap(), -5_982_054);
+        assert_eq!(pnl_of(true, 5_982_053_820_000_000_000, 50 * P, 51 * P).unwrap(), 5_982_053);
+        assert_eq!(pnl_of(true, 6_769_830_228_916_480_520, 50_012_345, 49 * P).unwrap(), -6_853_404);
+        assert_eq!(pnl_of(true, 6_769_830_228_916_480_520, 50_012_345, 51 * P).unwrap(), 6_686_256);
+    }
+
+    #[test]
+    fn funding_vector() {
+        let m = PerpMarket { trend_number: 1, long_qty: 5_994_005_980_000_000_000, short_qty: 1_998_001_980_000_000_000, cum_long: 0, cum_short: 0, last_time: 1, last_mark: 50 * P, bump: 0 };
+        assert_eq!(rate(m.long_qty, m.short_qty).unwrap(), 250_000_001_251);
+        let (cl, cs) = pending_cumulative(&m, 1 + 86_400).unwrap();
+        assert_eq!(cl, 1_080_000_005_404_320_000_000_000);
+        assert_eq!(cs, -3_240_000_037_834_560_303_005_105);
+        assert_eq!(funding_owed(m.long_qty, cl).unwrap(), 6_473_527);
+        assert_eq!(funding_owed(m.short_qty, cs).unwrap(), -6_473_526);
+    }
+}
