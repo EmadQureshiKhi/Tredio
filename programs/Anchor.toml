@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.1.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.devnet]
+tredio = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN"
+tredio_coins = "8AactdTzZxg22wtdd7iWRo6Sqos4v89GcaCDg4ZFWFVp"
+tredio_faucet = "8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/tredio-solana/devnet/deployer.json"
+
+[workspace]
+members = ["tredio", "tredio-faucet"]

@@ -1,0 +1,23 @@
+# cargo-deny policy for the programs, run by `pnpm security`: the dependency graph of what devnet runs
+# (no dev-dependencies, no test crates). `cargo audit` in the same command reports advisories in the
+# test crates too, for information.
+
+[graph]
+exclude-dev = true
+
+[advisories]
+ignore = [
+  # Unmaintained, no known vulnerability: the Solana and Anchor crates serialise with it.
+  { id = "RUSTSEC-2025-0141", reason = "bincode is unmaintained; used by the Solana and Anchor crates, no vulnerability" },
+  # The bug is in curve25519-dalek's AVX-512 backend, which exists only on x86_64 with AVX-512. Programs run on
+  # sBPF, and only token-2022's confidential-transfer types (which Tredio never calls) depend on it; 5.x is not
+  # yet allowed by solana-curve25519.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; programs run on sBPF and never call the confidential-transfer code" },
+]
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
