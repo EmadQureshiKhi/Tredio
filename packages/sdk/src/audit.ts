@@ -1,0 +1,133 @@
+// Checking the oracle's work from the chain alone: find the transactions that carried reports and
+// listings, and verify every Ed25519 signature in them over the exact bytes the registry received.
+// The registry accepts a report only with a threshold of its signers, so this re-checks what the
+// program checked, with nothing but public data.
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { type Address, getAddressDecoder, getAddressEncoder, getBase58Encoder, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { LIST_TREND_DISCRIMINATOR, SUBMIT_REPORT_DISCRIMINATOR } from "./generated/tredio/instructions";
+import { TREDIO_PROGRAM_ADDRESS } from "./generated/tredio/programs";
+
+import { ED25519_PROGRAM, SIGNED_OFFSET } from "./signed";
+const addrDec = getAddressDecoder();
+const addrEnc = getAddressEncoder();
+const te = new TextEncoder();
+
+export interface ReportUpdate {
+  slot: number;
+  number: number;
+  /** Index in units (6 decimals). */
+  index: bigint;
+}
+
+export interface DecodedReport {
+  registry: Address;
+  runId: bigint;
+  observedAt: bigint;
+  updates: ReportUpdate[];
+}
+
+/** The fields of report bytes (see `reportBytes`); null when they are not a report. */
+export function decodeReport(b: Uint8Array): DecodedReport | null {
+  const prefix = te.encode("tredio/report/v1");
+  if (b.length < prefix.length + 49 || !prefix.every((x, i) => b[i] === x)) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let at = prefix.length;
+  const registry = addrDec.decode(b.slice(at, at + 32));
+  at += 32;
+  const runId = dv.getBigUint64(at, true);
+  const observedAt = dv.getBigInt64(at + 8, true);
+  const n = b[at + 16]!;
+  at += 17;
+  if (b.length !== at + n * 13) return null;
+  const updates: ReportUpdate[] = [];
+  for (let i = 0; i < n; i++, at += 13) updates.push({ slot: b[at]!, number: dv.getUint32(at + 1, true), index: dv.getBigUint64(at + 5, true) });
+  return { registry, runId, observedAt, updates };
+}
+
+export interface SignedPayload {
+  kind: "report" | "listing";
+  /** The exact bytes the registry instruction carried. */
+  bytes: Uint8Array;
+  /** Signers whose signature verifies over exactly those bytes, in order, each once. */
+  signers: Address[];
+  /** Signatures that do not verify, or that cover other bytes. */
+  invalid: number;
+}
+
+/**
+ * The report or listing in a transaction, with its signatures checked. `instructions` are the
+ * transaction's instructions in order, each with its program and raw data.
+ */
+export function signedPayloadOf(instructions: Array<{ program: string; data: Uint8Array }>, program: Address = TREDIO_PROGRAM_ADDRESS): SignedPayload | null {
+  const is = (data: Uint8Array, disc: { readonly [i: number]: number; readonly length: number }) => Array.from({ length: disc.length }, (_, i) => disc[i]).every((x, i) => data[i] === x);
+  const at = instructions.findIndex((ix) => ix.program === program && (is(ix.data, SUBMIT_REPORT_DISCRIMINATOR) || is(ix.data, LIST_TREND_DISCRIMINATOR)));
+  if (at < 0) return null;
+  const target = instructions[at]!.data;
+  const kind = is(target, SUBMIT_REPORT_DISCRIMINATOR) ? "report" : "listing";
+  const len = new DataView(target.buffer, target.byteOffset, target.byteLength).getUint32(8, true);
+  const bytes = target.slice(12, 12 + len);
+  const signers: Address[] = [];
+  let invalid = 0;
+  // As the registry counts them: precompile instructions before the registry instruction, key and
+  // signature carried inside the precompile instruction, the message at offset 12 of the registry
+  // instruction's data (after the discriminator and the length) and exactly as long as the bytes.
+  for (const pre of instructions.slice(0, at).filter((ix) => ix.program === ED25519_PROGRAM)) {
+    const dv = new DataView(pre.data.buffer, pre.data.byteOffset, pre.data.byteLength);
+    for (let k = 0; k < (pre.data[0] ?? 0); k++) {
+      const o = 2 + 14 * k;
+      const [sigOff, sigIx, pkOff, pkIx, msgOff, msgSize, msgIx] = [0, 2, 4, 6, 8, 10, 12].map((d) => dv.getUint16(o + d, true)) as [number, number, number, number, number, number, number];
+      const from = (ix: number) => (ix === 0xffff ? pre.data : instructions[ix]?.data);
+      const sig = from(sigIx)?.slice(sigOff, sigOff + 64);
+      const pk = from(pkIx)?.slice(pkOff, pkOff + 32);
+      const msg = from(msgIx)?.slice(msgOff, msgOff + msgSize);
+      const exact = sigIx === 0xffff && pkIx === 0xffff && msgIx === at && msgOff === SIGNED_OFFSET && msgSize === bytes.length && !!msg && msg.every((x, i) => x === bytes[i]);
+      if (!sig || !pk || !msg || !exact || !ed25519.verify(sig, msg, pk)) {
+        invalid++;
+        continue;
+      }
+      const who = addrDec.decode(pk);
+      if (!signers.includes(who)) signers.push(who);
+    }
+  }
+  return { kind, bytes, signers, invalid };
+}
+
+export interface CheckedTx {
+  signature: Signature;
+  blockTime: number | null;
+  feePayer: Address;
+  payload: SignedPayload;
+  report: DecodedReport | null;
+  /** A threshold of distinct members of `signerSet` signed, and the bytes name this registry. */
+  ok: boolean;
+}
+
+/** One transaction, fetched and checked against the registry and its signer set; null when it carries no report or listing. */
+export async function checkTransaction(rpc: Rpc<SolanaRpcApi>, signature: Signature, registry: Address, signerSet: readonly string[], threshold: number): Promise<CheckedTx | null> {
+  const tx = await rpc.getTransaction(signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
+  if (!tx || tx.meta?.err) return null;
+  const keys = tx.transaction.message.accountKeys as unknown as string[];
+  const b58 = getBase58Encoder();
+  const ixs = tx.transaction.message.instructions.map((ix) => ({ program: keys[ix.programIdIndex]!, data: Uint8Array.from(b58.encode(ix.data)) }));
+  const payload = signedPayloadOf(ixs);
+  if (!payload) return null;
+  const report = payload.kind === "report" ? decodeReport(payload.bytes) : null;
+  const reg = Uint8Array.from(addrEnc.encode(registry));
+  const prefix = payload.kind === "report" ? 16 : 17;
+  const names = payload.bytes.length >= prefix + 32 && reg.every((x, i) => payload.bytes[prefix + i] === x);
+  const members = payload.signers.filter((s) => signerSet.includes(s)).length;
+  return { signature, blockTime: tx.blockTime === null ? null : Number(tx.blockTime), feePayer: keys[0] as Address, payload, report, ok: names && members >= threshold && (payload.kind === "listing" || report !== null) };
+}
+
+/** Signatures of an address, newest first, `pageSize` at a time, until `max` or the start of its history. */
+export async function* signaturesOf(rpc: Rpc<SolanaRpcApi>, address: Address, max: number, pageSize = 1000) {
+  let before: Signature | undefined;
+  let seen = 0;
+  while (seen < max) {
+    const page = await rpc.getSignaturesForAddress(address, { limit: Math.min(pageSize, max - seen), ...(before ? { before } : {}) }).send();
+    for (const s of page) yield s;
+    seen += page.length;
+    if (page.length < Math.min(pageSize, max - seen + page.length)) return;
+    before = page[page.length - 1]!.signature;
+  }
+}
