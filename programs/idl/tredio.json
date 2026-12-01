@@ -1,0 +1,7957 @@
+{
+  "address": "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN",
+  "metadata": {
+    "name": "tredio",
+    "version": "0.1.0",
+    "spec": "0.1.0"
+  },
+  "instructions": [
+    {
+      "name": "add_margin",
+      "discriminator": [
+        211,
+        238,
+        238,
+        90,
+        223,
+        228,
+        228,
+        76
+      ],
+      "accounts": [
+        {
+          "name": "account",
+          "writable": true,
+          "relations": [
+            "position"
+          ]
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "buy_coin",
+      "discriminator": [
+        237,
+        160,
+        162,
+        220,
+        122,
+        97,
+        208,
+        135
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "curve",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trend",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "earner",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  97,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trend.surfacer",
+                "account": "Trend"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "usdc_in",
+          "type": "u64"
+        },
+        {
+          "name": "min_out",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "cancel",
+      "discriminator": [
+        232,
+        219,
+        223,
+        41,
+        219,
+        236,
+        220,
+        190
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "dir",
+          "type": "u8"
+        },
+        {
+          "name": "seq",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "cancel_expired",
+      "discriminator": [
+        248,
+        138,
+        112,
+        93,
+        177,
+        89,
+        249,
+        246
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "max",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "claim_curation",
+      "discriminator": [
+        134,
+        51,
+        152,
+        117,
+        139,
+        184,
+        131,
+        250
+      ],
+      "accounts": [
+        {
+          "name": "earner",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  97,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_market",
+      "discriminator": [
+        88,
+        154,
+        248,
+        186,
+        48,
+        14,
+        123,
+        244
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "rent_payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_position",
+      "discriminator": [
+        123,
+        134,
+        81,
+        0,
+        49,
+        68,
+        98,
+        98
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.account",
+                "account": "Position"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "collect",
+      "discriminator": [
+        208,
+        47,
+        194,
+        155,
+        17,
+        98,
+        82,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_curve",
+      "discriminator": [
+        169,
+        235,
+        221,
+        223,
+        65,
+        109,
+        120,
+        183
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "curve",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "trend_number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  105,
+                  110
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "trend_number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        },
+        {
+          "name": "trend_number",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "deposit",
+      "discriminator": [
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "writable": true
+        },
+        {
+          "name": "depositor",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "deposit_coins",
+      "discriminator": [
+        244,
+        137,
+        178,
+        168,
+        187,
+        11,
+        73,
+        111
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "curve",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "writable": true
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wallet_tokens",
+          "writable": true
+        },
+        {
+          "name": "wallet",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "deposit_outcome",
+      "discriminator": [
+        35,
+        223,
+        64,
+        15,
+        212,
+        171,
+        21,
+        168
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The series' Up or Down mint."
+          ],
+          "writable": true
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wallet_tokens",
+          "writable": true
+        },
+        {
+          "name": "wallet",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "deposit_pool",
+      "discriminator": [
+        187,
+        244,
+        122,
+        76,
+        155,
+        46,
+        239,
+        194
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "execute_perp",
+      "discriminator": [
+        115,
+        64,
+        98,
+        33,
+        85,
+        83,
+        79,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trend",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "earner",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  97,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trend.surfacer",
+                "account": "Trend"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.account",
+                "account": "PerpPosition"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_payer",
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "graduate",
+      "discriminator": [
+        45,
+        235,
+        225,
+        181,
+        17,
+        218,
+        64,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "curve",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_market",
+      "discriminator": [
+        33,
+        253,
+        15,
+        116,
+        89,
+        25,
+        127,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Created in the same transaction by a System `createAccount`, claimed here once."
+          ],
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_pool",
+      "discriminator": [
+        116,
+        233,
+        199,
+        204,
+        115,
+        159,
+        171,
+        36
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "max_oi_per_side",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "init_registry",
+      "discriminator": [
+        131,
+        22,
+        4,
+        103,
+        24,
+        94,
+        163,
+        239
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "docs": [
+            "Created in the same transaction by a System `createAccount` (it is larger than a program may",
+            "create), then claimed here once; the config records its address."
+          ],
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "RegistryParams"
+            }
+          }
+        },
+        {
+          "name": "signers",
+          "type": {
+            "vec": "pubkey"
+          }
+        },
+        {
+          "name": "threshold",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "initialize",
+      "discriminator": [
+        175,
+        175,
+        109,
+        31,
+        13,
+        152,
+        155,
+        237
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program",
+          "docs": [
+            "Only the program's upgrade authority may initialise, so nobody can take the config first."
+          ],
+          "address": "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigUpdate"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "liquidate",
+      "discriminator": [
+        223,
+        179,
+        226,
+        125,
+        48,
+        46,
+        39,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.account",
+                "account": "PerpPosition"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "liquidator",
+          "docs": [
+            "The liquidator's own trading account, which receives the reward."
+          ],
+          "writable": true
+        },
+        {
+          "name": "rent_payer",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "list_trend",
+      "docs": [
+        "`listing` must stay the first argument (signed in place)."
+      ],
+      "discriminator": [
+        150,
+        167,
+        178,
+        169,
+        79,
+        0,
+        167,
+        70
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "trend",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "number"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "listing",
+          "type": "bytes"
+        },
+        {
+          "name": "number",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "mint_sets",
+      "discriminator": [
+        247,
+        73,
+        123,
+        169,
+        16,
+        205,
+        100,
+        197
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "open_passkey_account",
+      "docs": [
+        "`owner_seed` is SHA-256 of `passkey` (checked): the account's address seed."
+      ],
+      "discriminator": [
+        201,
+        34,
+        139,
+        66,
+        95,
+        158,
+        121,
+        80
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "owner_seed"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "passkey",
+          "type": {
+            "array": [
+              "u8",
+              33
+            ]
+          }
+        },
+        {
+          "name": "owner_seed",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ticket_expires",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "open_series",
+      "discriminator": [
+        73,
+        68,
+        8,
+        212,
+        30,
+        76,
+        206,
+        3
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "head",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  97,
+                  100
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "trend_number"
+              },
+              {
+                "kind": "arg",
+                "path": "window"
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.next_series",
+                "account": "Config"
+              }
+            ]
+          }
+        },
+        {
+          "name": "up_mint",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.next_series",
+                "account": "Config"
+              }
+            ]
+          }
+        },
+        {
+          "name": "down_mint",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  111,
+                  119,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.next_series",
+                "account": "Config"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        },
+        {
+          "name": "trend_number",
+          "type": "u32"
+        },
+        {
+          "name": "window",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "open_wallet_account",
+      "discriminator": [
+        221,
+        13,
+        30,
+        132,
+        132,
+        169,
+        41,
+        133
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  99,
+                  99,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "wallet"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wallet",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "ticket_expires",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "owner_call",
+      "discriminator": [
+        97,
+        159,
+        99,
+        85,
+        207,
+        136,
+        161,
+        250
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "docs": [
+            "The wallet (wallet-owned accounts); for passkey calls any fee-paying signer."
+          ],
+          "signer": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "Needed only for withdrawals."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_program",
+          "optional": true,
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "action",
+          "type": {
+            "defined": {
+              "name": "OwnerAction"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "owner_call_passkey",
+      "docs": [
+        "`auth` must stay the first argument: the passkey's signed bytes are read at a fixed offset."
+      ],
+      "discriminator": [
+        173,
+        135,
+        105,
+        221,
+        234,
+        34,
+        184,
+        35
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "signer",
+          "docs": [
+            "The wallet (wallet-owned accounts); for passkey calls any fee-paying signer."
+          ],
+          "signer": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "Needed only for withdrawals."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_program",
+          "optional": true,
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "auth",
+          "type": "bytes"
+        },
+        {
+          "name": "client_json",
+          "type": "bytes"
+        },
+        {
+          "name": "action",
+          "type": {
+            "defined": {
+              "name": "OwnerAction"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "place",
+      "discriminator": [
+        143,
+        53,
+        56,
+        40,
+        41,
+        16,
+        5,
+        75
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "order",
+          "type": {
+            "defined": {
+              "name": "OrderArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "poke_lifecycle",
+      "discriminator": [
+        50,
+        242,
+        89,
+        233,
+        237,
+        134,
+        86,
+        48
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        },
+        {
+          "name": "number",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "poke_perp",
+      "discriminator": [
+        0,
+        146,
+        11,
+        164,
+        102,
+        199,
+        106,
+        61
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.trend_number",
+                "account": "PerpMarket"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "redeem_sets",
+      "discriminator": [
+        111,
+        184,
+        177,
+        135,
+        19,
+        62,
+        158,
+        203
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "redeem_winnings",
+      "discriminator": [
+        209,
+        5,
+        204,
+        87,
+        134,
+        122,
+        239,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "up",
+          "type": "u64"
+        },
+        {
+          "name": "down",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "request_close",
+      "discriminator": [
+        82,
+        168,
+        167,
+        86,
+        14,
+        15,
+        199,
+        180
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "account",
+          "writable": true,
+          "relations": [
+            "position"
+          ]
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "acceptable_index",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "request_open",
+      "discriminator": [
+        10,
+        8,
+        231,
+        216,
+        47,
+        200,
+        86,
+        213
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "account.perp_seq",
+                "account": "TradingAccount"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "request",
+          "type": {
+            "defined": {
+              "name": "PerpRequest"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "sell_coin",
+      "discriminator": [
+        11,
+        214,
+        94,
+        167,
+        7,
+        123,
+        180,
+        115
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "curve",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trend",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "earner",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  97,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trend.surfacer",
+                "account": "Trend"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "coins_in",
+          "type": "u64"
+        },
+        {
+          "name": "min_out",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "set_admin",
+      "discriminator": [
+        251,
+        163,
+        0,
+        52,
+        91,
+        194,
+        187,
+        92
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "admin",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_config",
+      "discriminator": [
+        108,
+        158,
+        154,
+        175,
+        212,
+        98,
+        52,
+        66
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ConfigUpdate"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_label",
+      "discriminator": [
+        73,
+        237,
+        115,
+        116,
+        255,
+        219,
+        9,
+        17
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "label",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "set_params",
+      "discriminator": [
+        27,
+        234,
+        178,
+        52,
+        147,
+        2,
+        187,
+        141
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "RegistryParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_signers",
+      "discriminator": [
+        16,
+        210,
+        170,
+        26,
+        155,
+        87,
+        127,
+        49
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "signers",
+          "type": {
+            "vec": "pubkey"
+          }
+        },
+        {
+          "name": "threshold",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "settle_retired",
+      "discriminator": [
+        80,
+        153,
+        142,
+        166,
+        23,
+        95,
+        163,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "trend",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  116,
+                  114,
+                  101,
+                  110,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "earner",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  97,
+                  114,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trend.surfacer",
+                "account": "Trend"
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.account",
+                "account": "PerpPosition"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "rent_payer",
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "settle_series",
+      "discriminator": [
+        117,
+        139,
+        23,
+        250,
+        111,
+        55,
+        22,
+        125
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "series",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "submit_report",
+      "docs": [
+        "`report` must stay the first argument (signed in place)."
+      ],
+      "discriminator": [
+        27,
+        178,
+        64,
+        9,
+        20,
+        46,
+        250,
+        14
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "report",
+          "type": "bytes"
+        }
+      ]
+    },
+    {
+      "name": "sweep_fees",
+      "discriminator": [
+        175,
+        225,
+        98,
+        71,
+        118,
+        66,
+        34,
+        148
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "sync_floor",
+      "discriminator": [
+        129,
+        31,
+        243,
+        42,
+        62,
+        37,
+        206,
+        187
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "curve",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "withdraw_coins",
+      "discriminator": [
+        127,
+        161,
+        109,
+        223,
+        216,
+        108,
+        146,
+        181
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "curve",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  117,
+                  114,
+                  118,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "writable": true
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "curve.trend_number",
+                "account": "Curve"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wallet_tokens",
+          "writable": true
+        },
+        {
+          "name": "wallet",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "withdraw_fees",
+      "discriminator": [
+        198,
+        212,
+        171,
+        109,
+        144,
+        215,
+        174,
+        89
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "treasury",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "treasury_tokens",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "withdraw_outcome",
+      "discriminator": [
+        13,
+        156,
+        16,
+        36,
+        72,
+        76,
+        82,
+        188
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "mint",
+          "docs": [
+            "The series' Up or Down mint."
+          ],
+          "writable": true
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "position",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account"
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wallet_tokens",
+          "writable": true
+        },
+        {
+          "name": "wallet",
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Curve",
+      "discriminator": [
+        191,
+        180,
+        249,
+        66,
+        180,
+        71,
+        51,
+        182
+      ]
+    },
+    {
+      "name": "Earner",
+      "discriminator": [
+        236,
+        126,
+        51,
+        96,
+        46,
+        225,
+        103,
+        207
+      ]
+    },
+    {
+      "name": "Holding",
+      "discriminator": [
+        23,
+        96,
+        64,
+        250,
+        235,
+        191,
+        0,
+        144
+      ]
+    },
+    {
+      "name": "Market",
+      "discriminator": [
+        219,
+        190,
+        213,
+        55,
+        0,
+        227,
+        198,
+        154
+      ]
+    },
+    {
+      "name": "PerpMarket",
+      "discriminator": [
+        10,
+        223,
+        12,
+        44,
+        107,
+        245,
+        55,
+        247
+      ]
+    },
+    {
+      "name": "PerpPosition",
+      "discriminator": [
+        49,
+        27,
+        181,
+        207,
+        128,
+        154,
+        176,
+        45
+      ]
+    },
+    {
+      "name": "Pool",
+      "discriminator": [
+        241,
+        154,
+        109,
+        4,
+        17,
+        177,
+        109,
+        188
+      ]
+    },
+    {
+      "name": "Position",
+      "discriminator": [
+        170,
+        188,
+        143,
+        228,
+        122,
+        64,
+        247,
+        208
+      ]
+    },
+    {
+      "name": "Registry",
+      "discriminator": [
+        47,
+        174,
+        110,
+        246,
+        184,
+        182,
+        252,
+        218
+      ]
+    },
+    {
+      "name": "Series",
+      "discriminator": [
+        240,
+        97,
+        8,
+        183,
+        139,
+        77,
+        250,
+        162
+      ]
+    },
+    {
+      "name": "SeriesHead",
+      "discriminator": [
+        182,
+        6,
+        237,
+        132,
+        49,
+        121,
+        242,
+        182
+      ]
+    },
+    {
+      "name": "TradingAccount",
+      "discriminator": [
+        104,
+        138,
+        0,
+        69,
+        222,
+        142,
+        24,
+        121
+      ]
+    },
+    {
+      "name": "Trend",
+      "discriminator": [
+        122,
+        20,
+        13,
+        11,
+        192,
+        247,
+        59,
+        189
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "AccountLabelled",
+      "discriminator": [
+        223,
+        223,
+        12,
+        189,
+        254,
+        43,
+        152,
+        41
+      ]
+    },
+    {
+      "name": "AccountOpened",
+      "discriminator": [
+        250,
+        89,
+        39,
+        67,
+        35,
+        119,
+        126,
+        63
+      ]
+    },
+    {
+      "name": "CoinTrade",
+      "discriminator": [
+        89,
+        151,
+        210,
+        23,
+        188,
+        246,
+        67,
+        195
+      ]
+    },
+    {
+      "name": "CoinsMoved",
+      "discriminator": [
+        43,
+        158,
+        175,
+        19,
+        11,
+        32,
+        12,
+        41
+      ]
+    },
+    {
+      "name": "ConfigChanged",
+      "discriminator": [
+        147,
+        25,
+        86,
+        98,
+        98,
+        77,
+        78,
+        192
+      ]
+    },
+    {
+      "name": "CurationAccrued",
+      "discriminator": [
+        45,
+        67,
+        159,
+        92,
+        37,
+        11,
+        184,
+        201
+      ]
+    },
+    {
+      "name": "CurationClaimed",
+      "discriminator": [
+        227,
+        3,
+        222,
+        48,
+        89,
+        73,
+        42,
+        86
+      ]
+    },
+    {
+      "name": "CurveCreated",
+      "discriminator": [
+        207,
+        148,
+        202,
+        45,
+        236,
+        100,
+        171,
+        230
+      ]
+    },
+    {
+      "name": "Deposited",
+      "discriminator": [
+        111,
+        141,
+        26,
+        45,
+        161,
+        35,
+        100,
+        57
+      ]
+    },
+    {
+      "name": "FeesSwept",
+      "discriminator": [
+        96,
+        218,
+        115,
+        136,
+        74,
+        170,
+        202,
+        172
+      ]
+    },
+    {
+      "name": "FeesWithdrawn",
+      "discriminator": [
+        234,
+        15,
+        0,
+        119,
+        148,
+        241,
+        40,
+        21
+      ]
+    },
+    {
+      "name": "FloorRaised",
+      "discriminator": [
+        197,
+        86,
+        127,
+        35,
+        150,
+        77,
+        91,
+        193
+      ]
+    },
+    {
+      "name": "FundingAccrued",
+      "discriminator": [
+        245,
+        38,
+        158,
+        236,
+        129,
+        195,
+        123,
+        235
+      ]
+    },
+    {
+      "name": "Graduated",
+      "discriminator": [
+        51,
+        241,
+        66,
+        50,
+        140,
+        245,
+        156,
+        192
+      ]
+    },
+    {
+      "name": "GraduationReady",
+      "discriminator": [
+        225,
+        53,
+        28,
+        227,
+        76,
+        125,
+        195,
+        142
+      ]
+    },
+    {
+      "name": "IndexUpdated",
+      "discriminator": [
+        57,
+        221,
+        94,
+        47,
+        121,
+        227,
+        38,
+        114
+      ]
+    },
+    {
+      "name": "ItemRejected",
+      "discriminator": [
+        107,
+        78,
+        183,
+        155,
+        241,
+        4,
+        244,
+        102
+      ]
+    },
+    {
+      "name": "MarketClosed",
+      "discriminator": [
+        86,
+        91,
+        119,
+        43,
+        94,
+        0,
+        217,
+        113
+      ]
+    },
+    {
+      "name": "MarketListed",
+      "discriminator": [
+        29,
+        11,
+        143,
+        239,
+        139,
+        12,
+        79,
+        19
+      ]
+    },
+    {
+      "name": "OrderCancelled",
+      "discriminator": [
+        108,
+        56,
+        128,
+        68,
+        168,
+        113,
+        168,
+        239
+      ]
+    },
+    {
+      "name": "OrderPlaced",
+      "discriminator": [
+        96,
+        130,
+        204,
+        234,
+        169,
+        219,
+        216,
+        227
+      ]
+    },
+    {
+      "name": "OrderSkipped",
+      "discriminator": [
+        36,
+        233,
+        246,
+        220,
+        164,
+        190,
+        123,
+        80
+      ]
+    },
+    {
+      "name": "OutcomeMoved",
+      "discriminator": [
+        163,
+        118,
+        26,
+        128,
+        162,
+        218,
+        155,
+        235
+      ]
+    },
+    {
+      "name": "OutcomePositionClosed",
+      "discriminator": [
+        79,
+        180,
+        60,
+        22,
+        255,
+        12,
+        215,
+        131
+      ]
+    },
+    {
+      "name": "ParamsChanged",
+      "discriminator": [
+        174,
+        49,
+        9,
+        64,
+        58,
+        171,
+        241,
+        24
+      ]
+    },
+    {
+      "name": "PerpRefunded",
+      "discriminator": [
+        154,
+        172,
+        131,
+        45,
+        46,
+        28,
+        103,
+        158
+      ]
+    },
+    {
+      "name": "PerpRequested",
+      "discriminator": [
+        250,
+        7,
+        133,
+        255,
+        220,
+        15,
+        125,
+        12
+      ]
+    },
+    {
+      "name": "PoolDeposit",
+      "discriminator": [
+        58,
+        186,
+        106,
+        66,
+        167,
+        37,
+        218,
+        6
+      ]
+    },
+    {
+      "name": "PositionClosed",
+      "discriminator": [
+        157,
+        163,
+        227,
+        228,
+        13,
+        97,
+        138,
+        121
+      ]
+    },
+    {
+      "name": "PositionLiquidated",
+      "discriminator": [
+        40,
+        107,
+        90,
+        214,
+        96,
+        30,
+        61,
+        128
+      ]
+    },
+    {
+      "name": "PositionOpened",
+      "discriminator": [
+        237,
+        175,
+        243,
+        230,
+        147,
+        117,
+        101,
+        121
+      ]
+    },
+    {
+      "name": "ReportProcessed",
+      "discriminator": [
+        48,
+        88,
+        213,
+        133,
+        74,
+        113,
+        4,
+        255
+      ]
+    },
+    {
+      "name": "SeatCollected",
+      "discriminator": [
+        182,
+        197,
+        150,
+        178,
+        173,
+        51,
+        48,
+        235
+      ]
+    },
+    {
+      "name": "SeriesOpened",
+      "discriminator": [
+        203,
+        170,
+        78,
+        184,
+        137,
+        221,
+        220,
+        207
+      ]
+    },
+    {
+      "name": "SeriesSettled",
+      "discriminator": [
+        119,
+        185,
+        208,
+        158,
+        40,
+        59,
+        197,
+        235
+      ]
+    },
+    {
+      "name": "SessionGranted",
+      "discriminator": [
+        55,
+        209,
+        122,
+        154,
+        221,
+        227,
+        139,
+        221
+      ]
+    },
+    {
+      "name": "SessionRevoked",
+      "discriminator": [
+        90,
+        48,
+        35,
+        234,
+        203,
+        192,
+        126,
+        211
+      ]
+    },
+    {
+      "name": "SetsMinted",
+      "discriminator": [
+        200,
+        249,
+        118,
+        195,
+        108,
+        39,
+        148,
+        104
+      ]
+    },
+    {
+      "name": "SetsRedeemed",
+      "discriminator": [
+        240,
+        142,
+        107,
+        10,
+        43,
+        170,
+        242,
+        78
+      ]
+    },
+    {
+      "name": "SettlementCaptured",
+      "discriminator": [
+        87,
+        229,
+        140,
+        40,
+        224,
+        57,
+        4,
+        0
+      ]
+    },
+    {
+      "name": "SignersChanged",
+      "discriminator": [
+        226,
+        80,
+        206,
+        220,
+        164,
+        177,
+        88,
+        190
+      ]
+    },
+    {
+      "name": "SocializedLoss",
+      "discriminator": [
+        111,
+        28,
+        225,
+        211,
+        56,
+        159,
+        158,
+        73
+      ]
+    },
+    {
+      "name": "StatusChanged",
+      "discriminator": [
+        146,
+        235,
+        222,
+        125,
+        145,
+        246,
+        34,
+        240
+      ]
+    },
+    {
+      "name": "Trade",
+      "discriminator": [
+        24,
+        254,
+        218,
+        152,
+        253,
+        43,
+        18,
+        81
+      ]
+    },
+    {
+      "name": "TrendListed",
+      "discriminator": [
+        150,
+        184,
+        104,
+        93,
+        122,
+        196,
+        93,
+        9
+      ]
+    },
+    {
+      "name": "WinningsRedeemed",
+      "discriminator": [
+        165,
+        63,
+        125,
+        179,
+        230,
+        236,
+        63,
+        99
+      ]
+    },
+    {
+      "name": "Withdrawn",
+      "discriminator": [
+        20,
+        89,
+        223,
+        198,
+        194,
+        124,
+        219,
+        13
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Overflow",
+      "msg": "arithmetic overflow"
+    },
+    {
+      "code": 6001,
+      "name": "Paused",
+      "msg": "this area is paused"
+    },
+    {
+      "code": 6002,
+      "name": "NotAuthorized",
+      "msg": "not the owner or this account's session key"
+    },
+    {
+      "code": 6003,
+      "name": "SessionExpired",
+      "msg": "the session has expired"
+    },
+    {
+      "code": 6004,
+      "name": "ActionNotAllowed",
+      "msg": "the session may not do this"
+    },
+    {
+      "code": 6005,
+      "name": "DailyCapReached",
+      "msg": "the session's daily USDC limit is reached"
+    },
+    {
+      "code": 6006,
+      "name": "BadGrant",
+      "msg": "the session grant is out of bounds"
+    },
+    {
+      "code": 6007,
+      "name": "InsufficientFunds",
+      "msg": "not enough USDC"
+    },
+    {
+      "code": 6008,
+      "name": "ZeroAmount",
+      "msg": "amount must be above zero"
+    },
+    {
+      "code": 6009,
+      "name": "MissingSignature",
+      "msg": "a required signature instruction is missing"
+    },
+    {
+      "code": 6010,
+      "name": "BadSignature",
+      "msg": "malformed signature instruction"
+    },
+    {
+      "code": 6011,
+      "name": "WrongSigner",
+      "msg": "signed by the wrong key"
+    },
+    {
+      "code": 6012,
+      "name": "WrongMessage",
+      "msg": "the signature covers other bytes"
+    },
+    {
+      "code": 6013,
+      "name": "BadAssertion",
+      "msg": "malformed passkey assertion"
+    },
+    {
+      "code": 6014,
+      "name": "WrongChallenge",
+      "msg": "the passkey signed a different request"
+    },
+    {
+      "code": 6015,
+      "name": "TicketExpired",
+      "msg": "the activation ticket has expired"
+    },
+    {
+      "code": 6016,
+      "name": "BadSignerSet",
+      "msg": "bad signer set"
+    },
+    {
+      "code": 6017,
+      "name": "WrongOwnerKind",
+      "msg": "only a wallet-owned account can do this with a wallet signature"
+    },
+    {
+      "code": 6018,
+      "name": "NotAdmin",
+      "msg": "only the admin can do this"
+    },
+    {
+      "code": 6019,
+      "name": "WrongTokenAccount",
+      "msg": "wrong token account"
+    },
+    {
+      "code": 6020,
+      "name": "BadParams",
+      "msg": "registry parameters out of range"
+    },
+    {
+      "code": 6021,
+      "name": "TooManyExpiries",
+      "msg": "too many open expiries for this trend"
+    },
+    {
+      "code": 6022,
+      "name": "UnknownTrend",
+      "msg": "unknown trend"
+    },
+    {
+      "code": 6023,
+      "name": "StaleRun",
+      "msg": "run id is not newer than the last accepted one"
+    },
+    {
+      "code": 6024,
+      "name": "BadObservationTime",
+      "msg": "observation time outside the accepted window"
+    },
+    {
+      "code": 6025,
+      "name": "WrongTrendNumber",
+      "msg": "listing number is not the next trend number"
+    },
+    {
+      "code": 6026,
+      "name": "BadIdentifier",
+      "msg": "bad identifier"
+    },
+    {
+      "code": 6027,
+      "name": "IndexOutOfBounds",
+      "msg": "index out of bounds"
+    },
+    {
+      "code": 6028,
+      "name": "NoSmartMoneyConfirmation",
+      "msg": "crypto trends need smart-money confirmation"
+    },
+    {
+      "code": 6029,
+      "name": "SlotTaken",
+      "msg": "that slot holds a trend"
+    },
+    {
+      "code": 6030,
+      "name": "NothingToPoke",
+      "msg": "nothing to retire"
+    },
+    {
+      "code": 6031,
+      "name": "BadReport",
+      "msg": "malformed report"
+    },
+    {
+      "code": 6032,
+      "name": "BelowThreshold",
+      "msg": "not enough trusted signatures"
+    },
+    {
+      "code": 6033,
+      "name": "BadWindow",
+      "msg": "series windows are 24 hours or 7 days"
+    },
+    {
+      "code": 6034,
+      "name": "SeriesStillOpen",
+      "msg": "the previous series of this window has not expired"
+    },
+    {
+      "code": 6035,
+      "name": "TrendNotActive",
+      "msg": "the trend is not active"
+    },
+    {
+      "code": 6036,
+      "name": "IndexStale",
+      "msg": "the index is stale"
+    },
+    {
+      "code": 6037,
+      "name": "SeriesClosed",
+      "msg": "the series is not trading"
+    },
+    {
+      "code": 6038,
+      "name": "InsufficientTokens",
+      "msg": "not enough outcome tokens"
+    },
+    {
+      "code": 6039,
+      "name": "NotSettled",
+      "msg": "the series is not settled"
+    },
+    {
+      "code": 6040,
+      "name": "AlreadySettled",
+      "msg": "the series is already settled"
+    },
+    {
+      "code": 6041,
+      "name": "NotExpired",
+      "msg": "the series has not expired"
+    },
+    {
+      "code": 6042,
+      "name": "NotSettleable",
+      "msg": "no settlement value yet, and the void grace period has not passed"
+    },
+    {
+      "code": 6043,
+      "name": "BookFull",
+      "msg": "the book or its seats are full"
+    },
+    {
+      "code": 6044,
+      "name": "BadOrder",
+      "msg": "bad order"
+    },
+    {
+      "code": 6045,
+      "name": "WrongMarket",
+      "msg": "that is not this series' market"
+    },
+    {
+      "code": 6046,
+      "name": "MarketExists",
+      "msg": "this series already has a market"
+    },
+    {
+      "code": 6047,
+      "name": "UnknownOrder",
+      "msg": "unknown order"
+    },
+    {
+      "code": 6048,
+      "name": "BadLeverage",
+      "msg": "leverage must be above 0 and at most 3x"
+    },
+    {
+      "code": 6049,
+      "name": "TooManyPositions",
+      "msg": "too many open positions"
+    },
+    {
+      "code": 6050,
+      "name": "NotOpen",
+      "msg": "the position is not open"
+    },
+    {
+      "code": 6051,
+      "name": "RetiredTrend",
+      "msg": "the trend is retired"
+    },
+    {
+      "code": 6052,
+      "name": "TrendNotRetired",
+      "msg": "the trend is not retired"
+    },
+    {
+      "code": 6053,
+      "name": "NotPending",
+      "msg": "nothing pending"
+    },
+    {
+      "code": 6054,
+      "name": "NotYet",
+      "msg": "no newer report yet"
+    },
+    {
+      "code": 6055,
+      "name": "NotLiquidatable",
+      "msg": "the position is not below maintenance"
+    },
+    {
+      "code": 6056,
+      "name": "PriceImpact",
+      "msg": "price impact above 20%"
+    },
+    {
+      "code": 6057,
+      "name": "Slippage",
+      "msg": "output below the minimum"
+    },
+    {
+      "code": 6058,
+      "name": "InsufficientReserve",
+      "msg": "not enough reserve"
+    },
+    {
+      "code": 6059,
+      "name": "CurveClosed",
+      "msg": "the curve is not open"
+    },
+    {
+      "code": 6060,
+      "name": "NotReady",
+      "msg": "the curve is not ready to graduate"
+    },
+    {
+      "code": 6061,
+      "name": "MarketNotEmpty",
+      "msg": "the market still holds orders, balances or fees"
+    },
+    {
+      "code": 6062,
+      "name": "SessionsFull",
+      "msg": "every session slot is taken; revoke one first"
+    },
+    {
+      "code": 6063,
+      "name": "PositionNotEmpty",
+      "msg": "the position still holds tokens"
+    }
+  ],
+  "types": [
+    {
+      "name": "AccountLabelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "label",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccountOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "passkey",
+            "type": {
+              "array": [
+                "u8",
+                33
+              ]
+            }
+          },
+          {
+            "name": "rent_payer",
+            "type": "pubkey"
+          },
+          {
+            "name": "sponsored",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Checkpoint",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "at",
+            "type": "i64"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "run",
+            "docs": [
+              "The report that set it (0 for a listing)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CoinTrade",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "is_buy",
+            "type": "bool"
+          },
+          {
+            "name": "usdc",
+            "type": "u64"
+          },
+          {
+            "name": "coins",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "spot_wad",
+            "type": "u128"
+          },
+          {
+            "name": "graduated",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CoinsMoved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "to_wallet",
+            "type": "bool"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "docs": [
+        "Program-wide settings. PDA `[\"config\"]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "docs": [
+              "The USDC mint: the faucet's test USDC on devnet, Circle's USDC on mainnet."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "docs": [
+              "The token account holding every USDC this program owes. PDA `[\"vault\"]`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "docs": [
+              "Where protocol fees are paid out."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "registry",
+            "docs": [
+              "The registry account (a keypair account: it is too large to be a PDA)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "sponsor",
+            "docs": [
+              "The fee payer the gas-free service signs with; accounts it pays for need an activation ticket."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "ticket_signer",
+            "docs": [
+              "The backend key that signs activation tickets."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "rp_id_hash",
+            "docs": [
+              "SHA-256 of the WebAuthn relying-party id passkeys sign for (the app's domain)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "paused",
+            "docs": [
+              "Bit flags of paused areas (see `pause`)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "next_series",
+            "docs": [
+              "The id the next series gets (series ids start at 1)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "test_window",
+            "docs": [
+              "0, or an extra short series window (300 to 3,600 s) for devnet drills."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "taker_fee_bps",
+            "docs": [
+              "Order book taker fee, at most 100 (1%)."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "fees",
+            "docs": [
+              "Protocol fees held in the vault, not yet paid to the treasury."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "vault_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "ticket_signer",
+            "type": "pubkey"
+          },
+          {
+            "name": "treasury",
+            "type": "pubkey"
+          },
+          {
+            "name": "rp_id_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "paused",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigUpdate",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "treasury",
+            "type": "pubkey"
+          },
+          {
+            "name": "sponsor",
+            "type": "pubkey"
+          },
+          {
+            "name": "ticket_signer",
+            "type": "pubkey"
+          },
+          {
+            "name": "rp_id_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "paused",
+            "type": "u32"
+          },
+          {
+            "name": "test_window",
+            "type": "i64"
+          },
+          {
+            "name": "taker_fee_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CurationAccrued",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "surfacer",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CurationClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Curve",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "stage",
+            "type": "u8"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "peak_at_creation",
+            "type": "u64"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "math",
+            "type": {
+              "defined": {
+                "name": "CurveMath"
+              }
+            }
+          },
+          {
+            "name": "pool_quote",
+            "docs": [
+              "After graduation: the pool's USDC and coins."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "pool_coins",
+            "type": "u128"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CurveCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "virtual_quote",
+            "type": "u64"
+          },
+          {
+            "name": "peak_at_creation",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CurveMath",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "virtual_quote",
+            "type": "u128"
+          },
+          {
+            "name": "reserve",
+            "type": "u128"
+          },
+          {
+            "name": "sold",
+            "type": "u128"
+          },
+          {
+            "name": "floor_reserve",
+            "type": "u128"
+          },
+          {
+            "name": "graduation_liquidity",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Deposited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "from",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Earner",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "claimable",
+            "type": "u64"
+          },
+          {
+            "name": "earned",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeesSwept",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeesWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "to",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FloorRaised",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "virtual_quote",
+            "type": "u64"
+          },
+          {
+            "name": "cost",
+            "type": "u64"
+          },
+          {
+            "name": "ratchet_bps",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FundingAccrued",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "cum_long",
+            "type": "i128"
+          },
+          {
+            "name": "cum_short",
+            "type": "i128"
+          },
+          {
+            "name": "mark",
+            "type": "u64"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Graduated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "pool_quote",
+            "type": "u64"
+          },
+          {
+            "name": "pool_coins",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GraduationReady",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "reserve",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Holding",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "coins",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "IndexUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "raw",
+            "type": "u64"
+          },
+          {
+            "name": "peak",
+            "type": "u64"
+          },
+          {
+            "name": "observed_at",
+            "type": "i64"
+          },
+          {
+            "name": "clamped",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ItemRejected",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "1 unknown trend, 2 retired, 3 not newer, 4 index out of bounds."
+            ],
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Market",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "rent_payer",
+            "type": "pubkey"
+          },
+          {
+            "name": "fees",
+            "docs": [
+              "Taker fees not yet swept to the protocol."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "volume_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "trades",
+            "type": "u64"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "len",
+            "docs": [
+              "Orders in each book: 0 Up bids, 1 Up asks, 2 Down bids, 3 Down asks."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                4
+              ]
+            }
+          },
+          {
+            "name": "last_tick",
+            "type": {
+              "array": [
+                "u16",
+                2
+              ]
+            }
+          },
+          {
+            "name": "_pad",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "seats",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Seat"
+                  }
+                },
+                128
+              ]
+            }
+          },
+          {
+            "name": "books",
+            "docs": [
+              "Bids ascend by tick and asks descend, so the best order is always last; equal ticks keep",
+              "time priority (the oldest nearest the end)."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    {
+                      "defined": {
+                        "name": "Order"
+                      }
+                    },
+                    128
+                  ]
+                },
+                4
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketListed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Order",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "size",
+            "type": "u64"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "tick",
+            "type": "u16"
+          },
+          {
+            "name": "seat",
+            "type": "u16"
+          },
+          {
+            "name": "_pad",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "OrderArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "dir",
+            "type": "u8"
+          },
+          {
+            "name": "tick",
+            "type": "u16"
+          },
+          {
+            "name": "size",
+            "type": "u64"
+          },
+          {
+            "name": "tif",
+            "type": "u8"
+          },
+          {
+            "name": "max_fills",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OrderCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "dir",
+            "type": "u8"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "remaining",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OrderPlaced",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "dir",
+            "type": "u8"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "tick",
+            "type": "u16"
+          },
+          {
+            "name": "size",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OrderSkipped",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "unfilled",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutcomeMoved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "up",
+            "type": "bool"
+          },
+          {
+            "name": "to_wallet",
+            "type": "bool"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OutcomePositionClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "rent_payer",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OwnerAction",
+      "docs": [
+        "Requests an owner makes; a wallet signs the transaction, a passkey signs the request."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "GrantSession",
+            "fields": [
+              {
+                "defined": {
+                  "name": "SessionGrant"
+                }
+              }
+            ]
+          },
+          {
+            "name": "RevokeSession",
+            "fields": [
+              {
+                "name": "session",
+                "type": "pubkey"
+              }
+            ]
+          },
+          {
+            "name": "Withdraw",
+            "fields": [
+              {
+                "name": "amount",
+                "type": "u64"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "Params",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "staleness_limit",
+            "docs": [
+              "An index older than this (s) is stale: no new series, no new perp risk."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "max_move_bps",
+            "docs": [
+              "Largest move one report may make, in basis points of the last index."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "attention_floor",
+            "docs": [
+              "Below this index a trend starts cooling."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "cooling_window",
+            "type": "i64"
+          },
+          {
+            "name": "retire_window",
+            "type": "i64"
+          },
+          {
+            "name": "stale_retire_window",
+            "docs": [
+              "A trend with no update for this long can be retired by anyone."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "settlement_tolerance",
+            "docs": [
+              "A settlement is captured only if the first observation after the expiry is this close."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "max_report_age",
+            "type": "i64"
+          },
+          {
+            "name": "max_future_skew",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ParamsChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "staleness_limit",
+            "type": "i64"
+          },
+          {
+            "name": "max_move_bps",
+            "type": "i64"
+          },
+          {
+            "name": "attention_floor",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpMarket",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "long_qty",
+            "type": "u128"
+          },
+          {
+            "name": "short_qty",
+            "type": "u128"
+          },
+          {
+            "name": "cum_long",
+            "docs": [
+              "Cumulative funding per contract (USDC x 1e18), positive = owed by that side."
+            ],
+            "type": "i128"
+          },
+          {
+            "name": "cum_short",
+            "type": "i128"
+          },
+          {
+            "name": "last_time",
+            "type": "i64"
+          },
+          {
+            "name": "last_mark",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpPosition",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "state",
+            "type": "u8"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "leverage_bps",
+            "type": "u32"
+          },
+          {
+            "name": "acceptable_index",
+            "type": "u64"
+          },
+          {
+            "name": "request_run",
+            "docs": [
+              "The registry's last run id when the pending request was made."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "deadline",
+            "type": "i64"
+          },
+          {
+            "name": "entry_index",
+            "type": "u64"
+          },
+          {
+            "name": "qty",
+            "type": "u128"
+          },
+          {
+            "name": "margin",
+            "docs": [
+              "USDC: escrowed for a pending open, net margin once open."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "entry_funding",
+            "type": "i128"
+          },
+          {
+            "name": "opened_at",
+            "type": "i64"
+          },
+          {
+            "name": "rent_payer",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "reason",
+            "docs": [
+              "1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;",
+              "5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "margin",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpRequest",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "margin",
+            "type": "u64"
+          },
+          {
+            "name": "leverage_bps",
+            "type": "u32"
+          },
+          {
+            "name": "acceptable_index",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "close",
+            "type": "bool"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "margin",
+            "type": "u64"
+          },
+          {
+            "name": "leverage_bps",
+            "type": "u32"
+          },
+          {
+            "name": "acceptable_index",
+            "type": "u64"
+          },
+          {
+            "name": "request_run",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Pool",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "cash",
+            "docs": [
+              "Realised pool cash (USDC)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_margin",
+            "type": "u64"
+          },
+          {
+            "name": "max_oi_per_side",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PoolDeposit",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "from",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "cash",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Position",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "up",
+            "type": "u64"
+          },
+          {
+            "name": "down",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "rent_payer",
+            "docs": [
+              "Who paid the position's rent; it goes back to them when the position closes."
+            ],
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PositionClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "exit_index",
+            "type": "u64"
+          },
+          {
+            "name": "pnl",
+            "type": "i64"
+          },
+          {
+            "name": "funding",
+            "type": "i64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "type": "u64"
+          },
+          {
+            "name": "retired",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PositionLiquidated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "liquidator",
+            "type": "pubkey"
+          },
+          {
+            "name": "exit_index",
+            "type": "u64"
+          },
+          {
+            "name": "equity",
+            "type": "i64"
+          },
+          {
+            "name": "reward",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PositionOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "qty",
+            "type": "u128"
+          },
+          {
+            "name": "margin",
+            "type": "u64"
+          },
+          {
+            "name": "entry_index",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "fill_run",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Registry",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "signers",
+            "type": {
+              "array": [
+                "pubkey",
+                8
+              ]
+            }
+          },
+          {
+            "name": "last_run_id",
+            "type": "u64"
+          },
+          {
+            "name": "next_number",
+            "docs": [
+              "The number the next listed trend gets (trend numbers start at 1)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "signer_count",
+            "type": "u8"
+          },
+          {
+            "name": "threshold",
+            "type": "u8"
+          },
+          {
+            "name": "_pad",
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
+          },
+          {
+            "name": "params",
+            "type": {
+              "defined": {
+                "name": "Params"
+              }
+            }
+          },
+          {
+            "name": "slots",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Slot"
+                  }
+                },
+                64
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "RegistryParams",
+      "docs": [
+        "The registry's parameters as an instruction argument."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "staleness_limit",
+            "type": "i64"
+          },
+          {
+            "name": "max_move_bps",
+            "type": "i64"
+          },
+          {
+            "name": "attention_floor",
+            "type": "i64"
+          },
+          {
+            "name": "cooling_window",
+            "type": "i64"
+          },
+          {
+            "name": "retire_window",
+            "type": "i64"
+          },
+          {
+            "name": "stale_retire_window",
+            "type": "i64"
+          },
+          {
+            "name": "settlement_tolerance",
+            "type": "i64"
+          },
+          {
+            "name": "max_report_age",
+            "type": "i64"
+          },
+          {
+            "name": "max_future_skew",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ReportProcessed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "run_id",
+            "type": "u64"
+          },
+          {
+            "name": "observed_at",
+            "type": "i64"
+          },
+          {
+            "name": "updated",
+            "type": "u8"
+          },
+          {
+            "name": "rejected",
+            "type": "u8"
+          },
+          {
+            "name": "signers",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Seat",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "docs": [
+              "The trading account this seat belongs to; default when free."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc",
+            "type": "u64"
+          },
+          {
+            "name": "up",
+            "type": "u64"
+          },
+          {
+            "name": "down",
+            "type": "u64"
+          },
+          {
+            "name": "orders",
+            "docs": [
+              "Resting orders of this seat."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "_pad",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeatCollected",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc",
+            "type": "u64"
+          },
+          {
+            "name": "up",
+            "type": "u64"
+          },
+          {
+            "name": "down",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Series",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "window",
+            "type": "i64"
+          },
+          {
+            "name": "number",
+            "docs": [
+              "1, 2, ... per trend and window."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "opened_at",
+            "type": "i64"
+          },
+          {
+            "name": "expiry",
+            "type": "i64"
+          },
+          {
+            "name": "opening_index",
+            "type": "u64"
+          },
+          {
+            "name": "settlement_index",
+            "type": "u64"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "up_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "down_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "market",
+            "docs": [
+              "The series' order book account (set by `init_market`)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "up_supply",
+            "type": "u64"
+          },
+          {
+            "name": "down_supply",
+            "type": "u64"
+          },
+          {
+            "name": "backing",
+            "docs": [
+              "USDC held for this series."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeriesHead",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "window",
+            "type": "i64"
+          },
+          {
+            "name": "latest",
+            "type": "u64"
+          },
+          {
+            "name": "latest_expiry",
+            "type": "i64"
+          },
+          {
+            "name": "count",
+            "type": "u32"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeriesOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "window",
+            "type": "i64"
+          },
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "opened_at",
+            "type": "i64"
+          },
+          {
+            "name": "expiry",
+            "type": "i64"
+          },
+          {
+            "name": "opening_index",
+            "type": "u64"
+          },
+          {
+            "name": "up_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "down_mint",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SeriesSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "outcome",
+            "type": "u8"
+          },
+          {
+            "name": "opening_index",
+            "type": "u64"
+          },
+          {
+            "name": "settlement_index",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Session",
+      "docs": [
+        "A session key's limits, enforced on chain."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "key",
+            "type": "pubkey"
+          },
+          {
+            "name": "expires",
+            "type": "i64"
+          },
+          {
+            "name": "allowed",
+            "type": "u32"
+          },
+          {
+            "name": "daily_cap",
+            "type": "u64"
+          },
+          {
+            "name": "spent",
+            "docs": [
+              "Gross USDC this session moved out of the ledger today."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "day",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionGrant",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "session",
+            "type": "pubkey"
+          },
+          {
+            "name": "expires",
+            "type": "i64"
+          },
+          {
+            "name": "allowed",
+            "type": "u32"
+          },
+          {
+            "name": "daily_cap",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionGranted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "session",
+            "type": "pubkey"
+          },
+          {
+            "name": "expires",
+            "type": "i64"
+          },
+          {
+            "name": "allowed",
+            "type": "u32"
+          },
+          {
+            "name": "daily_cap",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionRevoked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "session",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetsMinted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SetsRedeemed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Settled",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expiry",
+            "type": "i64"
+          },
+          {
+            "name": "value",
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "docs": [
+              "1 when captured, 2 when the first observation came too late (missed)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementCaptured",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "expiry",
+            "type": "i64"
+          },
+          {
+            "name": "value",
+            "type": "u64"
+          },
+          {
+            "name": "missed",
+            "type": "bool"
+          },
+          {
+            "name": "first_observation",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SignersChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "signers",
+            "type": {
+              "vec": "pubkey"
+            }
+          },
+          {
+            "name": "threshold",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Slot",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "updated_at",
+            "docs": [
+              "Observation time of `index`."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "status_since",
+            "type": "i64"
+          },
+          {
+            "name": "below_floor_since",
+            "docs": [
+              "0 while at or above the floor, else the first observation below it."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "index",
+            "docs": [
+              "The index after the move clamp (6 decimals)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "raw",
+            "docs": [
+              "The last value the signers proposed, before the clamp."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "peak",
+            "type": "u64"
+          },
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "status",
+            "type": "u8"
+          },
+          {
+            "name": "asset_class",
+            "type": "u8"
+          },
+          {
+            "name": "history_head",
+            "type": "u8"
+          },
+          {
+            "name": "history_len",
+            "type": "u8"
+          },
+          {
+            "name": "pending_count",
+            "type": "u8"
+          },
+          {
+            "name": "settled_head",
+            "type": "u8"
+          },
+          {
+            "name": "settled_len",
+            "type": "u8"
+          },
+          {
+            "name": "_pad",
+            "type": {
+              "array": [
+                "u8",
+                5
+              ]
+            }
+          },
+          {
+            "name": "pending",
+            "type": {
+              "array": [
+                "i64",
+                64
+              ]
+            }
+          },
+          {
+            "name": "settled",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Settled"
+                  }
+                },
+                32
+              ]
+            }
+          },
+          {
+            "name": "history",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Checkpoint"
+                  }
+                },
+                96
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SocializedLoss",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "shortfall",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "StatusChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "from",
+            "type": "u8"
+          },
+          {
+            "name": "to",
+            "type": "u8"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Trade",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "side",
+            "type": "u8"
+          },
+          {
+            "name": "taker_dir",
+            "type": "u8"
+          },
+          {
+            "name": "maker_seq",
+            "type": "u64"
+          },
+          {
+            "name": "maker",
+            "type": "pubkey"
+          },
+          {
+            "name": "taker",
+            "type": "pubkey"
+          },
+          {
+            "name": "tick",
+            "type": "u16"
+          },
+          {
+            "name": "size",
+            "type": "u64"
+          },
+          {
+            "name": "usdc",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TradingAccount",
+      "docs": [
+        "A person's trading account. PDA `[\"acct\", wallet]` for wallet owners or",
+        "`[\"acct\", sha256(passkey)]` for passkey owners."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "kind",
+            "type": "u8"
+          },
+          {
+            "name": "label",
+            "type": "u8"
+          },
+          {
+            "name": "wallet",
+            "type": "pubkey"
+          },
+          {
+            "name": "passkey",
+            "type": {
+              "array": [
+                "u8",
+                33
+              ]
+            }
+          },
+          {
+            "name": "rent_payer",
+            "docs": [
+              "Who paid this account's rent; closing the account returns it to them."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "docs": [
+              "Owner requests signed by a passkey carry this nonce, so each signature works once."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "usdc",
+            "docs": [
+              "USDC held for the owner in the program's vault (6 decimals)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "sessions",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Session"
+                  }
+                },
+                4
+              ]
+            }
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "perp_seq",
+            "docs": [
+              "Perp positions and requests are numbered per account."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "open_perps",
+            "docs": [
+              "Open perp positions and pending requests."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Trend",
+      "docs": [
+        "A listed trend's description. PDA `[\"trend\", number]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "asset_class",
+            "type": "u8"
+          },
+          {
+            "name": "identifier",
+            "type": "string"
+          },
+          {
+            "name": "surfacer",
+            "docs": [
+              "The account credited for surfacing the trend (curation rewards)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "review_request_hash",
+            "docs": [
+              "SHA-256 of the AI review request and of its response, as the backend stored them."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "review_response_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "asset",
+            "docs": [
+              "Ticker of the asset behind the trend, if any (asset marks come from a price oracle)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "TrendListed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "identifier",
+            "type": "string"
+          },
+          {
+            "name": "asset_class",
+            "type": "u8"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "surfacer",
+            "type": "pubkey"
+          },
+          {
+            "name": "review_request_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "review_response_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "observed_at",
+            "type": "i64"
+          },
+          {
+            "name": "signers",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WinningsRedeemed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "series",
+            "type": "u64"
+          },
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "up",
+            "type": "u64"
+          },
+          {
+            "name": "down",
+            "type": "u64"
+          },
+          {
+            "name": "payout",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Withdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "to",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "balance",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}
