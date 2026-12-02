@@ -5,6 +5,7 @@ import { type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type Sol
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
 import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
+import { waitingPerpRequests } from "./perp-requests";
 import { measure, type Method, type Readings } from "./method";
 import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } from "./plan";
 import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
@@ -126,7 +127,15 @@ export class Oracle {
       }),
     ]);
     const rotating = new Set(queue.rotating);
-    const live: LiveTrend[] = chain.trends.filter((t) => t.status !== "retired" && !rotating.has(t.id));
+    // Perp requests fill only at the next report and expire before a steady trend's heartbeat: a
+    // trend with one waiting is due now, as one with a series waiting on its settlement is.
+    const waiting = await waitingPerpRequests(this.rpc, nowSec).catch((e: Error) => {
+      this.log({ err: e.message }, "perp requests unavailable");
+      return new Map<number, number>();
+    });
+    const live: LiveTrend[] = chain.trends
+      .filter((t) => t.status !== "retired" && !rotating.has(t.id))
+      .map((t) => (waiting.get(t.number) ? { ...t, pendingDue: t.pendingDue + waiting.get(t.number)! } : t));
     const statusOf = (id: string) => chain.trends.find((t) => t.id === id)?.status ?? null;
     const liveBases = new Set(chain.trends.filter((t) => t.status !== "retired").map((t) => baseOf(t.id)));
     const candidates: Candidate[] = queue.candidates
