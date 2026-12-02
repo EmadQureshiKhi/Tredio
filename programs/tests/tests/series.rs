@@ -166,3 +166,42 @@ fn outcome_tokens_move_to_a_wallet_and_back() {
     o.s.w.send(&[&wallet], vec![m]).ok();
     o.s.w.send(&[&session], vec![ix(tredio_id(), tredio::instruction::RedeemSets { amount: 5 * USDC }, redeem_metas(series, 1, acct, &session))]).ok();
 }
+
+#[test]
+fn a_session_acts_only_within_its_grant() {
+    use solana_keypair::Keypair;
+    use tredio::state::{action, OwnerAction, SessionGrant};
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "jensen-huang", 40_000_000).ok();
+    let (sent, series) = open_series(&mut o, 0, 1, 86_400);
+    sent.ok();
+    let (wallet, full, acct) = trader(&mut o, 100 * USDC, 50 * USDC);
+    let grant = |o: &mut Oracle, key: &Keypair, expires: i64, allowed: u32| {
+        let g = OwnerAction::GrantSession(SessionGrant { session: pk(&key.pubkey()), expires, allowed, daily_cap: 50 * USDC });
+        o.s.w.send(
+            &[&wallet],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::OwnerCall { action: g },
+                vec![r(o.s.config), w(acct), rs(wallet.pubkey()), r(ix_sysvar()), none(), none(), none()],
+            )],
+        )
+    };
+
+    // A session allowed only to redeem may not mint.
+    let redeem_only = Keypair::new();
+    grant(&mut o, &redeem_only, NOW + 7 * 86_400, 1 << action::REDEEM).ok();
+    mint(&mut o, series, 1, acct, &redeem_only, USDC).fails_with("ActionNotAllowed");
+
+    // A session that expires in five minutes mints until then, and not after.
+    let short = Keypair::new();
+    grant(&mut o, &short, NOW + 300, action::ALL).ok();
+    mint(&mut o, series, 1, acct, &short, USDC).ok();
+    o.s.w.set_time(NOW + 301);
+    mint(&mut o, series, 1, acct, &short, USDC).fails_with("SessionExpired");
+
+    // The full session still trades at the same moment, so the refusals came from the grants.
+    mint(&mut o, series, 1, acct, &full, USDC).ok();
+    let p: Position = o.s.w.account(&position_of(&acct, 1));
+    assert_eq!(p.up, 2 * USDC);
+}

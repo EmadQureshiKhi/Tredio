@@ -57,7 +57,7 @@ Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/sec
 | `accounts.rs` | Sponsored openings need a ticket, self-paid ones do not; deposit, session and withdraw; the faucet's daily limit; sessions with their own limits; only the upgrade authority initialises. |
 | `passkey.rs` | A real Chromium virtual-authenticator assertion verifies; replays, high-S signatures and other passkeys are refused. |
 | `oracle.rs` | Listings need the threshold; reports update, clamp and refuse (below threshold, a repeated signer, other bytes, a replayed run, a stale report); trends cool and retire. |
-| `series.rs` | A series from open to payout; ties go Down and missing values void; new risk needs an active, fresh trend; outcome tokens to a wallet and back. |
+| `series.rs` | A series from open to payout; ties go Down and missing values void; new risk needs an active, fresh trend; outcome tokens to a wallet and back; a session acts only within its grant (an action outside it and an expired key are refused). |
 | `book.rs` | Maker-taker fills and fees; sessions are anchored and owners are not; a capped sweep never rests across the book; a 40-fill sweep's cost; an expired market is cleaned up and closed. |
 | `perps.rs` | Open and close at the next report; a known next move cannot be traded; requests refund after their deadline; liquidation pays the keeper; open interest caps. |
 | `coins.rs` | Buy, sell and curation shares; the floor follows peak attention; graduation and the pool; coins to a wallet and back. |
@@ -125,7 +125,6 @@ Triage:
 - The five oracle signer keys are all run by the Tredio team, on devnet from one machine; separate hosts and a signer in a hardware enclave with an attestation are planned before mainnet ([ROADMAP.md](ROADMAP.md)).
 - A threshold of colluding signers can move an index within the clamp; the public audit makes every signed value attributable, not wrong values impossible.
 - The upgrade authority is a single key on devnet.
-- A session key's end time and action bits are checked in `state.rs` on every call, but the program tests exercise only the daily cap and a session acting as owner; an expired key and a disallowed action have no dedicated test yet.
 - The Lean model covers the money rules of series, the book, perps settlement and the clamp; it does not model coins or sessions.
 - Fuzzing runs in LiteSVM over the program's public instructions; it does not explore malformed account lists beyond what the integration tests cover.
 
