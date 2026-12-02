@@ -1,0 +1,4 @@
+# Secrets for the deployed services; never committed.
+env/
+# Keypair files the services sign with, mounted read-only at /run/secrets.
+keys/

@@ -1,0 +1,51 @@
+{
+  "network": "mainnet",
+  "cluster": "mainnet",
+  "status": "planned",
+  "note": "The plan for Solana mainnet: no program is deployed and no account below is live. programs/scripts/deploy.sh writes the live file; until then every address is null except Circle's USDC mint, which the programs settle in. There is no faucet on mainnet.",
+  "explorer": "https://explorer.solana.com",
+  "programs": {
+    "tredio": null
+  },
+  "accounts": {
+    "config": null,
+    "vault": null,
+    "registry": null,
+    "pool": null,
+    "usdcMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "lookupTable": null
+  },
+  "roles": {
+    "admin": null,
+    "upgradeAuthority": null,
+    "sponsor": null,
+    "ticketSigner": null,
+    "treasury": null
+  },
+  "oracle": {
+    "signers": [],
+    "threshold": 3,
+    "plan": "5 signer keys, each on its own host, run by the team; 3 signatures for every report and listing."
+  },
+  "params": {
+    "registry": {
+      "stalenessLimit": 900,
+      "maxMoveBps": 5000,
+      "attentionFloor": 5000000,
+      "coolingWindow": 3600,
+      "retireWindow": 7200,
+      "staleRetireWindow": 21600,
+      "settlementTolerance": 900,
+      "maxReportAge": 600,
+      "maxFutureSkew": 60
+    },
+    "seriesTestWindow": 0,
+    "bookTakerFeeBps": 20,
+    "maxOpenInterestPerSide": 250000000000,
+    "passkeyRpId": "tredio.bid"
+  },
+  "builds": {
+    "tredio": null,
+    "how": "solana-verify build of the release commit (Solana Foundation verifiable-build image, platform tools v1.57); the hash is solana-verify get-executable-hash"
+  }
+}

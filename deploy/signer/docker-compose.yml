@@ -1,0 +1,41 @@
+# One oracle signer, on a host of its own: the signer and Caddy for TLS. Each of the five signers
+# runs this on a separate machine, with its own key; the coordinator (the oracle service) asks them
+# over HTTPS with SIGNER_TOKEN, and each recomputes every index from the readings itself before it
+# signs, reading the chain on its own.
+# Run from this folder: SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
+# env/signer.env holds SIGNER_TOKEN, SOLANA_CLUSTER and the RPC keys (see apps/oracle/.env.example);
+# keys/oracle-signer.json is this signer's keypair. Both are gitignored.
+name: tredio-signer
+
+services:
+  signer:
+    build: { context: ../.., dockerfile: apps/oracle/Dockerfile }
+    command: ["bun", "apps/oracle/src/signer-server.ts"]
+    restart: unless-stopped
+    env_file: env/signer.env
+    environment: { PORT: "4610", SIGNER_KEYPAIR: /run/secrets/oracle-signer.json }
+    volumes: ["./keys:/run/secrets:ro"]
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:4610/live').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [signer]
+    environment: { SIGNER_DOMAIN: "${SIGNER_DOMAIN:?set SIGNER_DOMAIN to this signer's host name}" }
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

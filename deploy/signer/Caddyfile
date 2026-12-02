@@ -1,0 +1,6 @@
+# The signer's one public endpoint. It answers only requests that carry SIGNER_TOKEN, so only the
+# coordinator gets signatures; /live and /health show it is up and which key it signs with.
+{$SIGNER_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy signer:4610
+}

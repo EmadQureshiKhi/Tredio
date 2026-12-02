@@ -1,0 +1,61 @@
+{
+  "network": "devnet",
+  "cluster": "devnet",
+  "explorer": "https://explorer.solana.com/?cluster=devnet",
+  "programs": {
+    "tredio": "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN",
+    "faucet": "8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx"
+  },
+  "accounts": {
+    "config": "9A689tQnGpDbEYxunvBokJuKoe1VN5zQULkGkhNYwgLY",
+    "vault": "7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e",
+    "registry": "DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc",
+    "pool": "DAsr2PkjLToNujAF4V2NfY4Kt3bvNEN68XW7nF7rf6Jp",
+    "usdcMint": "3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF",
+    "lookupTable": "Bnep9tt2Kk2bvw1utSWkmd9B73we3c2KppLa9jo4oJ5m"
+  },
+  "roles": {
+    "admin": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5",
+    "upgradeAuthority": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5",
+    "sponsor": "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU",
+    "ticketSigner": "5SoKEUZBNTdg9eBC7WeokysGj3WTHyV7KZG6iLCdv5CM",
+    "treasury": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5"
+  },
+  "oracle": {
+    "signers": [
+      "AjMMEss8dd4NKji8bevRY6Q4tyS1AQsQ7J2myjfXBjYB",
+      "5bjFwkeguxDubGWFeVvBLNgkW6rRu7wJBmFPhBwGhBB7",
+      "HdRKK9adLz6T4Gjc8s2RrcqVyV1zswBYKqzWFNYxy2pG",
+      "6QPiB42qEcKSLF3z9CQjNdViLU3CRLG16N6vf9vKtM8t",
+      "77oTpHqeSoWSKnZHq1Yw3GFYCeycLiVf2HFXzfMbhMBv"
+    ],
+    "threshold": 3
+  },
+  "params": {
+    "registry": {
+      "stalenessLimit": 900,
+      "maxMoveBps": 5000,
+      "attentionFloor": 5000000,
+      "coolingWindow": 3600,
+      "retireWindow": 7200,
+      "staleRetireWindow": 21600,
+      "settlementTolerance": 900,
+      "maxReportAge": 600,
+      "maxFutureSkew": 60
+    },
+    "seriesTestWindow": 900,
+    "bookTakerFeeBps": 20,
+    "maxOpenInterestPerSide": 250000000000,
+    "passkeyRpId": "tredio.bid",
+    "faucetDailyLimit": 1000000000
+  },
+  "builds": {
+    "tredio": "ce26a6878f2eee7cfd0ae3c37dbc6b3f6a5e7d7a7bad66d8d8e6862a806170ce",
+    "tredio_faucet": "b74678a28c831983d88df2f58fbb4fee9ae0764790b23388b9cd8a67f00a45bb",
+    "how": "solana-verify build (Solana Foundation verifiable-build image, platform tools v1.57); the hash is solana-verify get-executable-hash"
+  },
+  "idl": {
+    "tredio": "on chain through the program metadata program (seed idl)",
+    "tredio_faucet": "on chain through the program metadata program (seed idl)"
+  }
+}

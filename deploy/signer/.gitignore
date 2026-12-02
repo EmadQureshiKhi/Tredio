@@ -1,0 +1,3 @@
+# This signer's secrets: its env file and its keypair. Never committed.
+env/
+keys/

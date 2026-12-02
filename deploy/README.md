@@ -1,0 +1,81 @@
+# Deploying Tredio
+
+The server side (Postgres, the API, the sponsor, the oracle coordinator and every service) runs on one machine with Docker Compose, behind Caddy for TLS.
+Each oracle signer runs on a host of its own, from [signer/](signer).
+The three sites (app, console, website) run on Vercel.
+The programs are already on Solana devnet; their addresses come from `deployments/devnet.json`, which every image reads.
+
+## The machine
+
+Any Linux host with Docker and 2 GB of memory or more works.
+`api.tredio.bid` and `relay.tredio.bid` point at it through Cloudflare's proxy, with the SSL mode at Full (strict), and the host's firewall opens ports 80 and 443 only to [Cloudflare's ranges](https://www.cloudflare.com/ips).
+Caddy gets its certificates over HTTP-01 through the proxy and redirects to HTTPS itself, so Cloudflare's "Always Use HTTPS" stays off.
+The [Caddyfile](Caddyfile) takes the visitor's address from `CF-Connecting-IP` only on requests from those ranges and passes it on as the one `X-Forwarded-For` entry, so the API and the sponsor run with `TRUSTED_PROXY_HOPS=1`.
+Without a proxy in front, point the names straight at the machine and open 80 and 443 to everyone; nothing else changes.
+
+```bash
+git clone <this repository> tredio && cd tredio/deploy
+mkdir -p env keys
+```
+
+Create one env file per service in `deploy/env/`, starting from the `.env.example` beside its code, with addresses inside the Compose network.
+Service keypairs go in `deploy/keys/` (gitignored) and are named in each env file; set `SOLANA_CLUSTER=devnet` and `HELIUS_API_KEYS` in each.
+
+| File | Start from | Inside the network |
+| --- | --- | --- |
+| `postgres.env` | `POSTGRES_USER=tredio`, `POSTGRES_PASSWORD=...`, `POSTGRES_DB=tredio` | |
+| `backend.env` | `backend/.env.example` | `DATABASE_URL=postgres://tredio:...@postgres:5432/tredio`, `INDEXER_DATABASE_URL=...@postgres:5432/tredio_indexer`, `STATUS_SERVICES` listing each service's `http://<name>:<port>/health`, `TRUSTED_PROXY_HOPS=1` |
+| `relayer.env` | `apps/relayer/.env.example` | `ALLOWED_ORIGINS=https://app.tredio.bid`, `TRUSTED_PROXY_HOPS=1` |
+| `oracle.env` | `apps/oracle/.env.example` | `BACKEND_URL=http://backend:4000`, `SIGNER_URLS` naming the five signer hosts, `SIGNER_TOKEN` |
+| `keeper.env` | `apps/keeper/.env.example` | |
+| `indexer.env` | `apps/indexer/.env.example` | `DATABASE_URL=...@postgres:5432/tredio_indexer` |
+| `market-maker.env` | `apps/market-maker/.env.example` | The state file is on the `mm-state` volume. |
+| `autopilot.env` | `apps/autopilot/.env.example` | `DATABASE_URL=...@postgres:5432/tredio`, `AUTOPILOT_SPONSOR_URL=http://relayer:4100` |
+| `topup.env` | `apps/topup/.env.example` | The fleet refill: which keys it keeps funded, and from which treasury key. |
+| `activity.env` | `apps/activity/.env.example` | `BACKEND_URL=http://backend:4000`; the demo traders' personas in `env/activity-personas.json`. |
+
+The hosted backend needs a new database: its schema (`backend/src/db/schema`) is applied on start.
+Then:
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl https://api.tredio.bid/v1/status
+```
+
+`/v1/status` lists every service's health; each service also answers `/health` and `/live` inside the network, and `autoheal` restarts one that stops answering.
+
+## The signers
+
+Each of the five signers runs [signer/docker-compose.yml](signer/docker-compose.yml) on its own host: the signer server and Caddy for TLS, under a name such as `signer-1.tredio.bid`.
+
+```bash
+cd deploy/signer
+mkdir -p env keys
+# env/signer.env: SIGNER_TOKEN (the coordinator's), SOLANA_CLUSTER, HELIUS_API_KEYS
+# keys/oracle-signer.json: this signer's keypair, never copied anywhere else
+SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
+```
+
+A signer answers only requests that carry `SIGNER_TOKEN`, recomputes every index from the readings and reads the chain itself before it signs.
+The registry trusts the five public keys in `deployments/devnet.json` (`oracle.signers`) with a threshold of 3; replacing a signer is `set_signers` by the admin.
+
+## The sites
+
+Create three Vercel projects from the repository, with these root directories and environment variables:
+
+| Project | Root directory | Domain | Environment |
+| --- | --- | --- | --- |
+| App | `frontend` | `app.tredio.bid` | `NEXT_PUBLIC_API_URL=https://api.tredio.bid`, `NEXT_PUBLIC_SPONSOR_URL=https://relay.tredio.bid`, `NEXT_PUBLIC_APP_URL=https://app.tredio.bid`, `NEXT_PUBLIC_HELIUS_KEYS` (origin-locked keys), `NEXT_PUBLIC_PASSKEY_RP_ID=tredio.bid` |
+| Console | `admin` | `admin.tredio.bid` | `NEXT_PUBLIC_BACKEND_URL=https://api.tredio.bid`, `NEXT_PUBLIC_SOLANA_CLUSTER=devnet`, `NEXT_PUBLIC_ADMIN_WALLETS=...` |
+| Website | `landing-page` | `tredio.bid` | `NEXT_PUBLIC_APP_URL=https://app.tredio.bid`, `NEXT_PUBLIC_BACKEND_URL=https://api.tredio.bid`, `NEXT_PUBLIC_SITE_URL=https://tredio.bid`, `NEXT_PUBLIC_SOURCE_URL` (the public repository) |
+
+Each domain is a DNS-only CNAME to the target Vercel shows for it, with `www.tredio.bid` redirecting to `tredio.bid`.
+Keep "Include files outside the root directory" on: the sites import `packages/` and `deployments/`.
+
+## Checking a deployment
+
+```bash
+pnpm verify --chain-only
+pnpm audit:index --hours 2
+```
