@@ -1,0 +1,88 @@
+import { expect, test } from "@playwright/test";
+import { band } from "../src/lib/trade/math";
+import { installTestWallet, liveSeries, restAsk, seed } from "./devnet";
+
+/**
+ * A wallet's whole path on devnet: connect a Wallet Standard wallet (one signature opens the
+ * sponsored trading account and grants this device a session), draw faucet USDC and deposit it,
+ * mint pairs and buy Up against a resting ask, request a perp that fills at the next report, and
+ * see it all in the portfolio. Nothing here holds SOL; the sponsor pays every fee.
+ */
+
+const shots = process.env.E2E_SHOTS ?? "test-results/live/shots";
+
+test("a wallet opens an account, funds it and trades every market without a prompt", async ({ page }) => {
+  const wallet = await installTestWallet(page, seed("wallet"));
+  const live = await liveSeries(300);
+  test.skip(!live, "no open series with five minutes left; start the oracle and keeper");
+  const { identifier, series } = live!;
+
+  // A second account rests an Up ask a little under the attention-implied value, so it stays inside
+  // the session band even if the next report moves the index before the buy lands.
+  const trend = (await (await fetch(`${process.env.E2E_API_URL ?? "http://localhost:4000"}/v1/trends/${encodeURIComponent(identifier)}`)).json()) as { trend: { index: number; updatedAt: number } };
+  const b = band("up", BigInt(Math.round(trend.trend.index * 1e6)), series.openingIndex, series.expiry - Math.floor(Date.now() / 1000));
+  const askTick = Math.max(2, b.fairTick - 10);
+  await restAsk(seed("maker"), series, askTick, 20_000_000n);
+
+  // Connect: one wallet signature opens the account and grants the session.
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
+  await page.locator('[data-wallet="E2E Wallet"]').click();
+  await expect(page.getByTestId("account-address")).toBeVisible({ timeout: 90_000 });
+  const account = await page.getByTestId("account-address").getAttribute("data-address");
+  expect(account).toBeTruthy();
+  expect(account).not.toBe(wallet);
+  await page.keyboard.press("Escape");
+
+  // Faucet USDC, drawn by the session key and deposited in one transaction.
+  await page.goto("/deposit");
+  await page.getByTestId("faucet-claim").click();
+  await expect(page.getByTestId("faucet-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+  await expect(page.getByTestId("deposit-balance")).not.toHaveText("0.00");
+  await page.screenshot({ path: `${shots}/deposit-funded.png`, fullPage: true });
+
+  // The trend: mint pairs, then buy Up against the resting ask (IOC within the band).
+  await page.goto(`/t/${encodeURIComponent(identifier)}`);
+  const panel = page.getByTestId("trade-panel");
+  await expect(panel.getByTestId("depth-up")).toBeVisible();
+  await panel.getByTestId("pairs-toggle").click();
+  await panel.getByTestId("mint-amount").fill("5");
+  await panel.getByTestId("mint-pairs").click();
+  await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+  await expect(panel.getByTestId("holding-up")).toContainText("5");
+
+  await panel.getByTestId("outcome-amount").fill("2");
+  await expect(panel.getByTestId("outcome-submit")).toBeEnabled();
+  await panel.getByTestId("outcome-submit").click();
+  await expect(panel.getByTestId("outcome-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+  await page.screenshot({ path: `${shots}/trend-bought.png`, fullPage: true });
+  await panel.screenshot({ path: `${shots}/panel-market.png` });
+  await panel.getByRole("radio", { name: "Limit" }).click();
+  await panel.screenshot({ path: `${shots}/panel-limit.png` });
+  await panel.getByRole("radio", { name: "Market" }).click();
+
+  // A perp request: it fills at the next oracle report.
+  await panel.getByRole("radio", { name: "Perp" }).click();
+  await panel.getByTestId("perp-margin").fill("5");
+  await panel.getByTestId("perp-submit").click();
+  await expect(panel.getByTestId("perp-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+  await expect(panel.getByTestId("perp-position").first()).toBeVisible();
+  await expect(panel.getByTestId("perp-position").first()).toHaveAttribute("data-state", "open", { timeout: 240_000 });
+  await panel.screenshot({ path: `${shots}/panel-perp.png` });
+  await panel.getByRole("radio", { name: "Coin" }).click();
+  await page.waitForTimeout(1500);
+  await panel.screenshot({ path: `${shots}/panel-coin.png` });
+
+  // The portfolio shows the pairs, the Up bought, the perp and this device's session.
+  await page.goto("/portfolio");
+  await expect(page.getByTestId("outcome-row").first()).toBeVisible();
+  await expect(page.getByTestId("perp-position").first()).toBeVisible();
+  await expect(page.locator('[data-testid="session-row"][data-mine="true"]')).toBeVisible();
+  await page.screenshot({ path: `${shots}/portfolio.png`, fullPage: true });
+
+  // A withdrawal goes back to the owning wallet; the wallet signs it.
+  await page.goto("/settings");
+  await page.getByTestId("withdraw-amount").fill("1");
+  await page.getByTestId("withdraw-submit").click();
+  await expect(page.getByTestId("settings-account").getByTestId("tx-status").last()).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+});
