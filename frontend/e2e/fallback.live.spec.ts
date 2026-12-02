@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
 import type { Address } from "@solana/kit";
 import { pdas } from "@tredio/sdk/browser";
+import { DEPLOYMENT } from "../src/lib/config";
 import { rpc } from "../src/lib/solana/rpc";
 import { ensureSol, feePayerOf, installTestWallet, seed } from "./devnet";
+
+const SPONSOR = DEPLOYMENT.roles.sponsor;
 
 /**
  * The wallet paying for itself on devnet, the two ways it happens: a wallet that changes the
@@ -22,16 +25,32 @@ async function newest(address: string): Promise<string> {
   return s.signature;
 }
 
-test("a wallet that changes the transaction pays the fee itself, and the account opens", async ({ page }) => {
-  const s = seed("changer");
-  const wallet = await installTestWallet(page, s, { changes: true });
+test("a wallet that sets its own priority fee is still sponsored, and the account opens", async ({ page }) => {
+  const s = seed("fee-setter");
+  const wallet = await installTestWallet(page, s, { changes: "fee" });
+  const account = await pdas.walletAccount(wallet as Address);
+
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
+  await page.locator('[data-wallet="E2E Fee Setter"]').click();
+  await expect(page.getByTestId("account-address")).toBeVisible({ timeout: 120_000 });
+  expect(await page.getByTestId("account-address").getAttribute("data-address")).toBe(account);
+  await expect(page.getByText("Your wallet pays this fee")).toHaveCount(0);
+  const sig = await newest(account);
+  expect(await feePayerOf(sig)).toBe(SPONSOR);
+  console.log(`wallet set its own priority fee, sponsor paid: ${sig}`);
+});
+
+test("a wallet that adds its own instruction pays the fee itself, and the account opens", async ({ page }) => {
+  const s = seed("guard");
+  const wallet = await installTestWallet(page, s, { changes: "guard" });
   test.skip(!(await ensureSol(wallet, 0.03)), "set E2E_FUNDER_KEYPAIR to fund the test wallet");
   const account = await pdas.walletAccount(wallet as Address);
 
   await page.goto("/");
   await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
-  await page.locator('[data-wallet="E2E Changer"]').click();
-  // The wallet changed the sponsored transaction: the app says the wallet pays, and asks once more.
+  await page.locator('[data-wallet="E2E Guard"]').click();
+  // The wallet changed the sponsored transaction beyond its fee: the app says the wallet pays, and asks once more.
   await expect(page.getByText("Your wallet pays this fee").first()).toBeVisible({ timeout: 90_000 });
   await page.screenshot({ path: `${shots}/fallback-notice.png` });
   await expect(page.getByTestId("account-address")).toBeVisible({ timeout: 90_000 });

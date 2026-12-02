@@ -46,10 +46,13 @@ test("a wallet opens an account, funds it and trades every market without a prom
   const panel = page.getByTestId("trade-panel");
   await expect(panel.getByTestId("depth-up")).toBeVisible();
   await panel.getByTestId("pairs-toggle").click();
+  // The account persists across runs (e2e/.state), so it may already hold Up from this series.
+  const upHeld = async () => ((await panel.getByTestId("holding-up").count()) ? Number(await panel.getByTestId("holding-up").textContent()) : 0);
+  const upBefore = await upHeld();
   await panel.getByTestId("mint-amount").fill("5");
   await panel.getByTestId("mint-pairs").click();
   await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
-  await expect(panel.getByTestId("holding-up")).toContainText("5");
+  await expect.poll(upHeld, { timeout: 60_000 }).toBe(upBefore + 5);
 
   await panel.getByTestId("outcome-amount").fill("2");
   await expect(panel.getByTestId("outcome-submit")).toBeEnabled();

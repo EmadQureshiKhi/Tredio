@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
+
+/** The passkey domain: passkeys work only under it, so local passkey runs use app.<it> mapped to this machine. */
+const passkeyRpId: string = JSON.parse(readFileSync(path.join(__dirname, "../deployments/devnet.json"), "utf8")).params.passkeyRpId;
 
 /**
  * No framing (session trades need no prompt, so a framing page could click for the user), no
@@ -26,6 +30,9 @@ const nextConfig: NextConfig = {
   // End-to-end runs build into their own directory so they never collide with another build.
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   devIndicators: false,
+  // `next dev` serves its own scripts only to localhost unless a host is listed; the passkey spec
+  // opens the app as app.<passkey domain> (see e2e/passkey.live.spec.ts).
+  allowedDevOrigins: [`app.${passkeyRpId}`],
   images: { remotePatterns: [{ hostname: "pbs.twimg.com" }, { hostname: "upload.wikimedia.org" }] },
   experimental: {
     // Optimistic routing predicts a link's route from one already seen and keys its params by the

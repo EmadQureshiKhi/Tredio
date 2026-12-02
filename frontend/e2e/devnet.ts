@@ -41,43 +41,58 @@ export function seed(name: string): Uint8Array {
 export const addressOf = (s: Uint8Array) => getAddressDecoder().decode(ed25519.getPublicKey(s));
 export const signerOf = (s: Uint8Array): Promise<KeyPairSigner> => createKeyPairSignerFromPrivateKeyBytes(s);
 
-/** The ComputeBudget program: a wallet that changes the message adds one of its instructions. */
+/** The ComputeBudget program, and the Memo program a "guard" change adds. */
 const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111";
+const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+
+/** How a test wallet changes a message before signing it, as real wallets do. */
+export type WalletChange = "fee" | "guard";
 
 /**
- * Adds a ComputeBudget `SetLoadedAccountsDataSizeLimit` (64 MiB) at the end of a compiled message,
- * as a real wallet that adds its own instructions would. The program is already among the message's
- * accounts (every Tredio transaction starts with two compute-budget instructions).
+ * `fee`: sets its own priority fee (rewrites the `SetComputeUnitPrice` instruction to 100,000
+ * micro-lamports a unit, as Solflare does). `guard`: appends an instruction of another program (a
+ * memo), as a wallet that adds its own guard instruction does; the program joins the message's
+ * accounts, so indices into address lookup tables shift by one.
  */
-function appendBudgetInstruction(message: Uint8Array): Uint8Array {
+function changeMessage(message: Uint8Array, change: WalletChange): Uint8Array {
   const m = getCompiledTransactionMessageDecoder().decode(message);
   // Tredio sends version 0 messages (v1 messages carry their instructions differently).
   if (m.version !== 0 && m.version !== "legacy") return message;
-  const programIndex = m.staticAccounts.indexOf(COMPUTE_BUDGET as Address);
-  if (programIndex < 0) return message;
-  const data = new Uint8Array(5);
-  data[0] = 4;
-  new DataView(data.buffer).setUint32(1, 64 * 1024 * 1024, true);
-  return new Uint8Array(getCompiledTransactionMessageEncoder().encode({ ...m, instructions: [...m.instructions, { programAddressIndex: programIndex, data }] }));
+  if (change === "fee") {
+    const budget = m.staticAccounts.indexOf(COMPUTE_BUDGET as Address);
+    const data = new Uint8Array(9);
+    data[0] = 3;
+    new DataView(data.buffer).setBigUint64(1, 100_000n, true);
+    const instructions = m.instructions.map((ix) => (ix.programAddressIndex === budget && ix.data?.[0] === 3 ? { ...ix, data } : ix));
+    return new Uint8Array(getCompiledTransactionMessageEncoder().encode({ ...m, instructions } as never));
+  }
+  const n = m.staticAccounts.length;
+  const shift = (i: number) => (i >= n ? i + 1 : i);
+  const instructions = [
+    ...m.instructions.map((ix) => ({ ...ix, programAddressIndex: shift(ix.programAddressIndex), accountIndices: ix.accountIndices?.map(shift) })),
+    { programAddressIndex: n, data: new TextEncoder().encode("guard") },
+  ];
+  const header = { ...m.header, numReadonlyNonSignerAccounts: m.header.numReadonlyNonSignerAccounts + 1 };
+  return new Uint8Array(getCompiledTransactionMessageEncoder().encode({ ...m, header, staticAccounts: [...m.staticAccounts, MEMO as Address], instructions } as never));
 }
 
 /**
  * Registers a Wallet Standard wallet on the page (both registration paths), with
  * `solana:signTransaction` and `solana:signMessage` signed in Node by `walletSeed`. "E2E Wallet"
  * signs only as its own address and never changes the transaction; with `changes`, the wallet
- * ("E2E Changer") appends a compute-budget instruction to every message before signing it, and
- * returns the other signatures as they were (now over another message), as a real wallet does.
+ * ("E2E Fee Setter" or "E2E Guard") changes every message before signing it (see `changeMessage`),
+ * and returns the other signatures as they were (now over another message), as a real wallet does.
  */
-export async function installTestWallet(page: Page, walletSeed: Uint8Array, opts: { changes?: boolean } = {}): Promise<string> {
+export async function installTestWallet(page: Page, walletSeed: Uint8Array, opts: { changes?: WalletChange } = {}): Promise<string> {
   const address = addressOf(walletSeed);
   const publicKey = Array.from(ed25519.getPublicKey(walletSeed));
-  const name = opts.changes ? "E2E Changer" : "E2E Wallet";
+  const name = opts.changes === "fee" ? "E2E Fee Setter" : opts.changes === "guard" ? "E2E Guard" : "E2E Wallet";
   await page.exposeFunction("__e2eSignTransaction", (wire: number[]) => {
     const bytes = Uint8Array.from(wire);
     // Wire: compact-u16 signature count (one byte below 128), the signatures, then the message.
     const count = bytes[0]!;
     const before = bytes.slice(1 + 64 * count);
-    const message = opts.changes ? appendBudgetInstruction(before) : before;
+    const message = opts.changes ? changeMessage(before, opts.changes) : before;
     const keys = getCompiledTransactionMessageDecoder().decode(message).staticAccounts;
     const at = keys.indexOf(address as Address);
     if (at < 0 || at >= count) throw new Error("not a signer of this transaction");
