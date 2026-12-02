@@ -1,0 +1,43 @@
+# Tredio app
+
+> The Tredio web app: trade the attention on what the internet is talking about, on Solana.
+> Each listed trend has an attention index from 0 to 100 that a 3-of-5 threshold oracle records on Solana.
+> People trade it through Up/Down outcome series settled in USDC on Tredio's own on-chain order book, attention perps up to 3x and trend coins on bonding curves.
+> The app runs on Solana devnet; every balance there is a test asset with no monetary value.
+
+## Pages
+
+- `/`: live trends and their attention index.
+- `/t/{identifier}`: one trend (for example `/t/topic:world-cup`), with its index history, trading and the calls people made on it.
+- `/portfolio`: what the signed-in account holds, valued live.
+- `/autopilot`: rules that trade a trend's attention perp when its attention moves.
+- `/copy`: follow a trader's attention perps from your own account, or copy a leader's paid signals.
+- `/leaders`: callers, traders and Autopilot rules ranked by settled results.
+- `/c/{id}`: a caller's public record and paid signals channel, or a trading account's record.
+- `/radar`: approved topics waiting for a live market.
+- `/deposit`: draw test USDC from the faucet and deposit it, or deposit USDC a wallet holds.
+- `/status`: health of the oracle, Solana, every service and the keys they send from.
+
+## Accounts
+
+- A trading account is a program account (a PDA) owned by a Solana wallet (Solflare, Phantom or any Wallet Standard wallet) or by a passkey (Face ID, a fingerprint or a security key); a passkey account has no seed phrase.
+- The owner grants a session key that lasts 7 days and moves at most 500 USDC a day; the Tredio program checks its expiry, its allowed actions and its daily cap, and trades sign with it without a prompt.
+- A sponsor pays the network fees and rent, so a new account needs no SOL.
+- Owner requests (granting or revoking a session, withdrawing) are signed by the wallet, or by the passkey through Solana's secp256r1 precompile.
+- Test USDC comes from Tredio's faucet program, at most 1,000 USDC a day per key.
+
+## Programs on Solana devnet
+
+- Tredio program `HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN`: trading accounts and sessions, the attention index registry, Up/Down series, the order book, perps and coins.
+- Faucet program `8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx`: test USDC.
+- Registry `DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc`: each trend's attention index, written only by reports that 3 of the 5 oracle signers signed (checked by the Ed25519 precompile).
+- USDC vault `7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e` and test USDC mint `3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF` (6 decimals).
+- Accounts the team runs carry a label on chain: 1 is the house market maker, 2 the demo traders.
+
+Index values on chain have 6 decimals (1000000 is one point), and so do USDC amounts; the API answers index values in points.
+Every program and account can be read on Solana Explorer or Solscan with `?cluster=devnet`; both programs run builds anyone can reproduce, and their IDLs are on chain.
+
+## API
+
+The app reads Tredio's API for trends, history, calls and leaderboards; `GET /v1/status` reports its health and `GET /v1/trends` lists live trends.
+The website's llms.txt (https://tredio.bid/llms.txt) describes the API and the agent integrations: the MCP server, the agent skill and the x402 paid routes.
