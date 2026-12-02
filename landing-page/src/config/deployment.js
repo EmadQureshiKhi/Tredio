@@ -1,0 +1,12 @@
+// The deployment the site describes, read from deployments/<cluster>.json at build time (next.config.mjs).
+// Null when the record was not there at build time; pages then leave the addresses out.
+export const DEPLOYMENT = process.env.TREDIO_DEPLOYMENT ? JSON.parse(process.env.TREDIO_DEPLOYMENT) : null;
+
+// Where the source code is published. Set NEXT_PUBLIC_SOURCE_URL at build time once the repository is public.
+export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || "";
+
+export const SECURITY_EMAIL = "security@tredio.bid";
+
+/** An address on the Solana Explorer, on the deployment's cluster. */
+export const explorer = (address) =>
+  `https://explorer.solana.com/address/${address}${DEPLOYMENT && DEPLOYMENT.cluster !== "mainnet" ? `?cluster=${DEPLOYMENT.cluster}` : ""}`;

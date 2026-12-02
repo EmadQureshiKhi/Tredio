@@ -1,0 +1,50 @@
+# Tredio
+
+> Tredio turns what the internet is talking about into markets on Solana.
+> A radar finds trends, and an oracle of five signers scores each listed trend's attention from 0 to 100; Tredio's program records a report only when three of the five signed its exact bytes, checked through Solana's Ed25519 precompile.
+> People and agents trade that index from a Solana wallet or a passkey, with no SOL: attention perps up to 3x filled at the next oracle report, Up/Down series on Tredio's own on-chain order book settled in USDC, and trend coins on bonding curves.
+> Tredio is live on Solana devnet; every balance there is a test asset with no monetary value.
+
+## Links
+
+- [Website](https://tredio.bid): what Tredio is and how it works.
+- [App](https://app.tredio.bid): connect Solflare (or another Solana wallet) or use a passkey, and trade on Solana devnet; Tredio's sponsor pays the fees.
+- [API](https://api.tredio.bid): JSON over HTTPS; the root lists the main routes.
+- [Security](https://tredio.bid/security): how to report an issue, and the deployed programs with their reproducible build hashes.
+- [Source](https://tredio.bid/source): where the code lives and how to rebuild the programs and compare their bytes.
+- [This file](https://tredio.bid/llms.txt): the reference for agents.
+
+## API
+
+Base URL: `https://api.tredio.bid`.
+The API answers index values in points (51.86 is 51.86 points); on chain they have 6 decimals (1000000 is one point), as do USDC amounts.
+
+- `GET /v1/status`: health of the oracle, markets and services.
+- `GET /v1/trends`: live trends with their current attention index.
+- `GET /v1/trends/{identifier}`: one trend, with its registry slot and current state.
+- `GET /v1/trends/{identifier}/stats`: trading activity for one trend.
+- `GET /v1/candidates`: approved candidates waiting to list, with recent readings.
+- `GET /v1/reviews/{hash}`: a stored AI review, whose hash the trend's account carries on chain.
+- `GET /v1/leaderboard/traders`: traders ranked by results.
+
+## For agents
+
+- MCP: `packages/mcp` in the repository is an MCP server (stdio) that reads trends, markets and accounts straight from the program, and whose `verify_index` checks an index value's threshold signatures itself.
+  Its trade tools (Up/Down orders, sets, perps, coins) send from a session key the account's owner granted, and only within a spending policy the user writes.
+- Skill: `skills/tredio/SKILL.md` in the repository teaches an agent to read, verify and trade Tredio safely.
+- x402: `GET /v1/x402` lists the paid routes (`GET /v1/x402/trends/{identifier}/history` for 0.01 USDC: every checkpoint and source reading; `POST /v1/x402/backtests` for 0.02 USDC).
+  They follow x402 v2's `exact` scheme on Solana: the route answers 402 with `PAYMENT-REQUIRED`, the agent signs a USDC transfer and sends it in `PAYMENT-SIGNATURE`, and Tredio's sponsor verifies and settles it, so the agent needs USDC and no SOL.
+  On devnet the asset is Tredio's test USDC, which an x402 client has to allow explicitly.
+- Paid signals: `GET /v1/signals/channels` lists leaders who sell trade signals and `GET /v1/signals` the feed, sealed until each signal's reveal; early access is bought in USDC.
+  Each signal's SHA-256 is committed on chain in a memo before anyone can read it; positions on chain stay public, and what is private is the signal and its timing.
+- Autopilot: an owner grants Autopilot's executor a session key on their trading account; the program limits that key to the actions granted, a daily USDC cap and an end time, and the owner can revoke it at any moment.
+- Verification: every index value on Solana carries the signatures of a threshold of the registry's signers, so an agent can check a number on chain instead of trusting the API.
+
+## How it works
+
+1. Radar: Elfa, Bluesky, Nansen, CoinGecko, GeckoTerminal, Wikipedia and other public sources propose trends, and a language model helps review them.
+2. Oracle: each signer recomputes every index from the readings and reads the chain itself before signing; the coordinator submits a report once three of five have signed, and the registry checks every signature.
+3. Audit: an hourly public job fetches every report and listing from the chain and checks each signature again over the exact bytes.
+4. Markets: each trend gets 24-hour and 7-day Up/Down series on Tredio's own order book, an attention perp and a trend coin, all in one Solana program.
+5. Accounts: a trading account is owned by a wallet or a passkey; one approval grants a week-long session key whose limits the program enforces, and Tredio's sponsor pays the fees and rent.
+6. Labels: the house market maker and the team's demo traders carry on-chain labels, so every quote shows who placed it.

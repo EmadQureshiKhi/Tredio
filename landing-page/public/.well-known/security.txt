@@ -1,0 +1,5 @@
+Contact: mailto:security@tredio.bid
+Expires: 2027-12-01T00:00:00.000Z
+Policy: https://tredio.bid/security
+Preferred-Languages: en
+Canonical: https://tredio.bid/.well-known/security.txt
