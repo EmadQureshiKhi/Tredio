@@ -1,0 +1,36 @@
+import { readFileSync } from "node:fs";
+import { keysFrom } from "@tredio/sdk";
+import { z } from "zod";
+
+const optional = <T extends z.ZodType>(inner: T) => z.preprocess((v) => (v === "" ? undefined : v), inner.optional());
+
+const schema = z.object({
+  PORT: z.coerce.number().int().positive().default(4100),
+  SOLANA_CLUSTER: z.enum(["devnet", "mainnet"]).default("devnet"),
+  HELIUS_API_KEYS: optional(z.string()),
+  RPC_URLS: optional(z.string()),
+  DEPLOYMENT_FILE: optional(z.string()),
+  /** The sponsor's keypair file; the program's config names its address. */
+  SPONSOR_KEYPAIR: z.string().min(1),
+  /** Origins allowed to call from a browser, comma-separated. */
+  ALLOWED_ORIGINS: z.string().default("http://localhost:3000"),
+  PER_SIGNER_PER_HOUR: z.coerce.number().int().positive().default(240),
+  PER_SIGNER_PER_DAY: z.coerce.number().int().positive().default(2_000),
+  SOL_PER_SIGNER_PER_DAY: z.coerce.number().positive().default(0.05),
+  SOL_PER_HOUR: z.coerce.number().positive().default(0.5),
+  SOL_PER_DAY: z.coerce.number().positive().default(3),
+  MAX_MICRO_LAMPORTS_PER_CU: z.coerce.bigint().default(200_000n),
+  MIN_BALANCE_SOL: z.coerce.number().nonnegative().default(0.5),
+  X402_SETTLES_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  /** Signers with their own per-signer limits, `address:perHour:perDay:solPerDay` comma-separated (the Autopilot executor's session key signs for every account it trades). */
+  SIGNER_LIMITS: optional(z.string()),
+});
+
+export type Config = z.infer<typeof schema> & { programs: { tredio: string; faucet: string }; treasury: string; usdcMint: string; lookupTables: string[]; heliusKeys: string[]; rpcUrls: string[]; origins: string[] };
+
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const c = schema.parse(env);
+  const file = c.DEPLOYMENT_FILE ?? new URL(`../../../deployments/${c.SOLANA_CLUSTER}.json`, import.meta.url).pathname;
+  const d = JSON.parse(readFileSync(file, "utf8")) as { programs: { tredio: string; faucet?: string }; roles: { treasury: string }; accounts: { usdcMint: string; lookupTable?: string } };
+  return { ...c, programs: { tredio: d.programs.tredio, faucet: d.programs.faucet ?? "" }, treasury: d.roles.treasury, usdcMint: d.accounts.usdcMint, lookupTables: d.accounts.lookupTable ? [d.accounts.lookupTable] : [], heliusKeys: keysFrom(c.HELIUS_API_KEYS), rpcUrls: keysFrom(c.RPC_URLS), origins: keysFrom(c.ALLOWED_ORIGINS) };
+}

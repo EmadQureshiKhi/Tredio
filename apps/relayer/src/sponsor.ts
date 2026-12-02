@@ -1,0 +1,255 @@
+// The sponsor: pays the fees (and the rent) of Tredio transactions so a person needs no SOL.
+// It co-signs a transaction only when every instruction is one it sponsors, the compute price is
+// bounded, every other signer has already signed, a simulation succeeds, and the signer that asks
+// is within its limits. What the sponsor would spend is measured by that simulation (its balance
+// before and after), and counts against hourly and daily budgets.
+import {
+  type Address,
+  getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+  type KeyPairSigner,
+  partiallySignTransaction,
+  type Rpc,
+  type SolanaRpcApi,
+  type Transaction,
+  verifySignature,
+  getAddressEncoder,
+  getBase58Decoder,
+} from "@solana/kit";
+
+export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111" as Address;
+export const ED25519 = "Ed25519SigVerify111111111111111111111111111" as Address;
+export const SECP256R1 = "Secp256r1SigVerify1111111111111111111111111" as Address;
+/** The SPL Memo program: a memo names what a payment is for (signals early access). */
+export const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as Address;
+export const ATA = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" as Address;
+
+export class SponsorError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 402 | 429 | 503 = 400,
+    readonly logs: string[] = [],
+  ) {
+    super(message);
+  }
+}
+
+export interface Limits {
+  /** Transactions one signer may have sponsored per hour and per day. */
+  perSignerPerHour: number;
+  perSignerPerDay: number;
+  /** Lamports one signer may cost the sponsor per day (fees and rent). */
+  lamportsPerSignerPerDay: number;
+  /** Lamports the sponsor may spend in an hour and a day, all signers together. */
+  lamportsPerHour: number;
+  lamportsPerDay: number;
+  /** Highest compute unit price accepted (micro-lamports). */
+  maxMicroLamportsPerCu: bigint;
+}
+
+/** Counts per key over a sliding window. */
+export class Window {
+  private events = new Map<string, Array<{ at: number; n: number }>>();
+  constructor(
+    private readonly ms: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+  sum(key: string): number {
+    const t = this.now();
+    const list = (this.events.get(key) ?? []).filter((e) => t - e.at < this.ms);
+    this.events.set(key, list);
+    return list.reduce((a, e) => a + e.n, 0);
+  }
+  add(key: string, n = 1): void {
+    const list = this.events.get(key) ?? [];
+    list.push({ at: this.now(), n });
+    this.events.set(key, list);
+  }
+}
+
+export interface Checked {
+  tx: Transaction;
+  /** The first signer other than the sponsor: whose limits it counts against. */
+  signer: Address;
+  programs: Address[];
+  /** The named instructions, in order (programs without a name list show as their address). */
+  instructions: string[];
+}
+
+/** What the sponsor pays for. */
+export interface Policy {
+  /** Programs any of whose instructions may appear (subject to `instructions`). */
+  programs: ReadonlySet<string>;
+  /** For a program listed here, only these instructions (8-byte discriminator in hex, to a name). */
+  instructions: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** An instruction that opens something anyone may open is paid for only beside one a person signs: name to the names it needs. */
+  needs: ReadonlyMap<string, readonly string[]>;
+  /** The only address lookup tables a sponsored transaction may use. */
+  lookupTables: ReadonlySet<string>;
+}
+
+const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+/** Decodes a wire transaction and checks it against the sponsor's rules (no chain reads). */
+export async function check(wireBase64: string, sponsor: Address, policy: Policy, limits: Limits): Promise<Checked> {
+  let tx: Transaction;
+  try {
+    tx = getTransactionDecoder().decode(Buffer.from(wireBase64, "base64"));
+  } catch {
+    throw new SponsorError("not a transaction");
+  }
+  const decoded = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+  if (!("instructions" in decoded)) throw new SponsorError("only legacy and version 0 transactions are sponsored");
+  const msg = decoded;
+  // Lookup tables never hold signers or the programs instructions call, so the checks below stay
+  // whole; only Tredio's own tables are accepted, so nobody can change one under a transaction.
+  for (const l of ("addressTableLookups" in msg ? msg.addressTableLookups : undefined) ?? []) {
+    if (!policy.lookupTables.has(l.lookupTableAddress)) throw new SponsorError(`lookup table ${l.lookupTableAddress} is not sponsored`);
+  }
+  const keys = msg.staticAccounts;
+  if (keys[0] !== sponsor) throw new SponsorError("the sponsor must be the fee payer");
+  const programs: Address[] = [];
+  const names: string[] = [];
+  for (const ix of msg.instructions) {
+    const program = keys[ix.programAddressIndex];
+    if (!program) throw new SponsorError("an instruction's program comes from a lookup table");
+    if (!policy.programs.has(program)) throw new SponsorError(`program ${program} is not sponsored`);
+    if (program === ATA && !(ix.data && ix.data.length === 1 && ix.data[0] === 1)) throw new SponsorError("only idempotent token account creation is sponsored");
+    if (program === COMPUTE_BUDGET && ix.data?.[0] === 3) {
+      const price = Buffer.from(ix.data).readBigUInt64LE(1);
+      if (price > limits.maxMicroLamportsPerCu) throw new SponsorError("compute price above the sponsor's limit");
+    }
+    const listed = policy.instructions.get(program);
+    if (listed) {
+      const name = ix.data && ix.data.length >= 8 ? listed.get(hex(ix.data.subarray(0, 8))) : undefined;
+      if (!name) throw new SponsorError(`this instruction of ${program} is not sponsored`);
+      names.push(name);
+    } else names.push(program);
+    programs.push(program);
+  }
+  for (const [name, companions] of policy.needs) {
+    if (names.includes(name) && !companions.some((c) => names.includes(c))) throw new SponsorError(`${name} is sponsored only beside ${companions.join(" or ")} in the same transaction`);
+  }
+  // Every signer but the sponsor must have signed already, and correctly.
+  const signers = keys.slice(0, msg.header.numSignerAccounts);
+  let first: Address | null = null;
+  for (const s of signers.slice(1)) {
+    const sig = tx.signatures[s];
+    if (!sig) throw new SponsorError(`missing the signature of ${s}`);
+    const key = await crypto.subtle.importKey("raw", Uint8Array.from(getAddressEncoder().encode(s)), "Ed25519", true, ["verify"]);
+    if (!(await verifySignature(key, sig, tx.messageBytes))) throw new SponsorError(`bad signature by ${s}`);
+    first ??= s;
+  }
+  if (!first) throw new SponsorError("a sponsored transaction needs a signer besides the sponsor");
+  return { tx, signer: first, programs, instructions: names };
+}
+
+/** Per-signer limits that differ from the defaults (a service key that signs for many accounts). */
+export interface SignerLimits {
+  perHour: number;
+  perDay: number;
+  lamportsPerDay: number;
+}
+
+/** Parses `address:perHour:perDay:solPerDay,...`. */
+export function parseSignerLimits(value: string | undefined): Map<string, SignerLimits> {
+  const out = new Map<string, SignerLimits>();
+  for (const item of (value ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+    const [address, perHour, perDay, sol] = item.split(":");
+    const n = [Number(perHour), Number(perDay), Number(sol)];
+    if (!address || n.some((x) => !Number.isFinite(x) || x <= 0)) throw new Error(`SIGNER_LIMITS: "${item}" is not address:perHour:perDay:solPerDay`);
+    out.set(address, { perHour: n[0]!, perDay: n[1]!, lamportsPerDay: Math.round(n[2]! * 1e9) });
+  }
+  return out;
+}
+
+/** Strips RPC keys out of a message before it is logged or answered. */
+export function redact(message: string): string {
+  return message.replace(/(api-key=)[^&\s"']+/gi, "$1...").replace(/(https?:\/\/[^\s"']*?)(\/[A-Za-z0-9_-]{24,})(?=[\s"'/]|$)/g, "$1/...");
+}
+
+export interface SponsorDeps {
+  rpc: Rpc<SolanaRpcApi>;
+  sponsor: KeyPairSigner;
+  policy: Policy;
+  limits: Limits;
+  /** Signers with their own limits (for example the Autopilot executor's key). */
+  signerLimits?: ReadonlyMap<string, SignerLimits>;
+  now?: () => number;
+  log?: (fields: Record<string, unknown>, msg: string) => void;
+}
+
+export class Sponsor {
+  private hour: Window;
+  private day: Window;
+  sponsored = 0;
+  refused = 0;
+  spentLamports = 0;
+
+  constructor(private readonly d: SponsorDeps) {
+    this.hour = new Window(3_600_000, d.now);
+    this.day = new Window(86_400_000, d.now);
+  }
+
+  /** Checks, simulates, signs and sends; returns the signature. */
+  async sponsor(wireBase64: string): Promise<{ signature: string; lamports: number }> {
+    const l = this.d.limits;
+    try {
+      const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, l);
+      const own = this.limitsOf(c.signer);
+      if (this.hour.sum(`tx:${c.signer}`) >= own.perHour || this.day.sum(`tx:${c.signer}`) >= own.perDay) throw new SponsorError("this key reached its sponsored transactions for now; try again later", 429);
+      if (this.day.sum(`lamports:${c.signer}`) >= own.lamportsPerDay) throw new SponsorError("this key reached its sponsored budget for today", 429);
+      if (this.hour.sum("lamports") >= l.lamportsPerHour || this.day.sum("lamports") >= l.lamportsPerDay) throw new SponsorError("the sponsor reached its budget for now; try again in a little while", 503);
+      const signed = await partiallySignTransaction([this.d.sponsor.keyPair], c.tx);
+      const wire = getBase64EncodedWireTransaction(signed);
+      // Simulate with every signature in place, reading the sponsor's balance before and after.
+      const before = (await this.d.rpc.getBalance(this.d.sponsor.address, { commitment: "confirmed" }).send()).value;
+      const sim = await this.d.rpc
+        .simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed", accounts: { addresses: [this.d.sponsor.address], encoding: "base64" } })
+        .send();
+      if (sim.value.err) throw new SponsorError(`the transaction fails: ${JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`, 400, [...(sim.value.logs ?? [])].slice(-12));
+      const after = sim.value.accounts?.[0]?.lamports ?? before;
+      // The fee is charged on top of what the simulation shows moving.
+      const lamports = Math.max(0, Number(before - BigInt(after))) + 5_000 * Object.keys(signed.signatures).length;
+      const signature = await this.d.rpc.sendTransaction(wire, { encoding: "base64", skipPreflight: true, maxRetries: 3n }).send();
+      this.hour.add(`tx:${c.signer}`);
+      this.day.add(`tx:${c.signer}`);
+      this.day.add(`lamports:${c.signer}`, lamports);
+      this.hour.add("lamports", lamports);
+      this.day.add("lamports", lamports);
+      this.sponsored++;
+      this.spentLamports += lamports;
+      this.d.log?.({ signer: c.signer, lamports, signature, instructions: c.instructions.join(",") }, "sponsored");
+      return { signature, lamports };
+    } catch (e) {
+      this.refused++;
+      if (e instanceof SponsorError) {
+        this.d.log?.({ status: e.status, reason: e.message }, "refused");
+        throw e;
+      }
+      // An RPC failure or anything unexpected: logged in full (keys redacted), answered as 503.
+      const message = redact(String((e as Error)?.message ?? e));
+      this.d.log?.({ status: 503, error: message.slice(0, 500), cause: redact(String((e as { cause?: unknown })?.cause ?? "")).slice(0, 300) || undefined }, "could not sponsor");
+      throw new SponsorError(`could not sponsor: ${message.slice(0, 200)}`, 503);
+    }
+  }
+
+  /** The per-signer limits that apply to `signer`. */
+  limitsOf(signer: string): SignerLimits {
+    const l = this.d.limits;
+    return this.d.signerLimits?.get(signer) ?? { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay };
+  }
+
+  /** What `signer` has used today and may still use. */
+  usage(signer: string) {
+    const own = this.limitsOf(signer);
+    return { limits: own, lastHour: this.hour.sum(`tx:${signer}`), lastDay: this.day.sum(`tx:${signer}`), lamportsLastDay: this.day.sum(`lamports:${signer}`) };
+  }
+
+  budgets() {
+    return { spentLastHour: this.hour.sum("lamports"), spentLastDay: this.day.sum("lamports") };
+  }
+}
+
+export const base58 = getBase58Decoder();
