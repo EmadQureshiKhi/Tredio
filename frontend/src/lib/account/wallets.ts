@@ -5,7 +5,8 @@ import type { IdentifierString, Wallet, WalletAccount } from "@wallet-standard/b
 import { StandardConnect, type StandardConnectFeature, StandardDisconnect, type StandardDisconnectFeature, StandardEvents, type StandardEventsFeature } from "@wallet-standard/features";
 import { CLUSTER } from "@/lib/config";
 import { base64Encode, utf8 } from "@/lib/solana/encoding";
-import { mayChangeMessage, SignerChangedMessage } from "@/lib/solana/tx";
+import { onlyBudgetChanged } from "@/lib/solana/budget-change";
+import { mayChangeMessage, SignerChangedMessage, SPONSOR } from "@/lib/solana/tx";
 
 /**
  * Solana wallets through the Wallet Standard: Solflare, Phantom, Backpack and any wallet that
@@ -86,7 +87,7 @@ const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every(
 /**
  * The wallet as a transaction signer. It signs before any other signer, so the others sign what it
  * returns. While the sponsor pays, the wallet must sign the exact message the app built: one that
- * comes back changed (an added priority fee or guard instruction) throws `SignerChangedMessage`, and
+ * comes back changed beyond its compute budget (a guard instruction, another payer) throws `SignerChangedMessage`, and
  * `execute` rebuilds the transaction with the wallet paying. While the wallet pays (`mayChangeMessage`),
  * it may change the message as long as it stays the fee payer and signs it.
  */
@@ -112,11 +113,17 @@ export function walletSigner(wallet: SolanaWallet, account: WalletAccount): Tran
           // Unchanged: keep the other signatures already on it, add the wallet's.
           return Object.freeze({ ...before, signatures: Object.freeze({ ...before.signatures, [address]: signed.signatures[address] }) }) as never;
         }
-        if (!mayChangeMessage.has(signer)) throw new SignerChangedMessage(`${wallet.name} changed the transaction before signing it.`);
         const message = getCompiledTransactionMessageDecoder().decode(signed.messageBytes);
+        const lifetimeOf = () => (before as { lifetimeConstraint?: { lastValidBlockHeight: bigint } }).lifetimeConstraint;
+        if (!mayChangeMessage.has(signer)) {
+          // Wallets such as Solflare set their own priority fee. While the sponsor pays, that is the one
+          // change allowed: everything else must be exactly what the app built, and the sponsor still
+          // simulates the transaction and caps the fee before it co-signs.
+          if (!onlyBudgetChanged(before.messageBytes, signed.messageBytes, SPONSOR)) throw new SignerChangedMessage(`${wallet.name} changed the transaction before signing it.`);
+          return Object.freeze({ ...signed, lifetimeConstraint: { blockhash: message.lifetimeToken, lastValidBlockHeight: lifetimeOf()?.lastValidBlockHeight ?? 0n } }) as never;
+        }
         if (message.staticAccounts[0] !== address) throw new WalletError(`${wallet.name} changed who pays for the transaction, so it was not sent.`);
-        const lifetime = (before as { lifetimeConstraint?: { lastValidBlockHeight: bigint } }).lifetimeConstraint;
-        return Object.freeze({ ...signed, lifetimeConstraint: { blockhash: message.lifetimeToken, lastValidBlockHeight: lifetime?.lastValidBlockHeight ?? 0n } }) as never;
+        return Object.freeze({ ...signed, lifetimeConstraint: { blockhash: message.lifetimeToken, lastValidBlockHeight: lifetimeOf()?.lastValidBlockHeight ?? 0n } }) as never;
       });
     },
   };

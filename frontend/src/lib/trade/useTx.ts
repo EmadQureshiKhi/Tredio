@@ -40,9 +40,11 @@ interface State {
   error: string | null;
   /** Milliseconds from sending to confirmation. */
   fillMs: number | null;
+  /** What it waits on while pending: a wallet or passkey prompt, or Solana. */
+  note: string | null;
 }
 
-const IDLE: State = { stage: "idle", hash: null, error: null, fillMs: null };
+const IDLE: State = { stage: "idle", hash: null, error: null, fillMs: null, note: null };
 
 /** How a run names itself in its toasts. */
 export interface TxLabels {
@@ -124,7 +126,7 @@ export function useTx(): Tx {
       const f: Flight = { id: `tx-${++runs}`, action: labels.action, note: labels.pending ?? "Sending to Solana", toasted: false };
       flight.current = f;
       const started = performance.now();
-      set({ ...IDLE, stage: "pending" });
+      set({ ...IDLE, stage: "pending", note: f.note });
       const watch = setInterval(() => {
         if (f.toasted || flight.current !== f || inView(inlineEl.current)) return;
         f.toasted = true;
@@ -133,7 +135,7 @@ export function useTx(): Tx {
       try {
         const r = await send();
         const fillMs = performance.now() - started;
-        set({ stage: "filled", hash: r.signature, error: null, fillMs });
+        set({ stage: "filled", hash: r.signature, error: null, fillMs, note: null });
         txToast.filled(f.id, { done: labels.done, fillMs, hash: r.signature, final: false });
         void whenFinal(r.signature).then((final) => {
           if (!final) return;

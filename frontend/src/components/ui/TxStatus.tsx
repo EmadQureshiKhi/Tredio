@@ -17,7 +17,7 @@ const ENTER = "transition-opacity duration-200 ease-out starting:opacity-0";
  * while idle.
  */
 export function TxStatus({ tx, filledLabel = "Confirmed", className, testId = "tx-status" }: { tx: Tx; filledLabel?: string; className?: string; testId?: string }) {
-  const { stage, hash, error, fillMs, inline } = tx;
+  const { stage, hash, error, fillMs, inline, note } = tx;
   if (stage === "idle") return null;
   if (stage === "failed") {
     return (
@@ -44,7 +44,7 @@ export function TxStatus({ tx, filledLabel = "Confirmed", className, testId = "t
       {stage === "pending" ? (
         <span key="pending" className={cn("flex items-center gap-3", ENTER)}>
           <Loader2 className="size-4 shrink-0 animate-spin text-text-2" aria-hidden />
-          <span className="text-text-2">Sending to Solana</span>
+          <span className="text-text-2">{note ?? "Sending to Solana"}</span>
         </span>
       ) : (
         <>
