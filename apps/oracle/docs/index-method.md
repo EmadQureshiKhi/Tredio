@@ -56,7 +56,7 @@ The registry also clamps each update to `max_move_bps` of the last value, so a s
 ## What a run reports
 
 - A run samples trends whose Up/Down series wait on a settlement observation first, then up to two new candidates while live slots are free, then the trends observed longest ago.
-- A measured trend is reported when its heartbeat (420 s) is due, when it moved at least 1%, or when a series waits on its settlement; trends past half their heartbeat ride along when a report goes out anyway.
+- A measured trend is reported when its heartbeat (420 s) is due, when it moved at least 1%, when a series waits on its settlement, or when a perp request on it waits for the next report (a request is refunded after 180 s, sooner than a steady trend's heartbeat); trends past half their heartbeat ride along when a report goes out anyway.
 - A candidate lists when its index is at least 5 points; a crypto candidate also needs smart-money net inflow of at least 100,000 USD, unless an admin kept the topic.
 - A topic that retired lists again as `<base>.2` up to `<base>.9`.
 - The first observation at or after a registered series expiry settles that series on chain.
