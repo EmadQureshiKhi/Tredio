@@ -1,0 +1,52 @@
+# Mainnet
+
+Tredio runs on Solana devnet today.
+This file says what changes on mainnet, what will not be offered there, and the steps of a release.
+Nothing is deployed on mainnet: [deployments/mainnet.json](deployments/mainnet.json) is the plan (`"status": "planned"`), with every address null except Circle's USDC mint.
+
+## One switch
+
+Every service reads `SOLANA_CLUSTER` (`devnet` or `mainnet`) and the operator console reads `NEXT_PUBLIC_SOLANA_CLUSTER`; the cluster picks `deployments/<cluster>.json` and the RPC hosts.
+The app imports `deployments/devnet.json` in `frontend/src/lib/config.ts`, and switches with the one import marked `#mainnet` there.
+The few other places that behave differently on mainnet carry a `#mainnet` comment.
+
+## What changes on mainnet
+
+| Area | Devnet | Mainnet |
+| --- | --- | --- |
+| Settlement asset | Tredio's test USDC from the `tredio_faucet` program. | Circle's USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`); the faucet program is not deployed. |
+| Oracle signers | Five keys, all run by the team, used from one machine. | Each signer on its own host, run by the team, and a signer in a hardware enclave whose attestation anyone can check; a report still needs 3 signatures. |
+| Upgrade authority | One key, the deployer. | A multisig, so no single key can replace the program; the admin key that sets fees and pauses moves to the same multisig. |
+| Sponsor | 3 SOL a day, 0.5 SOL an hour, 0.05 SOL a day per signer. | Budgets sized from devnet's measured cost per sign-up and per trade, with alerts on the fee payer's balance; the per-instruction allowlist stays as it is. |
+| Series | 24-hour and 7-day series, plus 15-minute test series (`seriesTestWindow` 900). | 24-hour and 7-day series only (`seriesTestWindow` 0). |
+| House market maker | Funded from the faucet. | Funded with real USDC by hand, with its own loss limits. |
+| Passkeys | Relying party `tredio.bid`. | The same relying party, so a passkey made on the site keeps working. |
+| RPC | Helius free keys and the public endpoint. | A paid Helius plan; the public endpoint stays the last fallback. |
+| x402 | Paid in test USDC, which clients must allow explicitly. | Paid in Circle's USDC on Solana mainnet. |
+
+## Not on mainnet at launch
+
+- **Perps on a trend's underlying asset through Phoenix.**
+  Phoenix's perps programs run only on mainnet, opening a market needs Phoenix's API co-signature, and the service is not available in the United States, so it cannot be built and tested honestly on devnet.
+  Tredio's own attention perps cover every trend instead.
+- **Deposits from other chains.**
+  People deposit USDC on Solana; bridging in is left to the wallet.
+
+## Steps
+
+1. **Freeze a release commit** on the main branch, with `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm test:programs`, `pnpm security` and `pnpm verify` (against devnet) all green.
+2. **Build reproducibly**: `solana-verify build` for `tredio` at that commit, and record the executable hash.
+3. **Create the multisig** that will hold the upgrade authority and the admin role.
+4. **Deploy** `tredio` with the deployer key, compare `solana-verify get-program-hash` with the build, then transfer the upgrade authority to the multisig.
+   [programs/scripts/deploy.sh](programs/scripts/deploy.sh) refuses mainnet on purpose: these steps are run by hand and checked at each one.
+5. **Publish the IDL** through the program metadata program, as on devnet.
+6. **Initialise** the config (Circle's USDC, the treasury, the sponsor and ticket-signer keys) and the registry with the five signer keys and a threshold of 3.
+7. **Start the signers** on their hosts, then the coordinator, keeper, indexer, sponsor and backend with `SOLANA_CLUSTER=mainnet`.
+8. **Write the live deployment file** (`deployments/mainnet.json`, `status: "live"`) with every address and the build hash, and run `pnpm verify` and `pnpm audit:index` with `SOLANA_CLUSTER=mainnet`.
+9. **Open the app** on the mainnet deployment (the `#mainnet` import in `frontend/src/lib/config.ts`), list a small set of trends, fund the house, and raise limits only after a week of clean audits.
+
+## Before the first release
+
+- An external audit of the `tredio` program.
+- The signer hosts and the enclave signer running on devnet for a week, with `pnpm audit:index` clean.
+- A rehearsal of the whole release on devnet from a fresh deployer, following these steps.

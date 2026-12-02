@@ -1,0 +1,68 @@
+# Working on Tredio
+
+Tredio is an attention market on Solana: five oracle signers score trends from 0 to 100, the `tredio` program records a report only with three of their signatures, and trading accounts owned by a wallet or a passkey trade that index through session keys (attention perps, Up/Down series on an on-chain order book, trend coins).
+This file is for AI agents and engineers working in the repository.
+The product overview is in [README.md](README.md); the judges' checklist is in [JUDGES.md](JUDGES.md).
+
+## Layout
+
+- `programs/`: the Solana programs (Anchor 1.2.2, one Cargo workspace): `tredio` (accounts, sessions, registry, series, book, perps, coins) and `tredio-faucet` (devnet test USDC).
+  `programs/tests` holds the LiteSVM suite, the fuzzer and the model's differential tests; `programs/idl` the IDLs; `programs/scripts/deploy.sh` the devnet release.
+- `proofs/`: the Lean 4 model of the money rules.
+- `apps/`: Bun services, each with `/health`, `/live`, a `Dockerfile` and a `.env.example`: relayer (4100, the sponsor and the x402 facilitator), keeper (4200), market-maker (4300), autopilot (4400), topup (4500, the fleet refill), oracle (4600, the coordinator; signer servers 4611 to 4615 under `pnpm dev`), indexer (4700), activity (4900, the demo traders the team runs, labelled on chain).
+- `backend/`: the Hono API on Postgres (4000): radar, AI review, sign-in, Autopilot, social, paid signals, deposits, status, x402.
+- `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
+- `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
+- `skills/tredio/SKILL.md`: the agent skill for using Tredio.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `x402-demo.ts`, `signals-demo.ts`.
+- `deploy/`: Docker Compose for the hosted services and the signer hosts.
+- `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
+- `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
+
+## Commands
+
+```bash
+pnpm install
+pnpm test                      # every TypeScript package's tests
+pnpm typecheck
+pnpm lint
+pnpm build:programs            # both programs, to programs/target/deploy
+pnpm test:programs             # LiteSVM suite, fuzzing and the model's differential tests (needs the built programs)
+pnpm security                  # the programs' static rules, Clippy security lints, Solana Fender, cargo-deny, cargo-audit
+pnpm verify                    # devnet: programs, build hashes, signers, the newest report, solvency, settled series, then every test
+pnpm verify --chain-only       # the devnet checks alone
+pnpm audit:index --hours 24    # every report and listing of the window, signatures checked from chain data
+pnpm dev                       # the services, API and app against devnet (each one with a .env)
+bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link per transaction
+```
+
+- Toolchain: Agave CLI 4.1.2 and platform tools v1.57 (`NO_DNA=1 cargo-build-sbf --tools-version v1.57`), Anchor 1.2.2, Bun, Node 22, pnpm; Lean through elan for `proofs/`.
+- Database tests (backend, Autopilot, indexer) need `TEST_DATABASE_URL`, a Postgres database they may truncate; without it `pnpm test` skips them with a notice.
+- `FUZZ_RUNS` and `FUZZ_STEPS` size the fuzzer (`cd programs/tests && FUZZ_RUNS=200 FUZZ_STEPS=80 cargo test --release --test fuzz`).
+- Reproducible builds: `solana-verify build --library-name <name> --cargo-build-sbf-args=--tools-version=v1.57 "$PWD/programs"` in Docker (pass an absolute path); `programs/scripts/deploy.sh devnet` builds, deploys, compares hashes and publishes the IDL, and `REUSE_BUILD=tredio=<sha>,tredio_faucet=<sha>` skips the hour-long builds.
+- After changing a program's interface, rebuild its IDL into `programs/idl`, then regenerate the SDK's client from it (`cd packages/sdk && pnpm generate`).
+- Live browser specs: `frontend/e2e/*.live.spec.ts` and `admin/e2e` run against a local stack on devnet and send devnet transactions.
+- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)): TypeScript on Postgres, the programs with the pinned toolchain, `pnpm security` and the Lean model; [audit.yml](.github/workflows/audit.yml) runs `pnpm audit:index` hourly.
+
+## How the pieces trust each other
+
+- The registry accepts a listing or report only with Ed25519 signatures, checked by the precompile, from a threshold of distinct members of its signer set over the exact bytes of the registry instruction (signatures and keys inside the precompile instruction, the message at offset 12 of the registry instruction's data).
+- A trading account is a PDA owned by a wallet or a passkey; owner requests from a passkey carry a WebAuthn assertion verified through the secp256r1 precompile over SHA-256 of `tredio/owner/v1` and the request.
+- A session key may do only the actions in its bitmask, until its end, within a daily USDC cap; session orders are anchored within 0.10 USDC of the index's implied value; a session cannot grant, revoke or withdraw.
+- The sponsor signs only as fee payer, for allowlisted person-facing instructions, after simulation and within its budgets; an account opened on the sponsor's rent needs an activation ticket the backend signs.
+- API sign-in is a signed message by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
+
+## Conventions
+
+- Never hardcode a program id or account: read `deployments/<cluster>.json` (through `@tredio/sdk` or each app's config).
+- One switch: `SOLANA_CLUSTER` in every service and `NEXT_PUBLIC_SOLANA_CLUSTER` in the console; the app imports the deployment file in `frontend/src/lib/config.ts`; code that differs on mainnet carries a `#mainnet` comment.
+- Units: USDC, outcome tokens and coins have 6 decimals; the index has 6 decimals (1,000,000 is one point).
+- RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, the public endpoint last.
+- Program errors come back as Anchor error names; the app and the SDK map them to messages, so decode the error rather than matching log text.
+- Every service exposes `/health` (detailed) and `/live` (process up).
+- Moderation hides calls and posts (`hidden_at`) and never deletes them; every public read filters `hidden_at IS NULL`.
+- Keys live outside the repository (`TREDIO_KEYS`, default `~/.config/tredio-solana/<cluster>`) and are never printed; secrets live only in gitignored `.env` files, and every app ships a `.env.example`.
+- Pass `--keypair` and `--url` to every Solana CLI command rather than changing the CLI's global config.
+- Prose and docs: no em dash; in long Markdown, one sentence per line.
+- Lines are long (about 160 columns) and code is not run through Prettier at its default width; match the file you are in.
+- Run `pnpm verify` and the touched packages' tests before you call a change done.

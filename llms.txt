@@ -1,0 +1,35 @@
+# Tredio
+
+> Tredio is an attention market on Solana, live on devnet (test assets only).
+> Five oracle signers score trends from 0 to 100, and the `tredio` program records a report only when three of them signed its exact bytes, checked through Solana's Ed25519 precompile.
+> Trading accounts owned by a Solana wallet or a passkey trade the index through session keys the program caps: attention perps filled at the next report, Up/Down series on an on-chain order book, and trend coins; a sponsor pays the fees, so nobody needs SOL.
+> This file maps the repository for language models; the hosted product's reference is https://tredio.bid/llms.txt.
+
+## Start here
+
+- [README.md](README.md): what Tredio is, how it works on Solana, why Solana, and how to run and check it.
+- [JUDGES.md](JUDGES.md): every claim, where to see it, and how to check it on devnet without any of the team's keys.
+- [AGENTS.md](AGENTS.md): the layout, commands, conventions and how the pieces trust each other.
+- [SECURITY.md](SECURITY.md): the threat model, what the programs enforce, the tests, static analysis and its triage, and what is not covered yet.
+- [MAINNET.md](MAINNET.md): what changes on mainnet and the release steps.
+
+## Check it
+
+- `pnpm install && pnpm verify` reads devnet and checks the deployed programs against their reproducible build hashes, the oracle's signer set and the newest report's signatures, the vault's solvency and settled series, then runs every test.
+- `pnpm audit:index` verifies every report and listing in a window from chain data alone; it also runs hourly in CI.
+- [deployments/devnet.json](deployments/devnet.json): every program id, account, role, signer and build hash.
+
+## Code
+
+- [programs/](programs): the Anchor programs `tredio` (accounts, sessions, registry, series, order book, perps, coins) and `tredio-faucet`, with the LiteSVM tests, the fuzzer and the IDLs.
+- [proofs/](proofs/README.md): a Lean 4 model of the money rules, tied to the program by differential tests.
+- [apps/](apps): the oracle (coordinator and signers), the sponsor and x402 facilitator (`relayer`), keeper, indexer, market maker, demo traders (`activity`), Autopilot executor and fleet refill (`topup`).
+- [backend/](backend): the API (Hono on Postgres): radar, AI review, sign-in, Autopilot, social, paid signals, x402.
+- [frontend/](frontend), [admin/](admin), [landing-page/](landing-page): the app, the operator console and the website (Next.js).
+- [packages/](packages): `sdk` (generated client, PDAs, RPC pool, audit helpers), `autopilot` (rules, copy-trading, signals), `mcp`.
+
+## For agents
+
+- [packages/mcp/README.md](packages/mcp/README.md): an MCP server on stdio that reads the program directly, verifies the oracle's threshold signatures with `verify_index`, buys index history over x402, and trades from a session key only within a user-written policy.
+- [skills/tredio/SKILL.md](skills/tredio/SKILL.md): a skill that teaches an agent to read, verify and trade Tredio safely.
+- x402: `GET /v1/x402` on the API lists the routes an agent pays for in USDC on Solana; the sponsor settles the transfer and pays the fee.

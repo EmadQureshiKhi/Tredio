@@ -1,0 +1,165 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/hero-light.png">
+    <img src="assets/readme/hero-dark.png" alt="Tredio: trade the world's attention, on Solana" width="960">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://tredio.bid"><b>Website</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://app.tredio.bid"><b>App</b></a>
+  &nbsp;·&nbsp;
+  <a href="JUDGES.md"><b>Judges' guide</b></a>
+  &nbsp;·&nbsp;
+  <a href="SECURITY.md"><b>Security</b></a>
+  &nbsp;·&nbsp;
+  <a href="AGENTS.md"><b>For AI agents</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet"><b>Program on devnet</b></a>
+</p>
+
+<br>
+
+**Tredio lets you trade the world's attention.**
+
+When something starts trending, Tredio lists it, and five oracle signers score its attention from 0 to 100.
+Solana records a score only when three of the five signed its exact bytes, and the program checks every signature itself.
+You trade that score with attention perps and with Up/Down series on Tredio's own on-chain order book, from Solflare or a passkey, without holding any SOL.
+
+Tredio runs on Solana devnet with test USDC.
+Every balance there is a test asset with no monetary value.
+
+<br>
+
+## What you can trade
+
+| Market | What it is | Rules the program enforces |
+| --- | --- | --- |
+| **Attention perps** | Long or short a trend's index, up to 3x. | A request fills at the next oracle report after it, never at a price already public; funding moves with the skew between longs and shorts; positions under a 10% maintenance margin are liquidated by anyone, for a reward. |
+| **Up/Down series** | Will the index close above where it opened? 24-hour and 7-day series for every trend. | A complete set (one Up and one Down) costs 1 USDC and the winning side redeems for 1 USDC; every open series holds exactly 1 USDC per set; Up and Down trade on an on-chain order book in 0.001 USDC ticks. |
+| **Trend coins** | A coin for each trend, on a bonding curve. | The floor price rises with the trend's peak attention and never falls; once the curve holds 2,000 USDC the coin graduates into a constant-product pool inside the program, with its liquidity locked. |
+
+Whoever surfaced a trend first earns 15% of its perp fees and 10% of its coin fees.
+Leaders can sell early access to their trade signals, followers can copy a trader's perps within their own caps, and Autopilot trades rules you write.
+
+<p align="center">
+  <img src="assets/readme/site.png" alt="The Tredio website: the headline Trade the World's Attention beside a still of the markets: a 3x attention perp, a Solana Up/Down series, an oracle report signed by 3 of 5 signers, and the order book" width="960">
+</p>
+
+## How it works
+
+<p align="center">
+  <img src="assets/readme/pipeline.png" alt="How a trade works: trading accounts and the five oracle signers send session trades and signed reports to the tredio program, which emits events the keeper acts on; pnpm audit:index and pnpm verify check it from chain data" width="960">
+</p>
+
+1. **Radar.** The backend reads Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
+2. **Oracle.** Five signer servers each recompute every index from the readings and read the chain before signing.
+   The coordinator submits a report once three have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
+3. **Registry.** The program counts distinct members of its signer set whose signatures cover exactly the report it received, clamps each move, and keeps a 96-point history for every live trend.
+4. **Markets.** The keeper opens series, fills perp requests at the next report, settles expired series, liquidates, graduates full curves and returns rent from closed accounts.
+5. **Accounts.** A trading account belongs to a wallet or a passkey.
+   One approval grants a session key on the device, and the program lets that key do only the actions granted, until its end time, within a daily USDC cap.
+6. **Fees.** Tredio's sponsor signs as fee payer for person-facing Tredio instructions only, after simulating them, within hourly and daily budgets per signer.
+   If a wallet changes a sponsored transaction, the app rebuilds it with the wallet paying its own fee.
+
+## Why Solana
+
+- **Signatures checked by the chain, cheaply.**
+  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report with three signatures costs about 26,000 compute units in 1,066 bytes, measured in LiteSVM.
+  The secp256r1 precompile verifies a passkey's WebAuthn assertion, so Face ID or a security key can own an account with no seed phrase.
+- **An order book that lives on chain.**
+  Each series' book is one zero-copy account with 128 maker seats and 128 orders a side; a session order that sweeps 40 makers costs about 63,500 compute units in 560 bytes.
+  Every resting order, fill and fee is in program state anyone can read.
+- **Someone else can pay.**
+  A Solana transaction names its fee payer separately from its signers, so the sponsor pays fees and rent while the person's session key authorises the trade.
+  An address lookup table keeps the passkey sign-up, with its compute budget, at 1,143 of 1,232 bytes.
+- **Tokens people can take with them.**
+  Outcome tokens and trend coins can leave a trading account as SPL tokens in the owner's wallet, and come back.
+- **Builds and interfaces anyone can check.**
+  Both programs run builds reproduced with `solana-verify` in the Solana Foundation's image, and their IDLs are published on chain through the program metadata program, so explorers decode every instruction.
+
+## Who can move what
+
+| Actor | Can | Cannot |
+| --- | --- | --- |
+| The account's owner (wallet or passkey) | Everything on the account: withdraw, grant and revoke sessions, change its settings. | Act for any other account. |
+| A session key | The actions it was granted (sets, orders, perps, coins, claims), until its end, within its daily USDC cap. | Withdraw, grant itself more, or act after it ends or is revoked. |
+| Oracle signers | Together, at the threshold, record reports and listings. | Record anything with fewer signatures than the threshold, or move an index further than the clamp allows. |
+| The keeper, or anyone | Crank settled work: settle, fill perp requests at the next report, liquidate, cancel expired orders, close empty accounts. | Choose a price: fills use the report the program already holds. |
+| The sponsor | Pay fees and rent for allowlisted Tredio instructions. | Sign for an account, or pay for admin, oracle or keeper instructions. |
+| The admin (the upgrade authority on devnet) | Initialise the program, set fees, labels and the signer set, pause areas, withdraw protocol fees to the treasury. | Move USDC out of a trading account through any instruction. As upgrade authority it could deploy different code, so [MAINNET.md](MAINNET.md) puts that authority behind a multisig. |
+
+## On devnet
+
+| | Address |
+| --- | --- |
+| `tredio` program | [`HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN`](https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet) |
+| `tredio_faucet` program (test USDC) | [`8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx`](https://explorer.solana.com/address/8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx?cluster=devnet) |
+| Attention index registry | [`DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc`](https://explorer.solana.com/address/DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc?cluster=devnet) |
+| USDC vault | [`7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e`](https://explorer.solana.com/address/7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e?cluster=devnet) |
+| Test USDC mint | [`3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF`](https://explorer.solana.com/address/3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF?cluster=devnet) |
+
+Every address, the signer set and the build hashes are in [deployments/devnet.json](deployments/devnet.json).
+The oracle's five signer keys are all run by the Tredio team.
+The house market maker and the team's demo traders carry on-chain labels, so the app tags every quote they place.
+
+## Check it yourself
+
+```bash
+pnpm install
+pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
+pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
+```
+
+Both read devnet with no key; `HELIUS_API_KEYS` only adds RPC capacity.
+`pnpm audit:index` also runs every hour in [.github/workflows/audit.yml](.github/workflows/audit.yml).
+To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](SECURITY.md#the-deployed-code-is-this-source).
+
+## Security
+
+The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 12 theorems rest only on Lean's standard axioms.
+No third party has audited them yet.
+[SECURITY.md](SECURITY.md) lists what each check covers, what it found and what is not covered, and how to report an issue.
+
+## Run it
+
+You need Node 22, pnpm, Bun, Rust with the Agave 4.1.2 CLI and Anchor 1.2.2 (platform tools v1.57), and Postgres for the backend.
+
+```bash
+pnpm install
+pnpm build:programs     # both programs, to programs/target/deploy
+pnpm test:programs      # LiteSVM flows, fuzzing and the model's differential test (loads the built programs)
+pnpm test               # every TypeScript package
+pnpm typecheck && pnpm lint
+pnpm security           # the programs' static checks
+```
+
+[AGENTS.md](AGENTS.md) has every command, the environment each service needs and how to run the stack against devnet.
+
+## Repository
+
+<p align="center">
+  <img src="assets/readme/repository.png" alt="What lives where: programs/ with tredio, tredio-faucet, tests and the deploy script, plus the Lean proofs; apps/ and backend/ with the oracle, the sponsor, keeper, indexer, market maker, demo traders, Autopilot and the API; and the clients: the app, the operator console, the website, the SDK, the MCP server and the agent skill" width="960">
+</p>
+
+<p align="center">
+  <img src="assets/readme/tree.png" alt="Where to look: the programs folder, banded as the part to read first, then the proofs, the oracle, the sponsor, the SDK's audit helpers, the verify and audit scripts and the devnet deployment record" width="960">
+</p>
+
+## For AI agents
+
+- [packages/mcp](packages/mcp/README.md): an MCP server that reads trends, markets and accounts straight from the program, verifies the oracle's signatures itself, buys full index history over x402, and trades from a session key only within a spending policy the user writes.
+- [skills/tredio/SKILL.md](skills/tredio/SKILL.md): a skill that teaches an agent to read, verify and trade Tredio safely.
+- x402: the API's paid routes settle a USDC transfer on Solana through Tredio's sponsor, so an agent needs USDC and no SOL.
+- [llms.txt](llms.txt) maps this repository; [tredio.bid/llms.txt](https://tredio.bid/llms.txt) describes the hosted product.
+
+## Built with
+
+Solana, Anchor, Solflare and the Wallet Standard, `@solana/kit` with a Codama-generated client, Helius RPC, LiteSVM, solana-verify, Lean 4, Bun, Hono, Postgres and Next.js.
+The index reads Elfa, Bluesky, GDELT, Wikipedia, Hacker News, Nansen, CoinGecko and GeckoTerminal.
+
+## License
+
+[MIT](LICENSE).
