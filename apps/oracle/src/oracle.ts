@@ -46,6 +46,8 @@ type Ix = Parameters<typeof send>[2][number];
 export class Oracle {
   lastRun: (RunResult & { at: number }) | null = null;
   lastError: string | null = null;
+  /** Counts submissions, to turn which signatures go on chain. */
+  private turn = 0;
   /** Each signer's last answer, for /health. */
   signerState = new Map<string, { ok: boolean; reason: string | null; at: number }>();
 
@@ -113,7 +115,11 @@ export class Oracle {
     }
     // The sender puts two compute-budget instructions first, so the signatures are instruction 2
     // and the signed instruction is 3.
-    const sent = await send(this.rpc, this.submitter, [thresholdSignaturesInstruction(sigs.slice(0, threshold), 3, bytes.length), await build()], { computeUnits: 250_000 });
+    // Every signer checks every proposal; which threshold of valid signatures goes on chain turns
+    // with each submission, so the public audit sees every signer's key in use, not the first few.
+    const start = this.turn++ % sigs.length;
+    const picked = [...sigs.slice(start), ...sigs.slice(0, start)].slice(0, threshold);
+    const sent = await send(this.rpc, this.submitter, [thresholdSignaturesInstruction(picked, 3, bytes.length), await build()], { computeUnits: 250_000 });
     return sent.signature;
   }
 
