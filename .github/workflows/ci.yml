@@ -1,0 +1,198 @@
+name: ci
+
+# TypeScript: typecheck, lint and every package's tests, with a Postgres for the database tests.
+# Programs: the SBF builds with the pinned toolchain, the programs' unit tests, the LiteSVM suite
+# (which loads the built .so files and, through tests/model.rs, the Lean model's executable), and
+# rustfmt and Clippy over the test crate.
+# Security: `pnpm security` (the repository's rules, Clippy's security lints, Solana Fender,
+# cargo-deny and cargo-audit).
+# Lean: the model builds and its theorems rest only on Lean's standard axioms.
+# The deployed programs' sources are not run through rustfmt or Clippy's -D warnings here: their
+# devnet builds are reproducible from the commit they were built from, and reformatting would change
+# the line numbers Anchor compiles into its errors (and so the binary). `pnpm security` still fails
+# on unwrap, expect and panic in them.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch or pull request replaces its run; every commit on main keeps its own.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXT_TELEMETRY_DISABLED: "1"
+  # The toolchain the programs are built and released with (see programs/scripts/deploy.sh).
+  AGAVE_VERSION: "4.1.2"
+  PLATFORM_TOOLS: "v1.57"
+  NO_DNA: "1"
+
+jobs:
+  typescript:
+    name: TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tredio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tredio_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      # The backend's, Autopilot's and the indexer's database tests. The backend creates its schema itself
+      # (backend/test/helpers.ts) and, under CI, fails rather than skip when this is unset.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/tredio_test
+    steps:
+      - uses: actions/checkout@v5
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Test
+        run: pnpm test
+
+  programs:
+    name: Programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            programs -> target
+            programs/tests -> target
+      - name: Cache the Solana toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/solana
+            ~/.cache/solana
+          key: solana-${{ runner.os }}-agave-${{ env.AGAVE_VERSION }}-tools-${{ env.PLATFORM_TOOLS }}
+      - name: Install Agave
+        run: |
+          if [ ! -x "$HOME/.local/share/solana/install/active_release/bin/cargo-build-sbf" ]; then
+            sh -c "$(curl -sSfL "https://release.anza.xyz/v${AGAVE_VERSION}/install")" -- --no-modify-path
+          fi
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Cache the Lean toolchain and model
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml', 'proofs/**/*.lean') }}
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the Lean model (the differential tests call it)
+        working-directory: proofs
+        run: lake build && test -x .lake/build/bin/model
+      - name: Build the programs
+        working-directory: programs
+        run: |
+          for p in tredio tredio-faucet; do
+            (cd "$p" && cargo-build-sbf --tools-version "$PLATFORM_TOOLS" --sbf-out-dir ../target/deploy)
+          done
+          ls -l target/deploy/*.so
+      - name: Program unit tests
+        working-directory: programs
+        run: cargo test --release --locked -p tredio --lib
+      - name: Test crate format
+        working-directory: programs/tests
+        run: cargo fmt --check
+      - name: Test crate lints
+        working-directory: programs/tests
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: LiteSVM suite, fuzzing and the model's differential tests
+        working-directory: programs/tests
+        env:
+          FUZZ_RUNS: "20"
+          FUZZ_STEPS: "60"
+        run: cargo test --release --locked
+
+  security:
+    name: Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: pnpm install --frozen-lockfile --filter tredio
+      - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: programs -> target
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-audit
+      - uses: taiki-e/cache-cargo-install-action@v2
+        with:
+          tool: solana_fender
+      - name: Security checks
+        run: pnpm security
+
+  lean:
+    name: Lean model
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            proofs/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain', 'proofs/lakefile.toml', 'proofs/**/*.lean') }}
+      - name: Install elan
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: proofs
+        run: lake build
+      - name: The theorems rest only on Lean's standard axioms
+        working-directory: proofs
+        run: |
+          lake env lean Axioms.lean | tee axioms.txt
+          test "$(grep -c 'depends on axioms' axioms.txt)" -gt 0
+          if grep -o 'depends on axioms: \[[^]]*\]' axioms.txt | tr -d '[]' | sed 's/.*axioms: //' | tr ',' '\n' | sed 's/^ *//' | sort -u | grep -vxE 'propext|Classical.choice|Quot.sound'; then
+            echo "a theorem rests on an axiom beyond Lean's standard ones (a sorry shows as sorryAx)"
+            exit 1
+          fi
