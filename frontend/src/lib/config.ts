@@ -9,7 +9,7 @@ export interface Deployment {
   cluster: "devnet" | "mainnet";
   explorer: string;
   programs: { tredio: Address; faucet: Address };
-  accounts: { config: Address; vault: Address; registry: Address; pool: Address; usdcMint: Address };
+  accounts: { config: Address; vault: Address; registry: Address; pool: Address; usdcMint: Address; lookupTable?: Address };
   roles: { admin: Address; upgradeAuthority: Address; sponsor: Address; ticketSigner: Address; treasury: Address };
   oracle: { signers: Address[]; threshold: number };
   params: { passkeyRpId: string; faucetDailyLimit?: number; seriesTestWindow?: number; bookTakerFeeBps?: number; maxOpenInterestPerSide?: number } & Record<string, unknown>;

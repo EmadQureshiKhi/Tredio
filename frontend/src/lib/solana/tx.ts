@@ -2,9 +2,12 @@ import {
   type Address,
   appendTransactionMessageInstructions,
   compileTransaction,
+  compressTransactionMessageUsingAddressLookupTables,
   createNoopSigner,
   createTransactionMessage,
+  getAddressDecoder,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
   getSignatureFromTransaction,
   getTransactionEncoder,
   type Instruction,
@@ -98,6 +101,11 @@ export interface SendRequest {
   /** Skip the sponsor (the user chose to pay, or the sponsor refused this kind of transaction). */
   selfPay?: boolean;
   /**
+   * Name the deployment's address lookup table's accounts by index instead of in full, which keeps a
+   * large transaction (a passkey sign-up) under Solana's 1,232 bytes with its compute budget.
+   */
+  lookupTables?: boolean;
+  /**
    * Leave out the compute-budget instructions (default limits, no priority fee), which saves about
    * 50 bytes for a transaction near Solana's 1,232-byte limit. Precompile indices then count from 0.
    */
@@ -105,7 +113,33 @@ export interface SendRequest {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const budget = (units: number) => [getSetComputeUnitLimitInstruction({ units }), getSetComputeUnitPriceInstruction({ microLamports: PRIORITY_FEE })];
+
+type Tables = Parameters<typeof compressTransactionMessageUsingAddressLookupTables>[1];
+let tables: Promise<Tables> | null = null;
+/** The deployment's address lookup table and its addresses, read once (the sponsor accepts only this table). */
+export function lookupTables(): Promise<Tables> {
+  const table = DEPLOYMENT.accounts.lookupTable;
+  if (!table) return Promise.resolve({});
+  tables ??= rpc
+    .getAccountInfo(table, { encoding: "base64", commitment: "confirmed" })
+    .send()
+    .then(({ value }) => {
+      if (!value) return {};
+      const bytes = new Uint8Array(getBase64Encoder().encode(value.data[0]));
+      const dec = getAddressDecoder();
+      // A lookup table's addresses follow its 56-byte header, 32 bytes each.
+      const addresses = [];
+      for (let at = 56; at + 32 <= bytes.length; at += 32) addresses.push(dec.decode(bytes.subarray(at, at + 32)));
+      return { [table]: addresses } as Tables;
+    })
+    .catch((e) => {
+      tables = null;
+      throw e;
+    });
+  return tables;
+}
+/** The compute-budget instructions every transaction starts with: a unit limit and the priority fee. */
+export const budget = (units: number) => [getSetComputeUnitLimitInstruction({ units }), getSetComputeUnitPriceInstruction({ microLamports: PRIORITY_FEE })];
 
 /** Program ids of each instruction, by index, for naming a failure. */
 const programsOf = (ixs: Instruction[]) => ixs.map((i) => i.programAddress as string);
@@ -146,7 +180,7 @@ async function viaSponsor(req: SendRequest, units: number): Promise<Sent> {
     (m) => setTransactionMessageLifetimeUsingBlockhash(bh, m),
     (m) => appendTransactionMessageInstructions(ixs, m),
   );
-  const signed = await partiallySignTransactionMessageWithSigners(msg);
+  const signed = await partiallySignTransactionMessageWithSigners(req.lookupTables ? compressTransactionMessageUsingAddressLookupTables(msg, await lookupTables()) : msg);
   const wire = getBase64EncodedWireTransaction(signed);
   let signature: string;
   try {
@@ -170,7 +204,7 @@ async function selfPaid(req: SendRequest, payer: TransactionSigner, units: numbe
     (m) => setTransactionMessageLifetimeUsingBlockhash(bh, m),
     (m) => appendTransactionMessageInstructions(ixs, m),
   );
-  const signed = await partiallySignTransactionMessageWithSigners(msg);
+  const signed = await partiallySignTransactionMessageWithSigners(req.lookupTables ? compressTransactionMessageUsingAddressLookupTables(msg, await lookupTables()) : msg);
   const signature = getSignatureFromTransaction(signed);
   try {
     await rpc.sendTransaction(getBase64EncodedWireTransaction(signed), { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
@@ -232,14 +266,15 @@ export async function isFinal(signature: string): Promise<boolean> {
 /** Solana's limit on a transaction's wire size. */
 export const MAX_TRANSACTION_BYTES = 1232;
 
-/** The wire size of a transaction carrying `instructions` (as given, no budget added), paid by `feePayer`. */
-export function transactionSize(instructions: Instruction[], feePayer: Address = SPONSOR): number {
-  const msg = pipe(
+/** The wire size of a transaction carrying `instructions` (as given, no budget added), paid by `feePayer`, with `tables` compressing it when given. */
+export function transactionSize(instructions: Instruction[], feePayer: Address = SPONSOR, tables?: Tables): number {
+  const built = pipe(
     createTransactionMessage({ version: 0 }),
     (m) => setTransactionMessageFeePayer(feePayer, m),
     (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: "11111111111111111111111111111111" as never, lastValidBlockHeight: 0n }, m),
     (m) => appendTransactionMessageInstructions(instructions, m),
   );
+  const msg = tables ? compressTransactionMessageUsingAddressLookupTables(built, tables) : built;
   return getTransactionEncoder().encode(compileTransaction(msg)).length;
 }
 

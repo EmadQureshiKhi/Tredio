@@ -6,7 +6,7 @@ import type { WalletAccount } from "@wallet-standard/base";
 import { activation, ownerApprovals } from "@/lib/api";
 import { CLUSTER, PASSKEY_RP_ID } from "@/lib/config";
 import { base64Decode, base64Encode, hexDecode, hexEncode, randomBytes, utf8 } from "@/lib/solana/encoding";
-import { execute, MAX_TRANSACTION_BYTES, type Sent, sponsorSigner, transactionSize } from "@/lib/solana/tx";
+import { budget, execute, FIRST_INSTRUCTION, lookupTables, MAX_TRANSACTION_BYTES, type Sent, SPONSOR, sponsorSigner, transactionSize } from "@/lib/solana/tx";
 import { fetchTradingAccounts, readAccount } from "@/lib/trade/reads";
 import { type ActivationTicket, type OwnerAction, ownerActions, ownerChallenge, passkeyOwnerCall, ticketInstruction, walletOwnerCall } from "./owner";
 import { passkeysAvailable } from "./passkeys";
@@ -14,6 +14,9 @@ import { ALL_ACTIONS, addressOf, newSessionKeyPair, SESSION_DAILY_CAP, SESSION_D
 import { clearPrivateKeys, clearSession, derivePrivateKeys, knownPasskey, loadPrivateKeys, loadSession, type Owner, type PrivateKeys, rememberPasskey, savePrivateKeys, saveSession, type StoredSession } from "./store";
 import { assert, candidatePasskeys, createPasskey, approvalOf } from "./webauthn";
 import { connect, disconnect, findWallet, type SolanaWallet, signText as walletSignText, walletSigner, WalletError } from "./wallets";
+
+/** Compute units a passkey sign-up (opening, ticket, secp256r1 check and the session grant) gets. */
+const SIGN_UP_UNITS = 120_000;
 
 /**
  * The account layer. A Tredio account is a trading account on Solana (programs/tredio), a PDA
@@ -277,11 +280,16 @@ export class AccountService {
       const ix = await tredio.getOpenPasskeyAccountInstructionAsync({ payer, passkey: created.passkey, ownerSeed: seed, ticketExpires: BigInt(ticket.expiresAt) });
       return [ticketInstruction(ticket, seed), { ...ix, accounts: [...ix.accounts, { address: sessionSigner.address, role: AccountRole.READONLY_SIGNER, signer: sessionSigner } as never] }];
     };
-    const both = async (payer: TransactionSigner) => [...(await open(payer)), ...(await passkeyOwnerCall({ account: acct, passkey: created.passkey, assertion, signer: sessionSigner, payer, action: grant, at: 2, first: 0 }))];
-    // One transaction when it fits Solana's size limit without a compute budget (the client data a
-    // browser returns varies in length); otherwise the opening, then the grant.
-    if (transactionSize(await both(sponsorSigner())) <= MAX_TRANSACTION_BYTES) {
-      await execute({ noBudget: true, build: both });
+    // `first`: where precompile indices start counting, after the compute-budget instructions or at 0 without them.
+    const both = (first: number) => async (payer: TransactionSigner) => [...(await open(payer)), ...(await passkeyOwnerCall({ account: acct, passkey: created.passkey, assertion, signer: sessionSigner, payer, action: grant, at: 2, first }))];
+    // One transaction: through the deployment's lookup table with a compute budget, which fits
+    // whatever client data the browser returns; without the table, only when it fits with no budget;
+    // otherwise the opening, then the grant.
+    const tables = await lookupTables().catch(() => null);
+    if (tables && transactionSize([...budget(SIGN_UP_UNITS), ...(await both(FIRST_INSTRUCTION)(sponsorSigner()))], SPONSOR, tables) <= MAX_TRANSACTION_BYTES) {
+      await execute({ computeUnits: SIGN_UP_UNITS, lookupTables: true, build: both(FIRST_INSTRUCTION) });
+    } else if (transactionSize(await both(0)(sponsorSigner())) <= MAX_TRANSACTION_BYTES) {
+      await execute({ noBudget: true, build: both(0) });
     } else {
       await execute({ computeUnits: 60_000, build: open });
       await execute({ computeUnits: 80_000, build: async (payer) => passkeyOwnerCall({ account: acct, passkey: created.passkey, assertion, signer: sessionSigner, payer, action: grant }) });
