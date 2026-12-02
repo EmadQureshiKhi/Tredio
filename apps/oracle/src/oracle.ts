@@ -1,0 +1,222 @@
+// The coordinator: each run reads the registry, takes the collector's measurements, decides what
+// to report and list, asks every signer to sign, and submits whatever reaches the threshold.
+// It holds no key the registry trusts; it only pays the transaction fees.
+import { type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
+import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
+import { measure, type Method, type Readings } from "./method";
+import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } from "./plan";
+import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
+import { assetClassCode, type NewTrend, type Update } from "./types";
+
+/** Updates per report: what fits a 1,232-byte transaction with three signatures. */
+export const UPDATES_PER_REPORT = 24;
+/** The program reads "no surfacer" as the all-zero address. */
+export const NO_SURFACER = "11111111111111111111111111111111" as Address;
+
+export interface OracleOptions {
+  backendUrl: string;
+  backendToken: string;
+  maxSamplesPerRun: number;
+  maxCandidatesPerRun: number;
+  maxLiveTrends: number;
+  heartbeatSec: number;
+  deviationBps: number;
+  minCreateIndexPoints: number;
+  method: Method;
+  signerUrls: string[];
+  signerToken: string;
+}
+
+export interface RunResult {
+  runId: string | null;
+  sampled: number;
+  created: string[];
+  updated: number;
+  txs: string[];
+  skipped?: string;
+}
+
+export type SignerAnswer = { url: string; ok: true; sig: SignerSignature } | { url: string; ok: false; reason: string };
+
+type Ix = Parameters<typeof send>[2][number];
+
+export class Oracle {
+  lastRun: (RunResult & { at: number }) | null = null;
+  lastError: string | null = null;
+  /** Each signer's last answer, for /health. */
+  signerState = new Map<string, { ok: boolean; reason: string | null; at: number }>();
+
+  constructor(
+    private readonly rpc: Rpc<SolanaRpcApi>,
+    private readonly submitter: KeyPairSigner,
+    private readonly registry: Address,
+    private readonly ids: Identifiers,
+    private readonly o: OracleOptions,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly log: (fields: Record<string, unknown>, msg: string) => void = () => {},
+  ) {}
+
+  private async backend<T>(path: string): Promise<T> {
+    const res = await this.fetchImpl(`${this.o.backendUrl}${path}`, { headers: { authorization: `Bearer ${this.o.backendToken}` }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`backend ${path.split("?")[0]}: HTTP ${res.status}`);
+    return (await res.json()) as T;
+  }
+
+  /** Asks every signer; keeps answers whose signature verifies against a key of the registry's set. */
+  async collect(proposal: Proposal, bytes: Uint8Array, signers: string[]): Promise<SignerSignature[]> {
+    const trusted = new Set(signers);
+    const enc = getAddressEncoder();
+    const answers: SignerAnswer[] = await Promise.all(
+      this.o.signerUrls.map(async (url): Promise<SignerAnswer> => {
+        try {
+          const res = await this.fetchImpl(`${url}/v1/sign`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${this.o.signerToken}` },
+            body: JSON.stringify(proposal),
+            signal: AbortSignal.timeout(10_000),
+          });
+          const body = (await res.json()) as { address?: string; signature?: string; reason?: string };
+          if (!res.ok || !body.signature || !body.address) return { url, ok: false, reason: body.reason ?? `HTTP ${res.status}` };
+          if (!trusted.has(body.address)) return { url, ok: false, reason: "key not in the registry's signer set" };
+          const sig = { publicKey: Uint8Array.from(enc.encode(body.address as Address)), signature: Uint8Array.from(Buffer.from(body.signature, "base64")) };
+          if (!ed25519.verify(sig.signature, bytes, sig.publicKey)) return { url, ok: false, reason: "signature does not verify" };
+          return { url, ok: true, sig };
+        } catch (e) {
+          return { url, ok: false, reason: (e as Error).message.slice(0, 120) };
+        }
+      }),
+    );
+    const now = Math.floor(Date.now() / 1000);
+    for (const a of answers) this.signerState.set(a.url, { ok: a.ok, reason: a.ok ? null : a.reason, at: now });
+    const refused = answers.filter((a): a is Extract<SignerAnswer, { ok: false }> => !a.ok);
+    if (refused.length) this.log({ refused: refused.map((a) => ({ url: a.url, reason: a.reason })) }, "signers refused");
+    const seen = new Set<string>();
+    const out: SignerSignature[] = [];
+    for (const a of answers) {
+      if (!a.ok) continue;
+      const k = Buffer.from(a.sig.publicKey).toString("hex");
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(a.sig);
+    }
+    return out;
+  }
+
+  private async submit(name: string, proposal: Proposal, bytes: Uint8Array, signers: string[], threshold: number, build: () => Promise<Ix>): Promise<string | null> {
+    const sigs = await this.collect(proposal, bytes, signers);
+    if (sigs.length < threshold) {
+      this.log({ name, signatures: sigs.length, threshold }, "below the threshold: not submitted");
+      return null;
+    }
+    // The sender puts two compute-budget instructions first, so the signatures are instruction 2
+    // and the signed instruction is 3.
+    const sent = await send(this.rpc, this.submitter, [thresholdSignaturesInstruction(sigs.slice(0, threshold), 3, bytes.length), await build()], { computeUnits: 250_000 });
+    return sent.signature;
+  }
+
+  async run(nowSec = Math.floor(Date.now() / 1000)): Promise<RunResult> {
+    const observedAt = nowSec;
+    const [chain, queue] = await Promise.all([
+      readRegistry(this.rpc, this.registry, this.ids, nowSec),
+      this.backend<{ candidates: Array<{ identifier: string; surfacer?: string; ticker?: string | null; reviewRequestHash?: string | null; reviewResponseHash?: string | null; pinned?: boolean; pick?: boolean }>; rotating: string[] }>("/v1/oracle/candidates").catch((e: Error) => {
+        this.log({ err: e.message }, "candidate queue unavailable");
+        return { candidates: [], rotating: [] as string[] };
+      }),
+    ]);
+    const rotating = new Set(queue.rotating);
+    const live: LiveTrend[] = chain.trends.filter((t) => t.status !== "retired" && !rotating.has(t.id));
+    const statusOf = (id: string) => chain.trends.find((t) => t.id === id)?.status ?? null;
+    const liveBases = new Set(chain.trends.filter((t) => t.status !== "retired").map((t) => baseOf(t.id)));
+    const candidates: Candidate[] = queue.candidates
+      .filter((c) => !liveBases.has(baseOf(c.identifier)))
+      .map((c) => ({
+        identifier: baseOf(c.identifier),
+        surfacer: c.surfacer ?? null,
+        ticker: c.ticker ?? null,
+        reviewRequestHash: c.reviewRequestHash ?? null,
+        reviewResponseHash: c.reviewResponseHash ?? null,
+        pinned: c.pinned === true,
+        pick: c.pick === true,
+      }));
+    const ordered = [...candidates.filter((c) => c.pinned), ...candidates.filter((c) => !c.pinned && c.pick), ...candidates.filter((c) => !c.pinned && !c.pick)];
+    const free = Math.min(chain.freeSlots.length, Math.max(0, this.o.maxLiveTrends - live.length));
+    const sample = allocate(live, ordered, this.o.maxSamplesPerRun, this.o.maxCandidatesPerRun, free);
+    const listings = sample.candidates.flatMap((c) => {
+      const id = freeListing(c.identifier, statusOf);
+      return id ? [{ candidate: c, identifier: id }] : [];
+    });
+    const bases = [...new Set([...sample.trends.map((t) => baseOf(t.id)), ...listings.map((l) => l.candidate.identifier)])];
+    const measured =
+      bases.length === 0
+        ? { trends: {} as Record<string, { readings: Readings }> }
+        : await this.backend<{ trends: Record<string, { readings: Readings }> }>(`/v1/oracle/measurements?ids=${encodeURIComponent(bases.join(","))}`).catch((e: Error) => {
+            this.log({ err: e.message }, "measurements unavailable");
+            return { trends: {} as Record<string, { readings: Readings }> };
+          });
+    const readingsOf = (id: string) => measured.trends[baseOf(id)]?.readings ?? {};
+    const m = (id: string) => measure(readingsOf(id), assetClassOf(id) === "crypto", observedAt, this.o.method);
+    const decided = decide(
+      sample.trends.map((trend) => ({ trend, m: m(trend.id) })),
+      listings.map((l) => ({ ...l, m: m(l.identifier) })),
+      { now: observedAt, heartbeatSec: this.o.heartbeatSec, deviationBps: this.o.deviationBps, minCreateIndexPoints: this.o.minCreateIndexPoints, minConfirmNetflowUsd: this.o.method.nansen.minConfirmNetflowUsd },
+    );
+
+    const result: RunResult = { runId: null, sampled: sample.trends.length + listings.length, created: [], updated: 0, txs: [] };
+    let runId = chain.lastRunId + 1n > BigInt(observedAt) ? chain.lastRunId + 1n : BigInt(observedAt);
+    for (let i = 0; i < decided.updates.length; i += UPDATES_PER_REPORT) {
+      const batch: Update[] = decided.updates.slice(i, i + UPDATES_PER_REPORT);
+      const bytes = reportBytes(this.registry, runId, BigInt(observedAt), batch.map((u) => ({ slot: u.slot, number: u.number, index: BigInt(u.index) })));
+      const proposal: ReportProposal = { kind: "report", bytes: Buffer.from(bytes).toString("base64"), items: batch.map((u) => ({ slot: u.slot, number: u.number, id: u.id, readings: readingsOf(u.id) })) };
+      const tx = await this.submit("report", proposal, bytes, chain.signers, chain.threshold, () => tredio.getSubmitReportInstructionAsync({ registry: this.registry, report: bytes }));
+      if (tx) {
+        result.txs.push(tx);
+        result.updated += batch.length;
+        result.runId = runId.toString();
+        runId += 1n;
+      }
+    }
+    let number = chain.nextNumber;
+    const slots = [...chain.freeSlots];
+    for (const n of decided.new_trends) {
+      const slot = slots.shift();
+      if (slot === undefined) break;
+      const pinned = candidates.find((c) => c.identifier === baseOf(n.identifier))?.pinned === true;
+      const tx = await this.list(n, slot, number, observedAt, chain.signers, chain.threshold, readingsOf(n.identifier), pinned);
+      if (tx) {
+        result.txs.push(tx);
+        result.created.push(n.identifier);
+        number += 1;
+      } else {
+        slots.unshift(slot);
+      }
+    }
+    if (result.txs.length === 0) result.skipped = decided.updates.length + decided.new_trends.length === 0 ? "nothing to report" : "signers below the threshold";
+    this.lastRun = { ...result, at: nowSec };
+    if (result.txs.length) {
+      this.lastError = null;
+      this.log({ runId: result.runId, created: result.created, updated: result.updated, txs: result.txs }, "report submitted");
+    }
+    return result;
+  }
+
+  private async list(n: NewTrend, slot: number, number: number, observedAt: number, signers: string[], threshold: number, readings: Readings, pinned: boolean): Promise<string | null> {
+    const hex = (h: string | null) => (h ? Uint8Array.from(Buffer.from(h, "hex")) : new Uint8Array(32));
+    const bytes = listingBytes(this.registry, {
+      slot,
+      number,
+      observedAt: BigInt(observedAt),
+      index: BigInt(n.index),
+      assetClass: assetClassCode(n.asset_class),
+      smartMoneyConfirmed: n.smart_money_confirmed,
+      surfacer: (n.surfacer ?? NO_SURFACER) as Address,
+      reviewRequestHash: hex(n.review_request_hash),
+      reviewResponseHash: hex(n.review_response_hash),
+      asset: n.asset ?? "",
+      identifier: n.identifier,
+    });
+    const proposal: ListingProposal = { kind: "listing", bytes: Buffer.from(bytes).toString("base64"), readings, pinned };
+    return this.submit("listing", proposal, bytes, signers, threshold, () => tredio.getListTrendInstructionAsync({ registry: this.registry, payer: this.submitter, listing: bytes, number }));
+  }
+}

@@ -1,0 +1,90 @@
+// The oracle coordinator service: a run every RUN_INTERVAL_SEC, and /health with each signer's
+// last answer, the submitter's balance and the last run.
+import { createRpc, loadKeypair } from "@tredio/sdk";
+import { Hono } from "hono";
+import { Identifiers } from "@tredio/sdk";
+import { loadConfig } from "./config";
+import { METHOD } from "./method";
+import { Oracle } from "./oracle";
+
+const STARTED_AT = Math.floor(Date.now() / 1000);
+const cfg = loadConfig(process.env);
+const log = (fields: Record<string, unknown>, msg: string) => console.log(JSON.stringify({ service: "oracle", msg, ...fields }));
+const rpc = createRpc({ cluster: cfg.SOLANA_CLUSTER, heliusKeys: cfg.heliusKeys, extraUrls: cfg.rpcUrls, log: (msg, f) => log(f, msg) });
+const submitter = await loadKeypair(cfg.SUBMITTER_KEYPAIR);
+const oracle = new Oracle(
+  rpc,
+  submitter,
+  cfg.registry,
+  new Identifiers(rpc),
+  {
+    backendUrl: cfg.BACKEND_URL,
+    backendToken: cfg.BACKEND_TOKEN,
+    maxSamplesPerRun: cfg.MAX_SAMPLES_PER_RUN,
+    maxCandidatesPerRun: cfg.MAX_CANDIDATES_PER_RUN,
+    maxLiveTrends: cfg.MAX_LIVE_TRENDS,
+    heartbeatSec: cfg.HEARTBEAT_SEC,
+    deviationBps: cfg.DEVIATION_BPS,
+    minCreateIndexPoints: cfg.MIN_CREATE_INDEX_POINTS,
+    method: METHOD,
+    signerUrls: cfg.signerUrls,
+    signerToken: cfg.SIGNER_TOKEN,
+  },
+  fetch,
+  log,
+);
+
+let stopped = false;
+void (async () => {
+  while (!stopped) {
+    const started = Date.now();
+    try {
+      await oracle.run();
+    } catch (e) {
+      oracle.lastError = e instanceof Error ? e.message.slice(0, 300) : String(e);
+      log({ err: oracle.lastError }, "run failed");
+    }
+    await Bun.sleep(Math.max(1000, cfg.RUN_INTERVAL_SEC * 1000 - (Date.now() - started)));
+  }
+})();
+
+const app = new Hono();
+app.get("/live", (c) => c.json({ live: true }));
+app.get("/health", async (c) => {
+  const lamports = await rpc.getBalance(submitter.address).send().then((r) => Number(r.value)).catch(() => null);
+  const sol = lamports === null ? null : lamports / 1e9;
+  const funded = sol !== null && sol >= cfg.MIN_BALANCE_SOL;
+  const r = oracle.lastRun;
+  const recent = r !== null && Date.now() / 1000 - r.at < cfg.RUN_INTERVAL_SEC * 5;
+  const signers = [...oracle.signerState.entries()].map(([url, s]) => ({ url, ...s }));
+  const answering = signers.filter((s) => s.ok).length;
+  const alerts: Record<string, string> = {};
+  if (!funded) alerts.balance = `submitter below ${cfg.MIN_BALANCE_SOL} SOL`;
+  if (signers.length && answering < 3) alerts.signers = `${answering} of ${signers.length} signers signed the last proposal`;
+  const ok = funded && recent;
+  return c.json(
+    {
+      ok,
+      service: "oracle",
+      cluster: cfg.SOLANA_CLUSTER,
+      startedAt: STARTED_AT,
+      submitter: { address: submitter.address, sol },
+      signers,
+      alerts,
+      lastError: oracle.lastError,
+      lastWorkAt: r?.at ?? null,
+      lastRun: r,
+    },
+    ok ? 200 : 503,
+  );
+});
+const server = Bun.serve({ port: cfg.PORT, fetch: app.fetch });
+log({ port: server.port, cluster: cfg.SOLANA_CLUSTER, submitter: submitter.address, signers: cfg.signerUrls.length }, "oracle listening");
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    stopped = true;
+    server.stop();
+    process.exit(0);
+  });
+}
