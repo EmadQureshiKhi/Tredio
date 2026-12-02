@@ -1,0 +1,7 @@
+[
+  { "name": "Mila Kovac", "handle": "mila_k", "style": "momentum", "utcOffset": 1, "wallet": "keys/mila_k-wallet.json", "session": "keys/mila_k-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20 },
+  { "name": "Owen Hartley", "handle": "owenh", "style": "contrarian", "utcOffset": 0, "wallet": "keys/owenh-wallet.json", "session": "keys/owenh-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20 },
+  { "name": "Leo Tanaka", "handle": "leo_perps", "style": "perps", "utcOffset": 9, "wallet": "keys/leo_perps-wallet.json", "session": "keys/leo_perps-session.json", "dailyCapUsdc": 120, "minTradeUsdc": 2, "maxTradeUsdc": 15 },
+  { "name": "Priya Raman", "handle": "priya_coins", "style": "coins", "utcOffset": 5.5, "wallet": "keys/priya_coins-wallet.json", "session": "keys/priya_coins-session.json", "dailyCapUsdc": 100, "minTradeUsdc": 2, "maxTradeUsdc": 12 },
+  { "name": "Nina Alvarez", "handle": "nina_swing", "style": "swing", "utcOffset": -5, "wallet": "keys/nina_swing-wallet.json", "session": "keys/nina_swing-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 25 }
+]
