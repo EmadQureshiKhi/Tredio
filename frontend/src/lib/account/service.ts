@@ -8,7 +8,7 @@ import { CLUSTER, PASSKEY_RP_ID } from "@/lib/config";
 import { base64Decode, base64Encode, hexDecode, hexEncode, randomBytes, utf8 } from "@/lib/solana/encoding";
 import { budget, execute, FIRST_INSTRUCTION, lookupTables, MAX_TRANSACTION_BYTES, type Sent, SPONSOR, sponsorSigner, transactionSize } from "@/lib/solana/tx";
 import { fetchTradingAccounts, readAccount } from "@/lib/trade/reads";
-import { type ActivationTicket, type OwnerAction, ownerActions, ownerChallenge, passkeyOwnerCall, ticketInstruction, walletOwnerCall } from "./owner";
+import { type ActivationTicket, addressed, type OwnerAction, ownerActions, ownerChallenge, type OwnerRequest, passkeyOwnerCall, ticketInstruction, walletOwnerCall } from "./owner";
 import { passkeysAvailable } from "./passkeys";
 import { solvedTicket } from "./puzzle";
 import { ALL_ACTIONS, addressOf, newSessionKeyPair, SESSION_DAILY_CAP, SESSION_DAYS, signerOf, signText as sessionSignText } from "./session-key";
@@ -416,7 +416,7 @@ export class AccountService {
    * it, a passkey owner's withdrawal goes to that key, so the instructions can move what it received.
    * `opts.selfPay` has a wallet owner pay the fee itself.
    */
-  async owner(action: OwnerAction, destination?: Address | null, opts: OwnerOptions = {}): Promise<TxResult> {
+  async owner(request: OwnerRequest | OwnerAction, destination?: Address | null, opts: OwnerOptions = {}): Promise<TxResult> {
     const m = this.meta;
     if (!m) throw new SessionExpiredError("Sign in first.");
     const acct = m.account as Address;
@@ -424,6 +424,7 @@ export class AccountService {
     if (m.owner.kind === "wallet") {
       const w = await this.ownerWallet();
       const signer = walletSigner(w.wallet, w.account);
+      const action = await addressed(request, destination ?? (w.account.address as Address));
       const sent = await execute({
         computeUnits: opts.computeUnits ?? 80_000,
         selfPayer: signer,
@@ -435,11 +436,13 @@ export class AccountService {
     }
     const onChain = await this.readAccount(acct);
     if (!onChain) throw new AccountNotFoundError("This account was not found on chain.");
+    // Any key may carry the request; the session key does when this device holds one. The
+    // destination is settled before the passkey signs, since the signature covers it.
+    const signer = this.sessionSigner ?? (await signerOf(await newSessionKeyPair()));
+    const to = opts.after && request.__kind === "Withdraw" ? signer.address : (destination ?? null);
+    const action = await addressed(request, to);
     const assertion = await assert(PASSKEY_RP_ID, ownerChallenge(acct, onChain.nonce, action), m.owner.credentialId);
     const passkey = hexDecode(m.owner.passkey);
-    // Any key may carry the request; the session key does when this device holds one.
-    const signer = this.sessionSigner ?? (await signerOf(await newSessionKeyPair()));
-    const to = opts.after && action.__kind === "Withdraw" ? signer.address : destination;
     const sent = await execute({
       computeUnits: opts.computeUnits ?? 80_000,
       build: async (payer) => [...(await passkeyOwnerCall({ account: acct, passkey, assertion, signer, payer, action, destination: to })), ...(await after({ holder: signer, payer }))],

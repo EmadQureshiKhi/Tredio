@@ -936,24 +936,6 @@
       ],
       "accounts": [
         {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
           "name": "series",
           "pda": {
             "seeds": [
@@ -988,6 +970,10 @@
         },
         {
           "name": "position",
+          "docs": [
+            "Opened again when it was closed (an empty position of a settled series can be closed by",
+            "anyone), so tokens held in a wallet can always come back and redeem."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -1020,8 +1006,17 @@
           "signer": true
         },
         {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
@@ -2639,6 +2634,86 @@
         {
           "name": "slot",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "prune_order",
+      "docs": [
+        "Anyone cancels a resting order the index has left more than 0.25 USDC behind."
+      ],
+      "discriminator": [
+        66,
+        94,
+        30,
+        180,
+        5,
+        157,
+        211,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "series",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  114,
+                  105,
+                  101,
+                  115
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "series.id",
+                "account": "Series"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "dir",
+          "type": "u8"
+        },
+        {
+          "name": "seq",
+          "type": "u64"
         }
       ]
     },
@@ -5213,6 +5288,16 @@
       "code": 6064,
       "name": "ZeroAddress",
       "msg": "the zero address is not allowed here"
+    },
+    {
+      "code": 6065,
+      "name": "OrderInBand",
+      "msg": "the order rests close enough to the attention-implied value"
+    },
+    {
+      "code": 6066,
+      "name": "OpenPerps",
+      "msg": "a perp position of the slot's retired trend is still open"
     }
   ],
   "types": [
@@ -6297,7 +6382,9 @@
     {
       "name": "OwnerAction",
       "docs": [
-        "Requests an owner makes; a wallet signs the transaction, a passkey signs the request."
+        "Requests an owner makes; a wallet signs the transaction, a passkey signs the request. Every",
+        "account a request moves value to is named in it, so a passkey's signature covers where the value",
+        "goes and nobody who relays the request can point it elsewhere."
       ],
       "type": {
         "kind": "enum",
@@ -6327,6 +6414,10 @@
               {
                 "name": "amount",
                 "type": "u64"
+              },
+              {
+                "name": "destination",
+                "type": "pubkey"
               }
             ]
           }

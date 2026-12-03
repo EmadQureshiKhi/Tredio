@@ -3,7 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { p256 } from "@noble/curves/nist.js";
 import { type Address, getAddressEncoder } from "@solana/kit";
 import { tredio, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk/browser";
-import { ownerActions, ownerChallenge, passkeyOwnerCall } from "../src/lib/account/owner";
+import { addressed, ownerActions, ownerChallenge, passkeyOwnerCall, usdcAccountOf } from "../src/lib/account/owner";
 import { underRpId } from "../src/lib/account/passkeys";
 import { roomFor } from "../src/lib/account/service";
 import { candidatePasskeys, compactLowS } from "../src/lib/account/webauthn";
@@ -28,8 +28,16 @@ describe("owner requests", () => {
     // Revoking and withdrawing are variants 1 and 2.
     const revoke = sha256(concatBytes(utf8("tredio/owner/v1"), addr(TREDIO_PROGRAM_ADDRESS), addr(ACCOUNT), le(0n, 8), Uint8Array.of(1), addr(SESSION)));
     expect(Buffer.from(ownerChallenge(ACCOUNT, 0n, ownerActions.revoke(SESSION))).toString("hex")).toBe(Buffer.from(revoke).toString("hex"));
-    const withdraw = sha256(concatBytes(utf8("tredio/owner/v1"), addr(TREDIO_PROGRAM_ADDRESS), addr(ACCOUNT), le(1n, 8), Uint8Array.of(2), le(5_000_000n, 8)));
-    expect(Buffer.from(ownerChallenge(ACCOUNT, 1n, ownerActions.withdraw(5_000_000n))).toString("hex")).toBe(Buffer.from(withdraw).toString("hex"));
+    // A withdrawal names its destination token account, so the passkey's signature covers it.
+    const withdraw = sha256(concatBytes(utf8("tredio/owner/v1"), addr(TREDIO_PROGRAM_ADDRESS), addr(ACCOUNT), le(1n, 8), Uint8Array.of(2), le(5_000_000n, 8), addr(SESSION)));
+    expect(Buffer.from(ownerChallenge(ACCOUNT, 1n, { __kind: "Withdraw", amount: 5_000_000n, destination: SESSION })).toString("hex")).toBe(Buffer.from(withdraw).toString("hex"));
+  });
+
+  test("a withdrawal is addressed to the destination wallet's USDC account before anyone signs", async () => {
+    const action = await addressed(ownerActions.withdraw(5_000_000n), SESSION);
+    expect(action).toEqual({ __kind: "Withdraw", amount: 5_000_000n, destination: await usdcAccountOf(SESSION) });
+    expect(await addressed(ownerActions.revoke(SESSION), null)).toEqual(ownerActions.revoke(SESSION));
+    await expect(addressed(ownerActions.withdraw(1n), null)).rejects.toThrow(/destination/);
   });
 
   test("a passkey request puts the secp256r1 check right before the call, pointing at the call's final index and its auth bytes", async () => {

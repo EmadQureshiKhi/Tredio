@@ -13,6 +13,8 @@ export interface Snapshot {
   curves: Array<{ address: Address; data: tredio.Curve }>;
   /** Markets of series that expired, keyed by series id. */
   expiredMarkets: Map<bigint, tredio.Market>;
+  /** Markets of open series, read every `LIVE_MARKETS_EVERY_SEC` for pruning (empty in between), keyed by series id. */
+  liveMarkets: Map<bigint, tredio.Market>;
   /** Outcome positions holding no tokens (they close once their series is settled or void). */
   emptyPositions: Array<{ address: Address; data: tredio.Position }>;
 }
@@ -20,6 +22,10 @@ export interface Snapshot {
 /** Position layout: discriminator, account, series, then the Up and Down balances. */
 const UP_OFFSET = 8 + 32 + 8;
 const ZERO = new Uint8Array(8);
+
+/** How often the open markets are read for pruning. */
+export const LIVE_MARKETS_EVERY_SEC = 600;
+let lastLiveRead = 0;
 
 export async function snapshot(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: Identifiers, now = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
   const [reg, series, heads, perpMarkets, positions, curves, emptyPositions] = await Promise.all([
@@ -35,11 +41,22 @@ export async function snapshot(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: I
       { offset: UP_OFFSET + 8, bytes: ZERO },
     ]),
   ]);
+  // Open markets are read now and then, not every pass: only to prune orders the index left behind.
+  const liveMarkets = new Map<bigint, tredio.Market>();
+  if (now - lastLiveRead >= LIVE_MARKETS_EVERY_SEC) {
+    lastLiveRead = now;
+    const open = series.filter((s) => s.data.market !== "11111111111111111111111111111111" && s.data.outcome === 0 && Number(s.data.expiry) > now);
+    const read = await tredio.fetchAllMaybeMarket(rpc, open.map((s) => s.data.market));
+    open.forEach((s, i) => {
+      const m = read[i];
+      if (m?.exists) liveMarkets.set(s.data.id, m.data);
+    });
+  }
   const expiredMarkets = new Map<bigint, tredio.Market>();
   const expired = series.filter((s) => s.data.market !== "11111111111111111111111111111111" && Number(s.data.expiry) <= now);
   for (const s of expired.slice(0, 20)) {
     const m = await tredio.fetchMaybeMarket(rpc, s.data.market);
     if (m.exists) expiredMarkets.set(s.data.id, m.data);
   }
-  return { now, registry: reg, series, heads, perpMarkets, positions, curves, expiredMarkets, emptyPositions };
+  return { now, registry: reg, series, heads, perpMarkets, positions, curves, expiredMarkets, liveMarkets, emptyPositions };
 }

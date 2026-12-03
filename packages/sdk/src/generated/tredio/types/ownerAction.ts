@@ -9,17 +9,21 @@
 import { combineCodec, getAddressDecoder, getAddressEncoder, getDiscriminatedUnionDecoder, getDiscriminatedUnionEncoder, getStructDecoder, getStructEncoder, getTupleDecoder, getTupleEncoder, getU64Decoder, getU64Encoder, type Address, type Codec, type Decoder, type Encoder, type GetDiscriminatedUnionVariant, type GetDiscriminatedUnionVariantContent, type HasAddress } from '@solana/kit';
 import { getSessionGrantDecoder, getSessionGrantEncoder, type SessionGrant, type SessionGrantArgs } from '.';
 
-/** Requests an owner makes; a wallet signs the transaction, a passkey signs the request. */
-export type OwnerAction = { __kind: "GrantSession", fields: readonly [SessionGrant];  } | { __kind: "RevokeSession", session: Address;  } | { __kind: "Withdraw", amount: bigint;  };
+/**
+ * Requests an owner makes; a wallet signs the transaction, a passkey signs the request. Every
+ * account a request moves value to is named in it, so a passkey's signature covers where the value
+ * goes and nobody who relays the request can point it elsewhere.
+ */
+export type OwnerAction = { __kind: "GrantSession", fields: readonly [SessionGrant];  } | { __kind: "RevokeSession", session: Address;  } | { __kind: "Withdraw", amount: bigint; destination: Address;  };
 
-export type OwnerActionArgs = { __kind: "GrantSession", fields: readonly [SessionGrantArgs];  } | { __kind: "RevokeSession", session: Address | HasAddress;  } | { __kind: "Withdraw", amount: number | bigint;  };
+export type OwnerActionArgs = { __kind: "GrantSession", fields: readonly [SessionGrantArgs];  } | { __kind: "RevokeSession", session: Address | HasAddress;  } | { __kind: "Withdraw", amount: number | bigint; destination: Address | HasAddress;  };
 
 export function getOwnerActionEncoder(): Encoder<OwnerActionArgs> {
-    return getDiscriminatedUnionEncoder([['GrantSession', getStructEncoder([['fields', getTupleEncoder([getSessionGrantEncoder()])]])], ['RevokeSession', getStructEncoder([['session', getAddressEncoder()]])], ['Withdraw', getStructEncoder([['amount', getU64Encoder()]])]]);
+    return getDiscriminatedUnionEncoder([['GrantSession', getStructEncoder([['fields', getTupleEncoder([getSessionGrantEncoder()])]])], ['RevokeSession', getStructEncoder([['session', getAddressEncoder()]])], ['Withdraw', getStructEncoder([['amount', getU64Encoder()], ['destination', getAddressEncoder()]])]]);
 }
 
 export function getOwnerActionDecoder(): Decoder<OwnerAction> {
-    return getDiscriminatedUnionDecoder([['GrantSession', getStructDecoder([['fields', getTupleDecoder([getSessionGrantDecoder()])]])], ['RevokeSession', getStructDecoder([['session', getAddressDecoder()]])], ['Withdraw', getStructDecoder([['amount', getU64Decoder()]])]]);
+    return getDiscriminatedUnionDecoder([['GrantSession', getStructDecoder([['fields', getTupleDecoder([getSessionGrantDecoder()])]])], ['RevokeSession', getStructDecoder([['session', getAddressDecoder()]])], ['Withdraw', getStructDecoder([['amount', getU64Decoder()], ['destination', getAddressDecoder()]])]]);
 }
 
 export function getOwnerActionCodec(): Codec<OwnerActionArgs, OwnerAction> {

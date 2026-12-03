@@ -36,6 +36,7 @@ export * from './ownerCallPasskey';
 export * from './place';
 export * from './pokeLifecycle';
 export * from './pokePerp';
+export * from './pruneOrder';
 export * from './redeemSets';
 export * from './redeemWinnings';
 export * from './requestClose';

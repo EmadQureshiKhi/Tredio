@@ -16,21 +16,41 @@ import type { Assertion } from "./webauthn";
 
 export type OwnerAction = tredio.OwnerActionArgs;
 
+/**
+ * An owner request as the app asks for it: a withdrawal names only its amount here, and
+ * `addressed` fills in the USDC token account it goes to before anyone signs, so a passkey's
+ * signature covers the destination (the program refuses any other).
+ */
+export type OwnerRequest = Exclude<OwnerAction, { __kind: "Withdraw" }> | { __kind: "Withdraw"; amount: bigint };
+
 export const ownerActions = {
   grant: (session: Address, expires: number, allowed: number, dailyCap: bigint): OwnerAction => ({ __kind: "GrantSession", fields: [{ session, expires: BigInt(expires), allowed, dailyCap }] }),
   revoke: (session: Address): OwnerAction => ({ __kind: "RevokeSession", session }),
-  withdraw: (amount: bigint): OwnerAction => ({ __kind: "Withdraw", amount }),
+  withdraw: (amount: bigint): OwnerRequest => ({ __kind: "Withdraw", amount }),
 };
+
+/** The deployment's USDC token account of `owner` (its associated token account). */
+export async function usdcAccountOf(owner: Address): Promise<Address> {
+  const [ata] = await findAssociatedTokenPda({ owner, mint: DEPLOYMENT.accounts.usdcMint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
+  return ata;
+}
+
+/** The request as the program takes it: a withdrawal names `destinationOwner`'s USDC token account. */
+export async function addressed(r: OwnerRequest | OwnerAction, destinationOwner: Address | null): Promise<OwnerAction> {
+  if (r.__kind !== "Withdraw") return r;
+  if (!destinationOwner) throw new Error("A withdrawal needs a destination wallet.");
+  return { __kind: "Withdraw", amount: r.amount, destination: await usdcAccountOf(destinationOwner) };
+}
 
 /** The challenge a passkey signs for an owner request (see `ownerChallenge` in the SDK). */
 export const ownerChallenge = (account: Address, nonce: bigint, action: OwnerAction): Uint8Array => sdkOwnerChallenge(account, nonce, action, DEPLOYMENT.programs.tredio);
 
-/** Accounts a withdrawal needs: the vault, the destination token account and the token program. */
+/** Accounts a withdrawal needs: the destination token account the request names, and the token program. */
 async function withdrawAccounts(action: OwnerAction, destinationOwner: Address | null) {
   if (action.__kind !== "Withdraw") return {};
   if (!destinationOwner) throw new Error("A withdrawal needs a destination wallet.");
-  const [destination] = await findAssociatedTokenPda({ owner: destinationOwner, mint: DEPLOYMENT.accounts.usdcMint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
-  return { destination, tokenProgram: TOKEN_PROGRAM_ADDRESS };
+  if ((await usdcAccountOf(destinationOwner)) !== action.destination) throw new Error("This withdrawal names another destination.");
+  return { destination: action.destination, tokenProgram: TOKEN_PROGRAM_ADDRESS };
 }
 
 /** The destination's USDC token account, created if missing (paid by `payer`). */

@@ -46,7 +46,7 @@ function snap(over: Partial<Snapshot> = {}, slots: tredio.Slot[] = [slot(1)]): S
     trends: trends.map((t) => ({ ...t, pendingDue: 0 })),
     freeSlots: [],
   };
-  return { now: NOW, registry, series: [], heads: [], perpMarkets: [], positions: [], curves: [], expiredMarkets: new Map(), emptyPositions: [], ...over };
+  return { now: NOW, registry, series: [], heads: [], perpMarkets: [], positions: [], curves: [], expiredMarkets: new Map(), liveMarkets: new Map(), emptyPositions: [], ...over };
 }
 
 const position = (over: Partial<tredio.PerpPosition>) => ({
@@ -90,6 +90,22 @@ describe("the keeper's plan", () => {
     expect(kinds(m([1, 0, 0, 0], 5n, [A("a")]))).toEqual(["cancelExpired"]);
     expect(kinds(m([0, 0, 0, 0], 5n, [A("a"), NONE]))).toEqual(["sweepFees", "collect"]);
     expect(kinds(m([0, 0, 0, 0], 0n, [NONE]))).toEqual(["closeMarket"]);
+  });
+
+  test("orders the index left more than 0.25 USDC behind are pruned in open markets", () => {
+    // Trend 1 sits in slot 0 at 40 points, the series opened at 40: Up is worth about 0.50.
+    const series = { address: A("ser"), data: { id: 3n, market: A("mkt"), expiry: BigInt(NOW + 3_600), outcome: 0, slot: 0, trendNumber: 1, openingIndex: 40_000_000n } as tredio.Series };
+    const order = (tick: number, seq: bigint) => ({ size: 1_000_000n, seq, tick, seat: 0, pad: new Uint8Array(4) });
+    const books = [[order(100, 1n), order(450, 2n)], [order(900, 3n)], [], []].map((b) => [...b, ...new Array(128 - b.length).fill(order(0, 0n))]);
+    const m = { len: [2, 1, 0, 0], books, seats: [], fees: 0n } as unknown as tredio.Market;
+    const prunes = plan(snap({ series: [series], liveMarkets: new Map([[3n, m]]) }), cfg).filter((a) => a.kind === "pruneOrder");
+    // The Up bid at 0.10 and the Up ask at 0.90 are out of the band; the bid at 0.45 stays.
+    expect(prunes.map((a) => [a.args.side, a.args.dir, a.args.seq])).toEqual([
+      [0, 0, 1n],
+      [0, 1, 3n],
+    ]);
+    // A stale index prunes nothing (the program would refuse).
+    expect(plan(snap({ series: [series], liveMarkets: new Map([[3n, m]]) }, [slot(1, { updatedAt: BigInt(NOW - 1000) })]), cfg).filter((a) => a.kind === "pruneOrder")).toEqual([]);
   });
 
   test("empty positions close once their series is finished, at most ten a scan, rent to the payer", () => {

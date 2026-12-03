@@ -2,7 +2,7 @@
 // (liquidations, filling pending perp requests, retired settlements), then pay out (series
 // settlement, graduation), then lifecycle, then new series and markets, then funding marks and
 // cleanup of expired markets. Pure, so it is tested without a chain.
-import { equity, liquidatable } from "@tredio/sdk";
+import { equity, fairUpUsdc, liquidatable } from "@tredio/sdk";
 import type { Snapshot } from "./snapshot";
 
 export type ActionKind =
@@ -20,7 +20,8 @@ export type ActionKind =
   | "sweepFees"
   | "collect"
   | "closeMarket"
-  | "closePosition";
+  | "closePosition"
+  | "pruneOrder";
 
 /** One transaction the keeper wants to send; `key` keeps the same work from going out twice. */
 export interface Action {
@@ -33,6 +34,12 @@ export interface Action {
 
 /** Position closes per scan, so cleanup never crowds out the rest of the work. */
 export const MAX_POSITION_CLOSES = 10;
+/** Orders pruned in one pass, at most. */
+export const MAX_PRUNES = 12;
+/** The program's rest band (`REST_BAND` in book.rs): how far from the implied value an order may rest (0.25 USDC). */
+export const REST_BAND = 250_000n;
+const TICK = 1_000n;
+const ONE_USDC = 1_000_000n;
 
 export interface PlanConfig {
   /** Series windows the keeper opens (seconds). */
@@ -134,6 +141,27 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
     const t = slotOf(m.data.trendNumber);
     if (!t || t.status === "retired" || !fresh(t) || (m.data.longQty === 0n && m.data.shortQty === 0n) || Number(m.data.lastMark) === t.index) continue;
     out.push({ key: `poke:${m.data.trendNumber}`, kind: "pokePerp", reason: `mark ${m.data.lastMark} behind index ${t.index}`, args: { market: m.address, slot: t.slot } });
+  }
+
+  // Open markets: orders the index left more than the rest band behind are pruned, so far-off
+  // orders cannot hold a book's places or its makers' seats (the program checks the same rule).
+  let pruning = 0;
+  for (const v of s.series) {
+    const m = s.liveMarkets.get(v.data.id);
+    const t = m ? reg.trends.find((x) => x.slot === v.data.slot && x.number === v.data.trendNumber) : undefined;
+    if (!m || !t || t.status === "retired" || !fresh(t)) continue;
+    const up = fairUpUsdc(BigInt(t.index), v.data.openingIndex, BigInt(Math.max(0, Number(v.data.expiry) - now)));
+    for (let b = 0; b < 4 && pruning < MAX_PRUNES; b++) {
+      const bids = b % 2 === 0;
+      const side = b < 2 ? 0 : 1;
+      const fair = side === 0 ? up : ONE_USDC - up;
+      for (const o of m.books[b]!.slice(0, m.len[b])) {
+        const price = BigInt(o.tick) * TICK;
+        if (bids ? price + REST_BAND >= fair : price <= fair + REST_BAND) continue;
+        if (pruning++ >= MAX_PRUNES) break;
+        out.push({ key: `prune:${v.data.id}:${b}:${o.seq}`, kind: "pruneOrder", reason: `order at ${o.tick} is more than 0.25 USDC from the implied value`, args: { series: v.address, market: v.data.market, side, dir: bids ? 0 : 1, seq: o.seq } });
+      }
+    }
   }
 
   // Expired markets: cancel resting orders, sweep fees, return seat balances, then close.

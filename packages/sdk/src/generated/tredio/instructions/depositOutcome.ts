@@ -6,17 +6,16 @@
  * @see https://github.com/codama-idl/codama
  */
 
-import { combineCodec, fixDecoderSize, fixEncoderSize, getBytesDecoder, getBytesEncoder, getStructDecoder, getStructEncoder, getU64Decoder, getU64Encoder, SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, SolanaError, transformEncoder, type AccountMeta, type AccountSignerMeta, type Address, type FixedSizeCodec, type FixedSizeDecoder, type FixedSizeEncoder, type Instruction, type InstructionWithAccounts, type InstructionWithData, type ReadonlyAccount, type ReadonlySignerAccount, type ReadonlyUint8Array, type WritableAccount } from '@solana/kit';
+import { combineCodec, fixDecoderSize, fixEncoderSize, getBytesDecoder, getBytesEncoder, getStructDecoder, getStructEncoder, getU64Decoder, getU64Encoder, SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, SolanaError, transformEncoder, type AccountMeta, type AccountSignerMeta, type Address, type FixedSizeCodec, type FixedSizeDecoder, type FixedSizeEncoder, type Instruction, type InstructionWithAccounts, type InstructionWithData, type ReadonlyAccount, type ReadonlySignerAccount, type ReadonlyUint8Array, type WritableAccount, type WritableSignerAccount } from '@solana/kit';
 import { getAccountMetaFactory, type InstructionAccountInput, type InstructionAccountInputAddress, type InstructionSignerInput, type ResolvedInstructionAccount, type ResolvedInstructionAccountMeta } from '@solana/program-client-core';
-import { findConfigPda } from '../pdas';
 import { TREDIO_PROGRAM_ADDRESS } from '../programs';
 
 export const DEPOSIT_OUTCOME_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([35, 223, 64, 15, 212, 171, 21, 168]);
 
 export function getDepositOutcomeDiscriminatorBytes(): ReadonlyUint8Array { return fixEncoderSize(getBytesEncoder(), 8).encode(DEPOSIT_OUTCOME_DISCRIMINATOR); }
 
-export type DepositOutcomeInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountConfig extends string | AccountMeta<string> = string, TAccountSeries extends string | AccountMeta<string> = string, TAccountMint extends string | AccountMeta<string> = string, TAccountAccount extends string | AccountMeta<string> = string, TAccountPosition extends string | AccountMeta<string> = string, TAccountWalletTokens extends string | AccountMeta<string> = string, TAccountWallet extends string | AccountMeta<string> = string, TAccountTokenProgram extends string | AccountMeta<string> = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TRemainingAccounts extends readonly AccountMeta<string>[] = []> =
-Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountConfig extends string ? ReadonlyAccount<TAccountConfig> : TAccountConfig, TAccountSeries extends string ? ReadonlyAccount<TAccountSeries> : TAccountSeries, TAccountMint extends string ? WritableAccount<TAccountMint> : TAccountMint, TAccountAccount extends string ? ReadonlyAccount<TAccountAccount> : TAccountAccount, TAccountPosition extends string ? WritableAccount<TAccountPosition> : TAccountPosition, TAccountWalletTokens extends string ? WritableAccount<TAccountWalletTokens> : TAccountWalletTokens, TAccountWallet extends string ? ReadonlySignerAccount<TAccountWallet> & AccountSignerMeta<TAccountWallet> : TAccountWallet, TAccountTokenProgram extends string ? ReadonlyAccount<TAccountTokenProgram> : TAccountTokenProgram, ...TRemainingAccounts]>;
+export type DepositOutcomeInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountSeries extends string | AccountMeta<string> = string, TAccountMint extends string | AccountMeta<string> = string, TAccountAccount extends string | AccountMeta<string> = string, TAccountPosition extends string | AccountMeta<string> = string, TAccountWalletTokens extends string | AccountMeta<string> = string, TAccountWallet extends string | AccountMeta<string> = string, TAccountPayer extends string | AccountMeta<string> = string, TAccountTokenProgram extends string | AccountMeta<string> = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TAccountSystemProgram extends string | AccountMeta<string> = "11111111111111111111111111111111", TRemainingAccounts extends readonly AccountMeta<string>[] = []> =
+Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountSeries extends string ? ReadonlyAccount<TAccountSeries> : TAccountSeries, TAccountMint extends string ? WritableAccount<TAccountMint> : TAccountMint, TAccountAccount extends string ? ReadonlyAccount<TAccountAccount> : TAccountAccount, TAccountPosition extends string ? WritableAccount<TAccountPosition> : TAccountPosition, TAccountWalletTokens extends string ? WritableAccount<TAccountWalletTokens> : TAccountWalletTokens, TAccountWallet extends string ? ReadonlySignerAccount<TAccountWallet> & AccountSignerMeta<TAccountWallet> : TAccountWallet, TAccountPayer extends string ? WritableSignerAccount<TAccountPayer> & AccountSignerMeta<TAccountPayer> : TAccountPayer, TAccountTokenProgram extends string ? ReadonlyAccount<TAccountTokenProgram> : TAccountTokenProgram, TAccountSystemProgram extends string ? ReadonlyAccount<TAccountSystemProgram> : TAccountSystemProgram, ...TRemainingAccounts]>;
 
 export type DepositOutcomeInstructionData = { discriminator: ReadonlyUint8Array; amount: bigint;  };
 
@@ -34,20 +33,25 @@ export function getDepositOutcomeInstructionDataCodec(): FixedSizeCodec<DepositO
     return combineCodec(getDepositOutcomeInstructionDataEncoder(), getDepositOutcomeInstructionDataDecoder());
 }
 
-export type DepositOutcomeAsyncInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountSeries extends InstructionAccountInput = InstructionAccountInput, TAccountMint extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountPosition extends InstructionAccountInput = InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput = InstructionAccountInput, TAccountWallet extends InstructionSignerInput = InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput = InstructionAccountInput> =  {
-  config?: TAccountConfig;
-series: TAccountSeries;
+export type DepositOutcomeInput<TAccountSeries extends InstructionAccountInput = InstructionAccountInput, TAccountMint extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountPosition extends InstructionAccountInput = InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput = InstructionAccountInput, TAccountWallet extends InstructionSignerInput = InstructionSignerInput, TAccountPayer extends InstructionSignerInput = InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput = InstructionAccountInput, TAccountSystemProgram extends InstructionAccountInput = InstructionAccountInput> =  {
+  series: TAccountSeries;
 /** The series' Up or Down mint. */
 mint: TAccountMint;
 account: TAccountAccount;
+/**
+ * Opened again when it was closed (an empty position of a settled series can be closed by
+ * anyone), so tokens held in a wallet can always come back and redeem.
+ */
 position: TAccountPosition;
 walletTokens: TAccountWalletTokens;
 wallet: TAccountWallet;
+payer: TAccountPayer;
 tokenProgram?: TAccountTokenProgram;
+systemProgram?: TAccountSystemProgram;
 amount: DepositOutcomeInstructionDataArgs["amount"];
 }
 
-export async function getDepositOutcomeInstructionAsync<TAccountConfig extends InstructionAccountInput, TAccountSeries extends InstructionAccountInput, TAccountMint extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountPosition extends InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput, TAccountWallet extends InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: DepositOutcomeAsyncInput<TAccountConfig, TAccountSeries, TAccountMint, TAccountAccount, TAccountPosition, TAccountWalletTokens, TAccountWallet, TAccountTokenProgram>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): Promise<DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>>> {
+export function getDepositOutcomeInstruction<TAccountSeries extends InstructionAccountInput, TAccountMint extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountPosition extends InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput, TAccountWallet extends InstructionSignerInput, TAccountPayer extends InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput, TAccountSystemProgram extends InstructionAccountInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: DepositOutcomeInput<TAccountSeries, TAccountMint, TAccountAccount, TAccountPosition, TAccountWalletTokens, TAccountWallet, TAccountPayer, TAccountTokenProgram, TAccountSystemProgram>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountPayer, InstructionAccountInputAddress<TAccountPayer>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>, ResolvedInstructionAccountMeta<TAccountSystemProgram, InstructionAccountInputAddress<TAccountSystemProgram>>> {
   // Program address.
 const programAddressInput = config?.programAddress ?? TREDIO_PROGRAM_ADDRESS;
 const programAddress = typeof programAddressInput === 'string' ? programAddressInput : programAddressInput.address;
@@ -56,48 +60,7 @@ const programAddress = typeof programAddressInput === 'string' ? programAddressI
 const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
 
  // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, series: { value: input.series ?? null, isSigner: false, isWritable: false }, mint: { value: input.mint ?? null, isSigner: false, isWritable: true }, account: { value: input.account ?? null, isSigner: false, isWritable: false }, position: { value: input.position ?? null, isSigner: false, isWritable: true }, walletTokens: { value: input.walletTokens ?? null, isSigner: false, isWritable: true }, wallet: { value: input.wallet ?? null, isSigner: true, isWritable: false }, tokenProgram: { value: input.tokenProgram ?? null, isSigner: false, isWritable: false } }
-const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
-
-
-// Original args.
-const args = { ...input,  };
-
-
-// Resolve default values.
-if (!accounts.config.value) {
-accounts.config.value = await findConfigPda({ programAddress });
-}
-if (!accounts.tokenProgram.value) {
-accounts.tokenProgram.value = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
-}
-
-return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("series", accounts.series), getAccountMeta("mint", accounts.mint), getAccountMeta("account", accounts.account), getAccountMeta("position", accounts.position), getAccountMeta("walletTokens", accounts.walletTokens), getAccountMeta("wallet", accounts.wallet), getAccountMeta("tokenProgram", accounts.tokenProgram)], data: getDepositOutcomeInstructionDataEncoder().encode(args as DepositOutcomeInstructionDataArgs), programAddress } as DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>>);
-}
-
-export type DepositOutcomeInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountSeries extends InstructionAccountInput = InstructionAccountInput, TAccountMint extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountPosition extends InstructionAccountInput = InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput = InstructionAccountInput, TAccountWallet extends InstructionSignerInput = InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput = InstructionAccountInput> =  {
-  config: TAccountConfig;
-series: TAccountSeries;
-/** The series' Up or Down mint. */
-mint: TAccountMint;
-account: TAccountAccount;
-position: TAccountPosition;
-walletTokens: TAccountWalletTokens;
-wallet: TAccountWallet;
-tokenProgram?: TAccountTokenProgram;
-amount: DepositOutcomeInstructionDataArgs["amount"];
-}
-
-export function getDepositOutcomeInstruction<TAccountConfig extends InstructionAccountInput, TAccountSeries extends InstructionAccountInput, TAccountMint extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountPosition extends InstructionAccountInput, TAccountWalletTokens extends InstructionAccountInput, TAccountWallet extends InstructionSignerInput, TAccountTokenProgram extends InstructionAccountInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: DepositOutcomeInput<TAccountConfig, TAccountSeries, TAccountMint, TAccountAccount, TAccountPosition, TAccountWalletTokens, TAccountWallet, TAccountTokenProgram>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>> {
-  // Program address.
-const programAddressInput = config?.programAddress ?? TREDIO_PROGRAM_ADDRESS;
-const programAddress = typeof programAddressInput === 'string' ? programAddressInput : programAddressInput.address;
-
-// Account meta helper.
-const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
-
- // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, series: { value: input.series ?? null, isSigner: false, isWritable: false }, mint: { value: input.mint ?? null, isSigner: false, isWritable: true }, account: { value: input.account ?? null, isSigner: false, isWritable: false }, position: { value: input.position ?? null, isSigner: false, isWritable: true }, walletTokens: { value: input.walletTokens ?? null, isSigner: false, isWritable: true }, wallet: { value: input.wallet ?? null, isSigner: true, isWritable: false }, tokenProgram: { value: input.tokenProgram ?? null, isSigner: false, isWritable: false } }
+const originalAccounts = { series: { value: input.series ?? null, isSigner: false, isWritable: false }, mint: { value: input.mint ?? null, isSigner: false, isWritable: true }, account: { value: input.account ?? null, isSigner: false, isWritable: false }, position: { value: input.position ?? null, isSigner: false, isWritable: true }, walletTokens: { value: input.walletTokens ?? null, isSigner: false, isWritable: true }, wallet: { value: input.wallet ?? null, isSigner: true, isWritable: false }, payer: { value: input.payer ?? null, isSigner: true, isWritable: true }, tokenProgram: { value: input.tokenProgram ?? null, isSigner: false, isWritable: false }, systemProgram: { value: input.systemProgram ?? null, isSigner: false, isWritable: false } }
 const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
 
 
@@ -109,27 +72,35 @@ const args = { ...input,  };
 if (!accounts.tokenProgram.value) {
 accounts.tokenProgram.value = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
 }
+if (!accounts.systemProgram.value) {
+accounts.systemProgram.value = "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
+}
 
-return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("series", accounts.series), getAccountMeta("mint", accounts.mint), getAccountMeta("account", accounts.account), getAccountMeta("position", accounts.position), getAccountMeta("walletTokens", accounts.walletTokens), getAccountMeta("wallet", accounts.wallet), getAccountMeta("tokenProgram", accounts.tokenProgram)], data: getDepositOutcomeInstructionDataEncoder().encode(args as DepositOutcomeInstructionDataArgs), programAddress } as DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>>);
+return Object.freeze({ accounts: [getAccountMeta("series", accounts.series), getAccountMeta("mint", accounts.mint), getAccountMeta("account", accounts.account), getAccountMeta("position", accounts.position), getAccountMeta("walletTokens", accounts.walletTokens), getAccountMeta("wallet", accounts.wallet), getAccountMeta("payer", accounts.payer), getAccountMeta("tokenProgram", accounts.tokenProgram), getAccountMeta("systemProgram", accounts.systemProgram)], data: getDepositOutcomeInstructionDataEncoder().encode(args as DepositOutcomeInstructionDataArgs), programAddress } as DepositOutcomeInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountSeries, InstructionAccountInputAddress<TAccountSeries>>, ResolvedInstructionAccountMeta<TAccountMint, InstructionAccountInputAddress<TAccountMint>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountPosition, InstructionAccountInputAddress<TAccountPosition>>, ResolvedInstructionAccountMeta<TAccountWalletTokens, InstructionAccountInputAddress<TAccountWalletTokens>>, ResolvedInstructionAccountMeta<TAccountWallet, InstructionAccountInputAddress<TAccountWallet>>, ResolvedInstructionAccountMeta<TAccountPayer, InstructionAccountInputAddress<TAccountPayer>>, ResolvedInstructionAccountMeta<TAccountTokenProgram, InstructionAccountInputAddress<TAccountTokenProgram>>, ResolvedInstructionAccountMeta<TAccountSystemProgram, InstructionAccountInputAddress<TAccountSystemProgram>>>);
 }
 
 export type ParsedDepositOutcomeInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountMetas extends readonly AccountMeta[] = readonly AccountMeta[]> = { programAddress: Address<TProgram>;
 accounts: {
-config: TAccountMetas[0];
-series: TAccountMetas[1];
+series: TAccountMetas[0];
 /** The series' Up or Down mint. */
-mint: TAccountMetas[2];
-account: TAccountMetas[3];
-position: TAccountMetas[4];
-walletTokens: TAccountMetas[5];
-wallet: TAccountMetas[6];
+mint: TAccountMetas[1];
+account: TAccountMetas[2];
+/**
+ * Opened again when it was closed (an empty position of a settled series can be closed by
+ * anyone), so tokens held in a wallet can always come back and redeem.
+ */
+position: TAccountMetas[3];
+walletTokens: TAccountMetas[4];
+wallet: TAccountMetas[5];
+payer: TAccountMetas[6];
 tokenProgram: TAccountMetas[7];
+systemProgram: TAccountMetas[8];
 };
 data: DepositOutcomeInstructionData; };
 
 export function parseDepositOutcomeInstruction<TProgram extends string, TAccountMetas extends readonly AccountMeta[]>(instruction: Instruction<TProgram> & InstructionWithAccounts<TAccountMetas> & InstructionWithData<ReadonlyUint8Array>): ParsedDepositOutcomeInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 8) {
-  throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, { actualAccountMetas: instruction.accounts.length, expectedAccountMetas: 8 });
+  if (instruction.accounts.length < 9) {
+  throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, { actualAccountMetas: instruction.accounts.length, expectedAccountMetas: 9 });
 }
 let accountIndex = 0;
 const getNextAccount = () => {
@@ -137,5 +108,5 @@ const getNextAccount = () => {
   accountIndex += 1;
   return accountMeta;
 }
-  return { programAddress: instruction.programAddress, accounts: { config: getNextAccount(), series: getNextAccount(), mint: getNextAccount(), account: getNextAccount(), position: getNextAccount(), walletTokens: getNextAccount(), wallet: getNextAccount(), tokenProgram: getNextAccount() }, data: getDepositOutcomeInstructionDataDecoder().decode(instruction.data) };
+  return { programAddress: instruction.programAddress, accounts: { series: getNextAccount(), mint: getNextAccount(), account: getNextAccount(), position: getNextAccount(), walletTokens: getNextAccount(), wallet: getNextAccount(), payer: getNextAccount(), tokenProgram: getNextAccount(), systemProgram: getNextAccount() }, data: getDepositOutcomeInstructionDataDecoder().decode(instruction.data) };
 }

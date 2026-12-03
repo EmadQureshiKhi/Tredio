@@ -9,7 +9,7 @@ import { notify } from "@/lib/toast";
 import AccountSheet from "./AccountSheet";
 import { describeError } from "./errors";
 import { setAccountHint } from "./hint";
-import type { OwnerAction } from "./owner";
+import type { OwnerAction, OwnerRequest } from "./owner";
 import { type PasskeyCheck, passkeysAvailable } from "./passkeys";
 import { type ActiveAccount, AccountService, type Ceremony, type OwnerOptions, type PrivateIdentity, SessionExpiredError, type TradeContext, type TxResult } from "./service";
 import { listWallets, onWalletsChange, type SolanaWallet } from "./wallets";
@@ -66,7 +66,7 @@ export interface Account {
   /** Prompt-free: a trade the session key signs and the sponsor pays for. */
   trade(build: (ctx: TradeContext) => Promise<Instruction[]>, computeUnits?: number): Promise<TxResult>;
   /** One wallet or passkey prompt: a session change or a withdrawal. */
-  owner(action: OwnerAction, destination?: Address | null, opts?: OwnerOptions): Promise<TxResult>;
+  owner(action: OwnerRequest | OwnerAction, destination?: Address | null, opts?: OwnerOptions): Promise<TxResult>;
   /** The wallet as a signer (wallet accounts), for moving the wallet's own tokens. */
   walletSigner(): Promise<TransactionSigner>;
   /** The session key as a signer (draws faucet USDC and deposits it without a prompt). */

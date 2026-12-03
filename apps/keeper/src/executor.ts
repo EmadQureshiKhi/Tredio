@@ -20,6 +20,9 @@ interface Args {
   slot: number;
   number: number;
   window: number;
+  side: number;
+  dir: number;
+  seq: bigint;
 }
 
 export interface Outcome {
@@ -98,6 +101,8 @@ export class Executor {
         return [tredio.getCloseMarketInstruction({ series: g.series, market: g.market, rentPayer: g.rentPayer })];
       case "closePosition":
         return [tredio.getClosePositionInstruction({ series: g.series, position: g.position, rentPayer: g.rentPayer })];
+      case "pruneOrder":
+        return [await tredio.getPruneOrderInstructionAsync({ registry, series: g.series, market: g.market, side: g.side, dir: g.dir, seq: g.seq })];
     }
   }
 
