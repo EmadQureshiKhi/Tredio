@@ -75,7 +75,7 @@ function ExternalAnchor({ href, children, title }: { href: string; children: Rea
       title={title}
       className="inline-flex min-w-0 max-w-full items-center gap-1 rounded text-accent underline-offset-2 hover:underline"
     >
-      <span className="truncate">{children}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
       <ExternalLink size={12} className="shrink-0" aria-hidden />
     </a>
   );
@@ -102,7 +102,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
               {title}
             </ExternalAnchor>
           ) : (
-            <span className="truncate">{title}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
           )}
         </span>
       );
@@ -112,7 +112,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
       const rank = num(signal.rank);
       const views = num(signal.views);
       const label = ["Wikipedia most read", rank !== null ? `#${rank}` : null, views !== null ? `${formatNumber(views)} views` : null].filter(Boolean).join(" · ");
-      return article ? <ExternalAnchor href={wikipediaUrl(article)}>{label}</ExternalAnchor> : <span className="truncate">{label}</span>;
+      return article ? <ExternalAnchor href={wikipediaUrl(article)}>{label}</ExternalAnchor> : <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>;
     }
     case "elfa_trending": {
       const token = str(signal.token);
@@ -126,7 +126,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
       ]
         .filter(Boolean)
         .join(" · ");
-      return <span className="truncate">{label}</span>;
+      return <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>;
     }
     case "elfa_narrative": {
       const text = str(signal.text);
@@ -172,7 +172,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
       const label = ["Bluesky trending", posts !== null ? `${formatNumber(posts)} posts` : null, str(signal.status)].filter(Boolean).join(" · ");
       return (
         <span className="flex min-w-0 items-center gap-1.5" title={text ?? undefined}>
-          {link ? <ExternalAnchor href={link}>{label}</ExternalAnchor> : <span className="truncate">{label}</span>}
+          {link ? <ExternalAnchor href={link}>{label}</ExternalAnchor> : <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>}
         </span>
       );
     }

@@ -246,7 +246,7 @@ export default function WaitlistPage() {
                         </td>
                         {/* Phones: one cell carries the whole row. */}
                         <td className="py-3 pr-4 align-top sm:align-middle">
-                          <p className="truncate font-medium text-fg" title={r.email}>
+                          <p className="font-medium text-fg [overflow-wrap:anywhere]" title={r.email}>
                             {r.email}
                           </p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted sm:hidden">
@@ -323,7 +323,7 @@ export default function WaitlistPage() {
           {rows
             .filter((r) => selected.has(r.id))
             .map((r) => (
-              <li key={r.id} className="truncate">
+              <li key={r.id} className="[overflow-wrap:anywhere]">
                 {r.email}
               </li>
             ))}

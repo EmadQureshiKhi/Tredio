@@ -275,7 +275,7 @@ function SystemCards({ health }: { health: Health }) {
             {health.ai.providers.map((p, i) => (
               <li key={`${p}-${i}`} className="flex items-center gap-2.5">
                 <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-raised text-[11px] font-medium tabular-nums text-muted">{i + 1}</span>
-                <span className="min-w-0 truncate font-mono text-xs text-fg" title={p}>
+                <span className="min-w-0 font-mono text-xs text-fg [overflow-wrap:anywhere]" title={p}>
                   {p}
                 </span>
                 {i === 0 && <span className="text-xs text-subtle">primary</span>}
@@ -314,11 +314,11 @@ function LiveTrends({ now }: { now: number }) {
         {rows.map((t) => (
           <li key={t.id} data-testid="live-trend" className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_6rem_6rem_6rem] sm:px-5">
             <div className="min-w-0">
-              <p className="flex items-center gap-2 text-sm font-medium text-fg">
-                <span className="truncate">{t.displayName ?? t.identifier}</span>
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-fg">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{t.displayName ?? t.identifier}</span>
                 {t.status !== "active" && <Badge tone="warn">{t.status}</Badge>}
               </p>
-              <p className="truncate font-mono text-xs text-muted">{t.identifier}</p>
+              <p className="font-mono text-xs text-muted [overflow-wrap:anywhere]">{t.identifier}</p>
             </div>
             <p className="text-right text-sm font-semibold tabular-nums text-fg">
               {t.index.toFixed(2)}

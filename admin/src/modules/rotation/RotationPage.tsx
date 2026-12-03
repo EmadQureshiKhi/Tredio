@@ -194,7 +194,7 @@ export default function RotationPage() {
                 {d.rules.enabled ? <Badge tone="ok">On</Badge> : <Badge>Off</Badge>}
                 <span className="text-xs text-muted">median index {d.median === null ? "-" : d.median.toFixed(1)}</span>
               </p>
-              <p className="mt-1 truncate text-xs text-muted" title={d.strongest?.identifier}>
+              <p className="mt-1 text-xs text-muted [overflow-wrap:anywhere]" title={d.strongest?.identifier}>
                 {d.strongest ? `Strongest waiting: ${d.strongest.identifier}, ${formatNumber(d.strongest.mentions)} mentions` : "No candidate is ready to list"}
               </p>
             </div>
@@ -291,7 +291,7 @@ export default function RotationPage() {
               <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
                 {(d.picks ?? []).map((p) => (
                   <li key={p.identifier} className="flex items-center justify-between gap-3 px-4 py-3">
-                    <span className="truncate font-mono text-[12px] text-fg">{p.identifier}</span>
+                    <span className="min-w-0 font-mono text-[12px] text-fg [overflow-wrap:anywhere]">{p.identifier}</span>
                     <span className="shrink-0 text-xs text-muted tabular-nums">{p.watchers} waiting</span>
                   </li>
                 ))}
@@ -306,7 +306,7 @@ export default function RotationPage() {
               <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
                 {d.keptWaiting.map((base) => (
                   <li key={base} className="flex items-center justify-between gap-3 px-4 py-3">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[12px] text-fg">
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[12px] text-fg [overflow-wrap:anywhere]">
                       <Pin size={12} className="shrink-0 text-accent" aria-hidden />
                       {base}
                     </span>

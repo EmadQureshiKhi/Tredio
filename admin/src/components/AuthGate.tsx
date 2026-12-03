@@ -78,7 +78,7 @@ function SignIn() {
             <p className="text-[11px] font-medium uppercase tracking-wide text-subtle">
               {wallet.walletName}, Solana {SOLANA_CLUSTER}
             </p>
-            <p className="truncate font-mono text-[13px] text-fg" title={address} data-testid="connected-address">
+            <p className="font-mono text-[13px] text-fg [overflow-wrap:anywhere]" title={address} data-testid="connected-address">
               {shortAddress(address)}
             </p>
           </div>

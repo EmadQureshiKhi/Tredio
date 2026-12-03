@@ -45,7 +45,7 @@ function Row({
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
           <CallerName address={item.caller} handle={item.handle} />
           <span className="text-subtle">on</span>
-          <span className="min-w-0 truncate font-mono text-[12px] text-muted">{item.identifier}</span>
+          <span className="min-w-0 font-mono text-[12px] text-muted [overflow-wrap:anywhere]">{item.identifier}</span>
           {meta}
           {hidden && <Badge tone="warn">Hidden</Badge>}
         </div>

@@ -40,7 +40,7 @@ function KeyName({ k }: { k: ElfaKeyReport }) {
       <p className="font-mono text-xs text-fg">
         <span className="text-subtle">#{k.index}</span> {k.key}
       </p>
-      <p className="mt-0.5 truncate font-mono text-xs text-muted" title="Route host and port">
+      <p className="mt-0.5 font-mono text-xs text-muted [overflow-wrap:anywhere]" title="Route host and port">
         {k.route}
       </p>
     </div>
@@ -255,9 +255,9 @@ export function Tile({ label, value, hint, tone }: { label: string; value: React
   const color = tone === "bad" ? "text-bad" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-fg";
   return (
     <div className="h-full min-w-0 rounded-xl border border-line bg-surface px-3.5 py-3 shadow-card">
-      <p className="truncate text-xs text-subtle">{label}</p>
-      <p className={`mt-1 truncate text-lg font-semibold tabular-nums ${color}`}>{value}</p>
-      {hint ? <p className="mt-0.5 truncate text-xs text-subtle">{hint}</p> : null}
+      <p className="text-xs text-subtle [overflow-wrap:anywhere]">{label}</p>
+      <p className={`mt-1 text-lg font-semibold tabular-nums [overflow-wrap:anywhere] ${color}`}>{value}</p>
+      {hint ? <p className="mt-0.5 text-xs text-subtle [overflow-wrap:anywhere]">{hint}</p> : null}
     </div>
   );
 }

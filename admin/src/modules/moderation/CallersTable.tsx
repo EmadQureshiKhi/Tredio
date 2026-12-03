@@ -9,8 +9,8 @@ import type { SocialCaller } from "@/src/types/admin";
 function Who({ c }: { c: SocialCaller }) {
   return (
     <div className="min-w-0">
-      <p className={`truncate ${c.handle ? "font-medium text-fg" : "text-subtle"}`}>{c.handle ? `@${c.handle}` : "No handle"}</p>
-      <p className="truncate font-mono text-[11px] text-subtle" title={c.address}>
+      <p className={`[overflow-wrap:anywhere] ${c.handle ? "font-medium text-fg" : "text-subtle"}`}>{c.handle ? `@${c.handle}` : "No handle"}</p>
+      <p className="font-mono text-[11px] text-subtle [overflow-wrap:anywhere]" title={c.address}>
         {shortAddress(c.address)}
       </p>
     </div>
@@ -19,7 +19,7 @@ function Who({ c }: { c: SocialCaller }) {
 
 const Linked = ({ c }: { c: SocialCaller }) =>
   c.linkedAccount ? (
-    <span className="block truncate font-mono text-[12px] text-fg" title={c.linkedAccount}>
+    <span className="block font-mono text-[12px] text-fg [overflow-wrap:anywhere]" title={c.linkedAccount}>
       {shortAddress(c.linkedAccount)}
     </span>
   ) : (

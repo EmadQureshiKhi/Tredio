@@ -108,7 +108,7 @@ export default function OraclePage() {
       label: "Trend",
       render: (r) => (
         <span className="min-w-0">
-          <span className="block truncate font-mono text-xs text-fg">{r.identifier}</span>
+          <span className="block font-mono text-xs text-fg [overflow-wrap:anywhere]">{r.identifier}</span>
           <span className="text-xs text-subtle">
             #{r.number} in slot {r.slot}, opened at {r.index.toFixed(2)}
           </span>
@@ -212,7 +212,7 @@ export default function OraclePage() {
               mobile={(r) => (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="truncate font-mono text-xs text-fg">{r.identifier}</span>
+                    <span className="min-w-0 font-mono text-xs text-fg [overflow-wrap:anywhere]">{r.identifier}</span>
                     {verdict(r.ok)}
                   </div>
                   <p className="text-xs text-muted">

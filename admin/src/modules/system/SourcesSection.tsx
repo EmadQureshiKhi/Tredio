@@ -102,7 +102,7 @@ export function SourcesSection({ sources, ai, now }: { sources: SourceReport[]; 
             label: "AI provider, in fallback order",
             className: "w-[31%]",
             render: (p) => (
-              <p className="truncate font-mono text-xs text-fg" title={p.name}>
+              <p className="font-mono text-xs text-fg [overflow-wrap:anywhere]" title={p.name}>
                 {p.name}
               </p>
             ),
@@ -130,7 +130,7 @@ export function SourcesSection({ sources, ai, now }: { sources: SourceReport[]; 
         mobile={(p) => (
           <div>
             <div className="flex items-center justify-between gap-3">
-              <p className="min-w-0 truncate font-mono text-xs text-fg">{p.name}</p>
+              <p className="min-w-0 font-mono text-xs text-fg [overflow-wrap:anywhere]">{p.name}</p>
               <StateChip state={p.state} />
             </div>
             <div className="mt-2">

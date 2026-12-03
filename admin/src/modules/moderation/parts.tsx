@@ -18,11 +18,11 @@ export const noun = (kind: ContentKind) => (kind === "calls" ? "call" : kind ===
 /** A caller by handle, or by a shortened identity in mono. */
 export function CallerName({ address, handle }: { address: string; handle: string | null }) {
   return handle ? (
-    <span className="truncate font-medium text-fg" title={address}>
+    <span className="min-w-0 font-medium text-fg [overflow-wrap:anywhere]" title={address}>
       @{handle}
     </span>
   ) : (
-    <span className="truncate font-mono text-[13px] text-fg" title={address}>
+    <span className="min-w-0 font-mono text-[13px] text-fg [overflow-wrap:anywhere]" title={address}>
       {shortAddress(address)}
     </span>
   );
