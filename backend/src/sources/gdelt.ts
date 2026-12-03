@@ -9,9 +9,11 @@ import { type Fetch, HttpError, query } from "./http";
  * starting a jittered 6 to 10 seconds after the previous answer ended (GDELT counts from there,
  * and an answer can take many seconds). A refusal (a 429, the plain-text plea GDELT sometimes
  * sends with a 200, or empty answers) rests the lane that got it for its Retry-After or a backoff
- * that doubles from 2 minutes to an hour, and the next request takes another lane. Refusals on
+ * that doubles from 2 minutes to an hour, and the next request takes another lane. So does a lane
+ * that failed: no answer (a network error or a timeout), a 403 or 407, or a 5xx. Refusals on
  * several lanes in a row mean GDELT itself is shedding load, so the whole source then rests too,
- * from 5 minutes doubling to an hour, until a reading comes back. A lane is a Fetch with an optional readiness check;
+ * from 5 minutes doubling to an hour, until a reading comes back; a failure does not count toward
+ * that, since it may be the lane's own route. A lane is a Fetch with an optional readiness check;
  * the default is a single direct one.
  */
 
@@ -24,6 +26,8 @@ export const GDELT_SOURCE_STRIKES = 3;
 export const GDELT_FIRST_SOURCE_REST_MS = 300_000;
 /** Empty answers in a row on one lane before they count as a refusal. */
 export const GDELT_EMPTY_STRIKES = 2;
+/** How long a request may take, answer included. */
+export const GDELT_TIMEOUT_MS = 30_000;
 const THROTTLED_TEXT = /^\s*please limit requests/i;
 
 export interface GdeltLane {
@@ -67,8 +71,8 @@ export class Gdelt {
   private sourceRestMs = GDELT_FIRST_SOURCE_REST_MS;
   private readonly lanes: LaneState[];
   private readonly random: () => number;
-  /** Counters for the admin view and the logs. */
-  readonly counts = { requests: 0, refused: 0, empty: 0, readings: 0 };
+  /** Counters for the admin view and the logs: `refused` counts refusals, `failed` lanes that did not answer or failed. */
+  readonly counts = { requests: 0, refused: 0, failed: 0, empty: 0, readings: 0 };
 
   constructor(
     fetchImpl: Fetch = fetch,
@@ -81,16 +85,25 @@ export class Gdelt {
     this.random = opts.random ?? Math.random;
   }
 
-  /** False while the source, or every lane, rests after refusals. */
+  /**
+   * Whether a request could go now: false while the source rests, or while no lane can send (each
+   * one resting, or not ready: no fallback budget left, its route resting, or its Elfa key busy).
+   */
   get available(): boolean {
     const t = this.now();
-    return this.sourceRestUntil <= t && this.lanes.some((l) => l.restUntil <= t);
+    return this.sourceRestUntil <= t && this.lanes.some((l) => this.usable(l, t));
   }
 
-  /** When a request may go again: now when one may. */
+  /**
+   * When a request may go again: now when one may. A lane that is only not ready has no known end,
+   * so while one is, the answer is the source's own rest, or now.
+   */
   get restingUntil(): number {
-    if (this.available) return this.now();
-    return Math.max(this.sourceRestUntil, Math.min(...this.lanes.map((l) => l.restUntil)));
+    const t = this.now();
+    if (this.available) return t;
+    const resting = this.lanes.filter((l) => l.restUntil > t);
+    const lanesAt = resting.length === this.lanes.length ? Math.min(...resting.map((l) => l.restUntil)) : t;
+    return Math.max(this.sourceRestUntil, lanesAt, t);
   }
 
   /**
@@ -109,19 +122,28 @@ export class Gdelt {
       if (!state) throw new Error("gdelt: resting after rate limiting");
       this.counts.requests++;
       const url = `https://api.gdeltproject.org/api/v2/doc/doc?${query({ query: q, mode: "timelinevolraw", timespan: "1d", format: "json" })}`;
+      let res: Response;
       let body: string;
       try {
-        const res = await state.lane.fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+        res = await state.lane.fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(GDELT_TIMEOUT_MS) });
         body = await res.text();
-        // GDELT also throttles with a 200 and a plain-text plea instead of a 429.
-        if (res.status === 429 || THROTTLED_TEXT.test(body)) {
-          const after = Number(res.headers.get("retry-after"));
-          this.rest(state, Number.isFinite(after) && after > 0 ? after * 1000 : undefined);
-          throw new HttpError("gdelt", 429, body);
-        }
-        if (!res.ok) throw new HttpError("gdelt", res.status, body);
+      } catch (e) {
+        // No answer in time, on this server's own path or through a route: the next request takes another lane.
+        this.fail(state);
+        throw e;
       } finally {
         this.nextAt = this.now() + this.gap();
+      }
+      // GDELT also throttles with a 200 and a plain-text plea instead of a 429.
+      if (res.status === 429 || THROTTLED_TEXT.test(body)) {
+        const after = Number(res.headers.get("retry-after"));
+        this.refuse(state, Number.isFinite(after) && after > 0 ? after * 1000 : undefined);
+        throw new HttpError("gdelt", 429, body);
+      }
+      if (!res.ok) {
+        // Blocked (403), a route refusing its credentials (407) or a failure (5xx): another lane may do better.
+        if (res.status === 403 || res.status === 407 || res.status >= 500) this.fail(state);
+        throw new HttpError("gdelt", res.status, body);
       }
       let count: number | null;
       try {
@@ -131,7 +153,7 @@ export class Gdelt {
         // GDELT answers some throttled requests with an empty or stale timeline: a lane that keeps
         // getting them rests like one that was refused.
         this.counts.empty++;
-        if (++state.empties >= GDELT_EMPTY_STRIKES) this.rest(state);
+        if (++state.empties >= GDELT_EMPTY_STRIKES) this.refuse(state);
         return null;
       }
       state.empties = 0;
@@ -143,15 +165,18 @@ export class Gdelt {
     });
   }
 
+  private usable(l: LaneState, t: number): boolean {
+    return l.restUntil <= t && (l.lane.ready?.() ?? true);
+  }
+
   /** The first lane when it can take the request, otherwise the next of the others in turn. */
   private pick(): LaneState | null {
     const t = this.now();
-    const usable = (l: LaneState) => l.restUntil <= t && (l.lane.ready?.() ?? true);
-    if (usable(this.lanes[0]!)) return this.lanes[0]!;
+    if (this.usable(this.lanes[0]!, t)) return this.lanes[0]!;
     const others = this.lanes.length - 1;
     for (let i = 0; i < others; i++) {
       const k = 1 + ((this.turn + i) % others);
-      if (usable(this.lanes[k]!)) {
+      if (this.usable(this.lanes[k]!, t)) {
         this.turn = k % others;
         return this.lanes[k]!;
       }
@@ -159,17 +184,28 @@ export class Gdelt {
     return null;
   }
 
-  private rest(state: LaneState, retryAfter?: number): void {
+  /** The lane failed: it rests, without a strike against the source. */
+  private fail(state: LaneState): void {
+    this.counts.failed++;
+    this.rest(state);
+  }
+
+  /** GDELT refused the lane: it rests, and refusals on several lanes in a row rest the source. */
+  private refuse(state: LaneState, retryAfter?: number): void {
     this.counts.refused++;
-    const ms = Math.min(GDELT_MAX_REST_MS, Math.max(state.restMs, retryAfter ?? 0));
-    state.restUntil = this.now() + ms;
-    state.restMs = Math.min(state.restMs * 2, GDELT_MAX_REST_MS);
-    state.empties = 0;
+    this.rest(state, retryAfter);
     if (++this.strikes >= GDELT_SOURCE_STRIKES) {
       this.sourceRestUntil = this.now() + this.sourceRestMs;
       this.sourceRestMs = Math.min(this.sourceRestMs * 2, GDELT_MAX_REST_MS);
       this.strikes = 0;
     }
+  }
+
+  private rest(state: LaneState, retryAfter?: number): void {
+    const ms = Math.min(GDELT_MAX_REST_MS, Math.max(state.restMs, retryAfter ?? 0));
+    state.restUntil = this.now() + ms;
+    state.restMs = Math.min(state.restMs * 2, GDELT_MAX_REST_MS);
+    state.empties = 0;
   }
 
   private gap(): number {

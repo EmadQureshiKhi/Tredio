@@ -25,9 +25,10 @@ import { DEFAULT_RADAR, Radar } from "./radar";
 import { Bluesky } from "./sources/bluesky";
 import { CoinGecko } from "./sources/coingecko";
 import { Elfa, type KeyCheck } from "./sources/elfa";
-import { routeElfaKeys } from "./sources/elfa-proxies";
+import { proxyHost, routeElfaKeys } from "./sources/elfa-proxies";
 import { CallPacer } from "./sources/pacer";
-import { ProxyFallback } from "./sources/proxy-pool";
+import { pgFallbackUsage, ProxyFallback } from "./sources/proxy-pool";
+import { RouteHealth } from "./sources/route-health";
 import { Gdelt } from "./sources/gdelt";
 import { GeckoTerminal } from "./sources/geckoterminal";
 import { HackerNews } from "./sources/hackernews";
@@ -59,6 +60,8 @@ if (cfg.ELFA_API_KEYS.length > 0) {
   if (elfaRouting.skipped.length > 0) log.warn({ skipped: elfaRouting.skipped }, "elfa keys without a proxy are not used");
 }
 const elfaProxies = new Map(elfaRouting.routes.map((r) => [r.keyId, r.proxy]));
+// Routes an Elfa key uses: the system view reports their failures with the key.
+const elfaPaired: ReadonlySet<string> = new Set(elfaProxies.values());
 const elfaRing =
   elfaRouting.routes.length > 0
     ? new KeyRing(
@@ -77,25 +80,38 @@ const elfaPacer = new CallPacer("elfa", {
 });
 // Every source's requests are counted for the admin system view (sources/stats.ts).
 const sourceStats = new SourceStats(backendErrors);
+// One record of which proxy routes answer, shared by Elfa and the keyless fallback.
+const routeHealth = new RouteHealth();
 const elfa = elfaRing
   ? new Elfa(elfaRing, cfg.ELFA_API_BASE, sourceStats.track("elfa", fetch), (id) => elfaProxies.get(id) ?? null, true, {
       pacer: elfaPacer,
       checkGapMs: [cfg.ELFA_CHECK_GAP_MIN_SEC * 1000, cfg.ELFA_CHECK_GAP_MAX_SEC * 1000],
+      routes: routeHealth,
     })
   : null;
 const nansenRing = cfg.NANSEN_API_KEYS.length > 0 ? new KeyRing(sql, "nansen", cfg.NANSEN_API_KEYS, { daily: cfg.NANSEN_DAILY_CREDITS_PER_KEY }) : null;
 const nansen = nansenRing ? new Nansen(nansenRing, cfg.NANSEN_API_BASE, cfg.NANSEN_CHAINS, sourceStats.track("nansen", fetch)) : null;
-// Keyless sources only; nothing keyed ever gets this fetch.
-const proxyFallback = new ProxyFallback(
-  elfaRouting.routes.map((r) => r.proxy),
-  { capBytes: cfg.PROXY_FALLBACK_MB_PER_MONTH * 1024 * 1024, busy: () => elfa?.busyProxies() ?? new Set() },
-);
+// Keyless sources only; nothing keyed ever gets this fetch. Every route serves it, paired with an
+// Elfa key or not, each source within its own monthly byte budget, counted in the database.
+const proxyFallback = new ProxyFallback(cfg.ELFA_PROXIES, {
+  capBytes: cfg.PROXY_FALLBACK_MB_PER_MONTH * 1024 * 1024,
+  gdeltShare: cfg.PROXY_FALLBACK_GDELT_SHARE,
+  busy: () => elfa?.busyProxies() ?? new Set(),
+  health: routeHealth,
+  store: pgFallbackUsage(sql),
+  onError: (e) => log.warn({ err: e.message.slice(0, 200) }, "fallback usage could not be saved; it is kept and saved with the next batch"),
+});
+await proxyFallback.load().catch((e: Error) => log.warn({ err: e.message.slice(0, 200) }, "fallback usage could not be read; this month's count starts from zero"));
+if (cfg.ELFA_PROXIES.length > 0) {
+  const mb = (b: number) => Math.round(b / 1024 / 1024);
+  log.info({ routes: cfg.ELFA_PROXIES.map(proxyHost), monthlyMb: Object.fromEntries(Object.entries(proxyFallback.budget).map(([s, b]) => [s, mb(b)])) }, "keyless fallback routes");
+}
 const keylessFetch = proxyFallback.wrap(fetch);
 const wikipedia = new Wikipedia(cfg.WIKIMEDIA_USER_AGENT, "en.wikipedia", sourceStats.track("wikipedia", keylessFetch));
-// GDELT paces itself and takes the next lane after a refusal, so it never goes through the
-// fallback's own retry; it may spend at most half of the month's fallback budget.
+// GDELT paces itself and takes the next lane after a refusal or a failure, so it never goes through
+// the fallback's own retry; its lanes spend GDELT's share of the fallback budget.
 const gdelt = new Gdelt(fetch, undefined, undefined, {
-  lanes: [{ id: "direct", fetch }, ...proxyFallback.lanes(fetch, { share: 0.5 })].map((l) => ({ ...l, fetch: sourceStats.track("gdelt", l.fetch) })),
+  lanes: [{ id: "direct", fetch }, ...proxyFallback.lanes(fetch)].map((l) => ({ ...l, fetch: sourceStats.track("gdelt", l.fetch) })),
 });
 // Keyless public APIs, each on its own paced queue.
 const keyless = (name: string) => ({ userAgent: cfg.WIKIMEDIA_USER_AGENT, fetchImpl: sourceStats.track(name, keylessFetch) });
@@ -239,7 +255,7 @@ const system = new SystemMonitor({
         })
       : null,
   elfaLimits: { dailyPerKey: cfg.ELFA_DAILY_CREDITS_PER_KEY, monthlyPerKey: cfg.ELFA_MONTHLY_CREDITS_PER_KEY },
-  fallback: cfg.PROXY_FALLBACK_MB_PER_MONTH > 0 && elfaRouting.routes.length > 0 ? () => proxyFallback.stats : null,
+  fallback: cfg.PROXY_FALLBACK_MB_PER_MONTH > 0 && cfg.ELFA_PROXIES.length > 0 ? () => ({ ...proxyFallback.stats, restingRoutes: proxyFallback.restingRoutes(elfaPaired) }) : null,
   sources: {
     stats: () => sourceStats.report(),
     resting: {
@@ -328,6 +344,7 @@ async function shutdown(signal: string) {
   log.info({ signal }, "shutting down");
   jobs.stop();
   server.stop();
+  await proxyFallback.flush().catch((e: Error) => log.warn({ err: e.message.slice(0, 200) }, "fallback usage could not be saved"));
   await sql.end({ timeout: 5 });
   process.exit(0);
 }

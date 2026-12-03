@@ -14,7 +14,7 @@ import type { KeyRing } from "../budget";
 import type { ChainReader, ChainTrend } from "../chain";
 import type { Collector } from "../collector";
 import { txUrl } from "../deployment";
-import { checkEnclave, type EnclaveView } from "../enclave";
+import { checkEnclave, EnclaveCache } from "../enclave";
 import type { IndexHistory } from "../history";
 import { isPushEndpoint, type Push, TOPICS, type Topic } from "../notify/push";
 import { moderationRoutes } from "../social/moderation";
@@ -1073,15 +1073,15 @@ export function createApp(d: AppDeps): Hono {
   // 503 when something is down, for uptime monitors; `?soft=1` answers 200 with the same body, so the
   // app, which shows what is down, logs no failed request in the browser.
   let statusCache: { at: number; body: Awaited<ReturnType<typeof status>> } | null = null;
-  // The enclave signer, checked at most every five minutes: Google's attestation, every claim the
-  // signer set relies on, and the raw token so anyone can check it again.
-  let enclaveCache: { at: number; body: EnclaveView } | null = null;
+  // The enclave signer: Google's attestation, every claim the signer set relies on, and the raw token
+  // so anyone can check it again. One check at a time, each outbound request within 8 s; a verified
+  // view is kept five minutes, any other thirty seconds (enclave.ts).
+  const enclave = new EnclaveCache(() => checkEnclave(d.cfg.deployment, async () => (await d.chain.registryState()).signers, d.fetchImpl ?? fetch, now()), now);
   app.get("/v1/enclave", async (c) => {
-    if (!enclaveCache || now() - enclaveCache.at > 300_000) {
-      enclaveCache = { at: now(), body: await checkEnclave(d.cfg.deployment, async () => (await d.chain.registryState()).signers, (d.fetchImpl ?? fetch) as never, now()) };
-    }
-    c.header("cache-control", "public, max-age=60");
-    return c.json(enclaveCache.body);
+    const view = await enclave.get();
+    const maxAge = enclave.maxAgeSec(view);
+    c.header("cache-control", maxAge > 0 ? `public, max-age=${maxAge}` : "no-store");
+    return c.json(view);
   });
 
   app.get("/v1/status", async (c) => {

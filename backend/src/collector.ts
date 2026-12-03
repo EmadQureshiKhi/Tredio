@@ -71,6 +71,12 @@ export interface CollectorConfig {
 
 export const DEFAULT_BLUESKY_REFRESH_SEC = 1_800;
 export const DEFAULT_GDELT_TICK_BUDGET_MS = 40_000;
+/**
+ * After an empty GDELT answer, a trend whose last reading still counts is asked again this soon (or
+ * at its refresh, when that is shorter): a refresh of hours would otherwise let the reading expire
+ * before the next try. A trend with no reading in use waits its refresh.
+ */
+export const GDELT_EMPTY_RETRY_SEC = 3_600;
 /** Elfa refreshes a trend within this share of the oracle's age limit, or narrows to live trends. */
 export const ELFA_USEFUL_SHARE = 0.75;
 export const DEFAULT_HN_REFRESH_SEC = 3_600;
@@ -104,7 +110,7 @@ export interface CollectorReport {
 }
 
 export class Collector {
-  /** When GDELT last answered a trend with no timeline: retried at the normal refresh pace, not every tick. */
+  /** When GDELT last answered a trend with no timeline: retried at the refresh pace (sooner while a reading is in use, GDELT_EMPTY_RETRY_SEC), not every tick. */
   private readonly gdeltEmptyAt = new Map<string, number>();
   constructor(
     private readonly store: Store,
@@ -264,12 +270,18 @@ export class Collector {
     const now = new Date(nowMs);
     const age = (t: Tracked, s: SourceName) => {
       const r: Reading | undefined = latest.get(t.identifier)?.[s];
-      const tried = s === "gdelt" ? (this.gdeltEmptyAt.get(t.identifier) ?? 0) : 0;
-      const seen = Math.max(r?.observedAt ?? 0, tried);
-      return seen > 0 ? nowMs / 1000 - seen : Number.POSITIVE_INFINITY;
+      return r ? nowMs / 1000 - r.observedAt : Number.POSITIVE_INFINITY;
+    };
+    // A trend GDELT just answered with no timeline waits before it is asked again: an hour while its
+    // last reading still counts, so it is renewed before it expires, its refresh otherwise.
+    const retryDue = (t: Tracked, s: SourceName, refreshSec: number) => {
+      const tried = s === "gdelt" ? this.gdeltEmptyAt.get(t.identifier) : undefined;
+      if (tried === undefined) return true;
+      const wait = age(t, s) < READING_MAX_AGE_SEC.gdelt ? Math.min(refreshSec, GDELT_EMPTY_RETRY_SEC) : refreshSec;
+      return nowMs / 1000 - tried >= wait;
     };
     const stalest = (s: SourceName, refreshSec: number, eligible: (t: Tracked) => boolean) =>
-      tracked.filter((t) => eligible(t) && age(t, s) >= refreshSec).sort((a, b) => age(b, s) - age(a, s));
+      tracked.filter((t) => eligible(t) && age(t, s) >= refreshSec && retryDue(t, s, refreshSec)).sort((a, b) => age(b, s) - age(a, s));
     const ok = (s: SourceName) => (report.measured[s] = (report.measured[s] ?? 0) + 1);
     const fail = (s: SourceName, t: Tracked | null, e: unknown) => {
       report.failed[s] = (report.failed[s] ?? 0) + 1;
@@ -372,6 +384,7 @@ export class Collector {
             continue;
           }
           await this.store.addMeasurement(t.identifier, "gdelt", "articles", n, 86_400, now);
+          this.gdeltEmptyAt.delete(t.identifier);
           ok("gdelt");
         } catch (e) {
           fail("gdelt", t, e);

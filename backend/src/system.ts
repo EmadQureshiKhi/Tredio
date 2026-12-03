@@ -6,6 +6,7 @@ import type { IndexedOracle, IndexerProgress } from "./indexer";
 import type { KeyCalls, KeyCheck } from "./sources/elfa";
 import { maskKey } from "./sources/elfa-proxies";
 import type { FallbackStats } from "./sources/proxy-pool";
+import type { RouteRest } from "./sources/route-health";
 import type { SourceStat } from "./sources/stats";
 import { describeHealth, HEAD_STALE_SEC, oracleFreshness, type ServiceProbe, type ServiceWallet } from "./status";
 import type { SourceName } from "./store";
@@ -108,7 +109,16 @@ export interface ElfaReport {
   limits: { dailyPerKey: number; monthlyPerKey: number };
   totals: { usedToday: number; usedMonth: number; allowanceToday: number; leftToday: number; monthly: number };
   narrativesAvailable: boolean;
-  fallback: { capBytes: number; bytes: number; requests: number; month: string; pct: number } | null;
+  /** The keyless fallback through the routes this month: the totals, each source against its own budget, and routes resting after a failure. */
+  fallback: {
+    capBytes: number;
+    bytes: number;
+    requests: number;
+    month: string;
+    pct: number;
+    sources: Array<{ source: string; bytes: number; requests: number; capBytes: number; allowedBytes: number; pct: number }>;
+    restingRoutes: RouteRest[];
+  } | null;
   lastCheck: { at: number; running: boolean; total: number; results: Array<KeyCheckView> } | null;
 }
 
@@ -226,8 +236,8 @@ const STALL_MS: Record<string, number> = {
 /** Indexer lag (seconds) past which it is a warning, then critical. */
 export const INDEXER_LAG_WARN_SEC = 60;
 export const INDEXER_LAG_BAD_SEC = 600;
-/** Fallback traffic past this share of the month's cap is a warning. */
-const FALLBACK_WARN_PCT = 80;
+/** A source's fallback traffic past this share of what its budget allows by now is a warning: it is about to send directly only. */
+const FALLBACK_WARN_PCT = 90;
 
 const TIMEOUT_MS = 3500;
 
@@ -327,14 +337,29 @@ export interface ElfaInputs {
   narrativesAvailable: boolean;
 }
 
+/** The keyless fallback's stats, with the routes resting after a failure that no Elfa key reports already. */
+export type FallbackInputs = Omit<FallbackStats, "sources"> & { sources?: FallbackStats["sources"]; restingRoutes?: RouteRest[] };
+
 export function elfaReport(
   e: ElfaInputs | null,
   nowMs: number,
   limits: { dailyPerKey: number; monthlyPerKey: number },
-  fallback: FallbackStats | null,
+  fallback: FallbackInputs | null,
   lastCheck: { at: number; results: KeyCheck[]; running?: boolean } | null = null,
 ): ElfaReport {
-  const fallbackView = fallback && fallback.capBytes > 0 ? { ...fallback, pct: Math.round((fallback.bytes / fallback.capBytes) * 1000) / 10 } : null;
+  const pct = (bytes: number, of: number) => (of > 0 ? Math.round((bytes / of) * 1000) / 10 : 0);
+  const fallbackView: ElfaReport["fallback"] =
+    fallback && fallback.capBytes > 0
+      ? {
+          month: fallback.month,
+          bytes: fallback.bytes,
+          capBytes: fallback.capBytes,
+          requests: fallback.requests,
+          pct: pct(fallback.bytes, fallback.capBytes),
+          sources: (fallback.sources ?? []).map((x) => ({ ...x, pct: pct(x.bytes, x.capBytes) })),
+          restingRoutes: fallback.restingRoutes ?? [],
+        }
+      : null;
   if (!e) {
     return { configured: false, keys: [], skipped: [], unusedRoutes: [], limits, totals: { usedToday: 0, usedMonth: 0, allowanceToday: 0, leftToday: 0, monthly: 0 }, narrativesAvailable: false, fallback: fallbackView, lastCheck: null };
   }
@@ -467,7 +492,17 @@ export function findProblems(r: Omit<SystemReport, "problems" | "status">): Prob
     }
     if (e.skipped.length > 0) add("warning", "elfa", `${e.skipped.length} Elfa ${e.skipped.length === 1 ? "key has" : "keys have"} no route and ${e.skipped.length === 1 ? "is" : "are"} not used`, e.skipped.join(", "));
   }
-  if (e.fallback && e.fallback.pct >= FALLBACK_WARN_PCT) add("warning", "elfa", `Keyless fallback routes have used ${Math.round(e.fallback.pct)}% of this month's bandwidth`);
+  if (e.fallback) {
+    const mb = (b: number) => `${Math.round((b / 1024 / 1024) * 10) / 10} MB`;
+    for (const x of e.fallback.sources) {
+      if (x.allowedBytes > 0 && x.bytes >= (x.allowedBytes * FALLBACK_WARN_PCT) / 100) {
+        add("warning", "elfa", `The keyless fallback for ${SOURCE_LABELS[x.source] ?? x.source} has spent what its budget allows so far this month`, `${mb(x.bytes)} of ${mb(x.capBytes)} this month; it sends directly only until the pace allows more.`);
+      }
+    }
+    for (const r of e.fallback.restingRoutes) {
+      add("warning", "elfa", `Fallback route ${r.route} ${r.reason === "auth" ? "refused its credentials (407)" : "is not answering"}`, `Resting until ${new Date(r.until).toISOString().slice(11, 16)} UTC after ${r.failures} ${r.failures === 1 ? "failure" : "failures"} in a row.`);
+    }
+  }
 
   if (r.ai.providers.length === 0) add("info", "ai", "No AI provider is configured", "The radar still proposes candidates; they wait for a reviewer without an AI review.");
   else if (r.ai.providers.every((p) => p.state === "resting" || p.state === "failing")) add("warning", "ai", "Every AI provider is resting or failing", r.ai.providers.map((p) => p.lastError).filter(Boolean).join("; ") || undefined);
@@ -563,7 +598,7 @@ export interface SystemDeps {
   indexer: { progress(): Promise<IndexerProgress | null>; oracle(nowSec?: number): Promise<IndexedOracle> } | null;
   elfa: (() => Promise<ElfaInputs>) | null;
   elfaLimits: { dailyPerKey: number; monthlyPerKey: number };
-  fallback: (() => FallbackStats) | null;
+  fallback: (() => FallbackInputs) | null;
   sources: { stats(): SourceStat[]; resting: Record<string, () => boolean>; configured: Record<string, boolean> };
   ai: { report(): AiProviderStats[]; leftToday: (() => Promise<number>) | null; dailyCalls: number };
   errors: ErrorLog;

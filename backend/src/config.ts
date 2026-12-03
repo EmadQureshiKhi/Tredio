@@ -81,8 +81,16 @@ const schema = z.object({
   ELFA_CHECK_GAP_MAX_SEC: z.coerce.number().min(0).default(90),
   /** Each key's daily credits open hour by hour, with this many credits of slack. */
   ELFA_HOURLY_SLACK: z.coerce.number().int().min(0).default(2),
+  /**
+   * Proxy routes (http://user:pass@host:port), comma-separated: entry i carries Elfa key i only, and
+   * every entry, paired with a key or not, is a fallback route for the keyless sources when they
+   * refuse this server or do not answer (sources/proxy-pool.ts).
+   */
   ELFA_PROXIES: z.string().default("").transform(list),
+  /** The keyless fallback's monthly traffic through the routes, all sources together (0 turns it off). */
   PROXY_FALLBACK_MB_PER_MONTH: z.coerce.number().int().min(0).max(800).default(300),
+  /** GDELT's share of that budget; the other sources split the rest (FALLBACK_WEIGHTS). */
+  PROXY_FALLBACK_GDELT_SHARE: z.coerce.number().min(0).max(1).default(0.5),
 
   NANSEN_API_KEYS: z.string().default("").transform(list),
   NANSEN_API_BASE: z.string().url().default("https://api.nansen.ai"),
@@ -118,9 +126,10 @@ const schema = z.object({
   /** Collector cadence and the shortest refresh per source for each tracked trend. */
   COLLECT_INTERVAL_SEC: z.coerce.number().int().positive().default(60),
   ELFA_REFRESH_SEC: z.coerce.number().int().positive().default(7200),
-  GDELT_REFRESH_SEC: z.coerce.number().int().positive().default(1800),
+  /** A GDELT reading counts for 12 hours (the SDK's SOURCE_MAX_AGE_SEC), so live trends refresh it every 4 hours. */
+  GDELT_REFRESH_SEC: z.coerce.number().int().positive().default(14_400),
   /** Candidates (not yet listed) refresh GDELT less often than live trends. */
-  GDELT_CANDIDATE_REFRESH_SEC: z.coerce.number().int().positive().default(3600),
+  GDELT_CANDIDATE_REFRESH_SEC: z.coerce.number().int().positive().default(28_800),
   NANSEN_REFRESH_SEC: z.coerce.number().int().positive().default(14400),
   WIKIPEDIA_REFRESH_SEC: z.coerce.number().int().positive().default(21600),
   /** Keyless sources: Bluesky mentions (one search per trend) and Hacker News mentions (up to three per trend). */

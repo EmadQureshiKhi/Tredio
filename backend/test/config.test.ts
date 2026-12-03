@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { oracleReadings } from "../src/api/app";
 import { loadConfig, readSecret } from "../src/config";
 import { loadDeployment } from "../src/deployment";
+import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
+import { fallbackBudgets, OVERHEAD_BYTES_PER_REQUEST } from "../src/sources/proxy-pool";
 
 const base = { DATABASE_URL: "postgres://unused", ORACLE_TOKEN: "t".repeat(32) };
 
@@ -17,6 +19,21 @@ describe("config", () => {
     expect(c.HELIUS_API_KEYS).toEqual(["a", "b"]);
     expect([...c.ADMIN_WALLETS] as string[]).toEqual(["FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5"]);
     expect(() => loadConfig({ ...base, ADMIN_WALLETS: "flmgpnmij9jaGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5x" })).toThrow();
+  });
+
+  test("GDELT refreshes well within its 12-hour reading life, and its share of the fallback budget lasts the month", () => {
+    const c = loadConfig(base);
+    expect(c.GDELT_REFRESH_SEC).toBe(14_400);
+    expect(c.GDELT_CANDIDATE_REFRESH_SEC).toBe(28_800);
+    expect(c.GDELT_CANDIDATE_REFRESH_SEC).toBeLessThan(SOURCE_MAX_AGE_SEC.gdelt);
+    expect(c.PROXY_FALLBACK_MB_PER_MONTH).toBe(300);
+    expect(c.PROXY_FALLBACK_GDELT_SHARE).toBe(0.5);
+    expect(() => loadConfig({ ...base, PROXY_FALLBACK_GDELT_SHARE: "1.5" })).toThrow();
+    // Even with every GDELT request through the routes, 24 live trends and 40 candidates fit GDELT's
+    // 150 MB: a day's timeline is about 6 KB, plus the request's overhead.
+    const budgets = fallbackBudgets(c.PROXY_FALLBACK_MB_PER_MONTH * 1024 * 1024, c.PROXY_FALLBACK_GDELT_SHARE);
+    const perDay = 24 * (86_400 / c.GDELT_REFRESH_SEC) + 40 * (86_400 / c.GDELT_CANDIDATE_REFRESH_SEC);
+    expect(perDay * (OVERHEAD_BYTES_PER_REQUEST + 6 * 1024) * 31).toBeLessThan(budgets.gdelt);
   });
 
   test("mainnet needs the activation ticket key, since its sponsor opens accounts only with a ticket", () => {

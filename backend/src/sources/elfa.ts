@@ -2,6 +2,7 @@ import type { KeyRing, KeyUsage } from "../budget";
 import { scrub } from "../errors";
 import { BudgetError, type Fetch, fetchJson, HttpError, isKeyRejected, isQuotaError, isThrottled, query } from "./http";
 import { type CallPacer, PacedError } from "./pacer";
+import { type RouteHealth, routeFailure } from "./route-health";
 
 /**
  * Elfa API v2 (https://docs.elfa.ai): X and Telegram attention. Every call reserves its credits on
@@ -46,6 +47,8 @@ export interface ElfaPacing {
   checkGapMs?: readonly [number, number];
   random?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Shared route health: Elfa reports how each key's route did, so the keyless fallback avoids a dead one too. */
+  routes?: RouteHealth | null;
 }
 
 /** Longest a caller that may wait waits for a key to come off its rest. */
@@ -116,8 +119,7 @@ export class PlanError extends Error {
 function proxyFailure(e: unknown): "auth" | "down" | null {
   // No HTTP answer at all: unreachable, refused or timed out. A body that is not JSON is Elfa's to explain.
   if (!(e instanceof HttpError)) return e instanceof Error && !/not JSON/.test(e.message) ? "down" : null;
-  if (e.status === 407) return "auth";
-  return e.body.trim() === "" && (e.status === 403 || e.status === 502 || e.status === 503 || e.status === 504) ? "down" : null;
+  return routeFailure(e.status, e.body.trim() === "");
 }
 
 /**
@@ -319,6 +321,7 @@ export class Elfa {
       return this.tracked(proxy, () => fetchJson<unknown>(this.fetchImpl, "elfa", url, { headers: { "x-elfa-api-key": key, accept: "application/json" }, ...via }));
     };
     const json = await (this.pacer ? this.pacer.run(call, true) : call());
+    if (proxy !== null) this.pacing.routes?.ok(proxy);
     const status = parseKeyStatus(json);
     this.noteOk(keyId);
     this.callsOf(keyId).check = { ...status, at: Date.now() };
@@ -363,10 +366,12 @@ export class Elfa {
           out.push({ ...empty, outcome: "rejected", status, error: failureText(e) });
           continue;
         }
-        const proxy = this.proxyFor(keyId) !== null ? proxyFailure(e) : null;
+        const route = this.proxyFor(keyId);
+        const proxy = route !== null ? proxyFailure(e) : null;
         if (proxy !== null) {
           const outcome = proxy === "auth" ? "route-auth" : "route-down";
           this.ring.rest(keyId, proxy === "auth" ? PROXY_AUTH_REST_MS : PROXY_REST_MS, outcome);
+          this.pacing.routes?.fail(route!, proxy);
           this.noteFailure(keyId, outcome, e);
           out.push({ ...empty, outcome, status, error: failureText(e) });
           continue;
@@ -414,6 +419,7 @@ export class Elfa {
       };
       try {
         const json = await (pacer ? pacer.run(call, true) : call());
+        if (proxy) this.pacing.routes?.ok(proxy);
         this.noteOk(lease.keyId);
         return json;
       } catch (e) {
@@ -421,6 +427,7 @@ export class Elfa {
         if (failure) {
           const outcome = failure === "auth" ? "route-auth" : "route-down";
           this.ring.rest(lease.keyId, failure === "auth" ? PROXY_AUTH_REST_MS : PROXY_REST_MS, outcome);
+          this.pacing.routes?.fail(proxy!, failure);
           this.noteFailure(lease.keyId, outcome, e);
         } else if (opts.paidOnly && isPlanGated(e)) {
           // A plan refusal: every key not known to be paid stops asking.

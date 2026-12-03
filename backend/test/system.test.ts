@@ -72,6 +72,51 @@ describe("the admin system view", () => {
   });
 });
 
+describe("the keyless fallback in the system view", () => {
+  test("shows each source against its own budget, and warns when one is rationed or a route rests", async () => {
+    const MB = 1024 * 1024;
+    const monitor = new SystemMonitor({
+      services: [],
+      oracleStaleSec: 900,
+      jobIntervals: {},
+      refreshSec: {},
+      store: { ping: async () => {}, jobs: async () => [], readingFreshness: async () => [] },
+      chain: { cluster: "devnet", trends: async () => [], registryState: async () => registry, head: async () => ({ slot: 5_000, time: NOW - 1 }) },
+      indexer: null,
+      elfa: null,
+      elfaLimits: { dailyPerKey: 100, monthlyPerKey: 950 },
+      fallback: () => ({
+        month: "2026-11",
+        bytes: 40 * MB,
+        capBytes: 300 * MB,
+        requests: 3_000,
+        sources: [
+          { source: "gdelt", bytes: 30 * MB, requests: 2_000, capBytes: 150 * MB, allowedBytes: 31 * MB },
+          { source: "bluesky", bytes: 10 * MB, requests: 1_000, capBytes: 45 * MB, allowedBytes: 20 * MB },
+        ],
+        restingRoutes: [{ route: "203.0.113.7:8000 (user ...ab12)", reason: "auth", until: NOW * 1000 + 3_600_000, failures: 1 }],
+      }),
+      sources: { stats: () => [], resting: {}, configured: {} },
+      ai: { report: () => [], leftToday: null, dailyCalls: 400 },
+      errors: new ErrorLog(),
+      secrets: [],
+      fetchImpl: async () => json({ ok: true }),
+      now: () => NOW * 1000,
+    });
+    const r = await monitor.build();
+    expect(r.elfa.configured).toBe(false);
+    expect(r.elfa.fallback).toMatchObject({ month: "2026-11", pct: 13.3 });
+    expect(r.elfa.fallback!.sources.map((x) => [x.source, x.pct])).toEqual([
+      ["gdelt", 20],
+      ["bluesky", 22.2],
+    ]);
+    const titles = r.problems.map((p) => p.title);
+    expect(titles).toContain("The keyless fallback for GDELT has spent what its budget allows so far this month");
+    expect(titles.some((t) => t.includes("Bluesky"))).toBe(false);
+    expect(titles).toContain("Fallback route 203.0.113.7:8000 (user ...ab12) refused its credentials (407)");
+  });
+});
+
 describe("index history", () => {
   let sql: Sql;
   beforeAll(async () => {

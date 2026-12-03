@@ -312,6 +312,85 @@ describe("GDELT", () => {
     for (let i = 0; i < 3; i++) await expect(g.articles(["Starlink"])).rejects.toThrow("429");
     expect(g.restingUntil - c.t).toBeGreaterThanOrEqual(GDELT_FIRST_SOURCE_REST_MS * 2 - GDELT_MAX_GAP_MS * 3);
   });
+  test("a lane that fails (no answer, a timeout, a 403 or a 5xx) rests without a strike against the source, and the next request takes another lane", async () => {
+    const { c, sleep, now } = clock();
+    const used: string[] = [];
+    let direct: () => Response | Promise<Response> = () => {
+      throw new Error("Unable to connect");
+    };
+    const lane = (id: string, answer: () => Response | Promise<Response>) => ({
+      id,
+      fetch: async () => {
+        used.push(id);
+        return answer();
+      },
+    });
+    const g = new Gdelt(undefined, sleep, now, { random: () => 0, lanes: [lane("direct", () => direct()), lane("a", ok), lane("b", ok)] });
+    await expect(g.articles(["Starlink"])).rejects.toThrow("Unable to connect");
+    // The direct lane rests; the source does not, so the next request goes through another lane at once.
+    expect(g.available).toBe(true);
+    expect(await g.articles(["Starlink"])).toBe(1);
+    expect(used).toEqual(["direct", "a"]);
+    expect(g.counts).toMatchObject({ failed: 1, refused: 0, readings: 1 });
+    // A timeout, a block and a server error each rest the lane that got them, never the whole source.
+    for (const answer of [
+      () => Promise.reject(new DOMException("The operation timed out.", "TimeoutError")),
+      () => new Response("Forbidden", { status: 403 }),
+      () => new Response("", { status: 503 }),
+    ]) {
+      c.t += GDELT_MAX_REST_MS;
+      direct = answer;
+      await expect(g.articles(["Starlink"])).rejects.toThrow();
+      expect(used.at(-1)).toBe("direct");
+      expect(await g.articles(["Starlink"])).toBe(1);
+      expect(used.at(-1)).not.toBe("direct");
+    }
+    expect(g.counts).toMatchObject({ failed: 4, refused: 0 });
+    // A request GDELT itself turned down for its content (a 400) rests nothing.
+    c.t += GDELT_MAX_REST_MS;
+    direct = () => new Response("bad query", { status: 400 });
+    await expect(g.articles(["Starlink"])).rejects.toThrow("400");
+    await expect(g.articles(["Starlink"])).rejects.toThrow("400");
+    expect(used.slice(-2)).toEqual(["direct", "direct"]);
+  });
+
+  test("is unavailable while no lane can send, resting or not ready, and never says it rests until a time already past", async () => {
+    const { c, sleep, now } = clock();
+    let fallbackReady = false;
+    let fallback = ok;
+    let fetched = 0;
+    const g = new Gdelt(undefined, sleep, now, {
+      random: () => 0,
+      lanes: [
+        {
+          id: "direct",
+          fetch: async () => {
+            fetched++;
+            throw new Error("timed out");
+          },
+        },
+        { id: "fallback-1", ready: () => fallbackReady, fetch: async () => (fetched++, fallback()) },
+      ],
+    });
+    expect(g.available).toBe(true);
+    await expect(g.articles(["Starlink"])).rejects.toThrow("timed out");
+    // The direct lane rests and the only route has no budget left (or rests, or its Elfa key is busy).
+    expect(g.available).toBe(false);
+    expect(g.restingUntil).toBeGreaterThanOrEqual(c.t);
+    await expect(g.articles(["Starlink"])).rejects.toThrow("resting");
+    expect(fetched).toBe(1);
+    fallbackReady = true;
+    expect(g.available).toBe(true);
+    expect(g.restingUntil).toBe(c.t);
+    expect(await g.articles(["Starlink"])).toBe(1);
+    // Both lanes resting: the earliest one's end.
+    fallback = () => new Response("", { status: 502 });
+    await expect(g.articles(["Starlink"])).rejects.toThrow("502");
+    expect(g.available).toBe(false);
+    expect(g.restingUntil).toBeGreaterThan(c.t);
+    c.t = g.restingUntil;
+    expect(g.available).toBe(true);
+  });
 });
 
 describe("Wikipedia", () => {

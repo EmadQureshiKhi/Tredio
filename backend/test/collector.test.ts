@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { KeyRing } from "../src/budget";
 import type { ChainReader, ChainTrend } from "../src/chain";
-import { Collector, type CollectorConfig } from "../src/collector";
+import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
+import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC } from "../src/collector";
 import { applySchema, type Sql } from "../src/db";
 import { Bluesky } from "../src/sources/bluesky";
 import { Elfa } from "../src/sources/elfa";
@@ -142,6 +143,59 @@ describe("Collector", () => {
     const asked = f.calls.filter((u) => String(u).includes("gdeltproject")).length;
     await c.tick(NOW + 60_000);
     expect(f.calls.filter((u) => String(u).includes("gdeltproject")).length).toBe(asked);
+  });
+
+  test("after an empty GDELT answer, a trend whose reading still counts is asked again within the hour; one without waits its refresh", async () => {
+    await store.insertCandidate(candidate("topic:read-before", { keywords: ["Starlink"] }));
+    await store.insertCandidate(candidate("topic:never-read", { keywords: ["Starship"] }));
+    // A reading from one refresh ago: still within its 12 hours, due again now.
+    await store.addMeasurement("topic:read-before", "gdelt", "articles", 40, 86_400, new Date(NOW - 28_800_000));
+    const f = fakeFetch([[/gdeltproject/, () => json({})]]);
+    const asked = () => f.calls.map((x) => new URL(x.url).searchParams.get("query"));
+    const s = sources();
+    // GDELT on the ticks' clock: two empty answers rest its lane for two minutes.
+    let t = NOW;
+    const gdelt = new Gdelt(f.impl, async () => {}, () => t);
+    const c = new Collector(store, fakeChain([]), { ...s.deps, elfa: null, nansen: null, gdelt }, { ...cfg, gdeltRefreshSec: 14_400, gdeltCandidateRefreshSec: 28_800 }, quietLog);
+    await c.tick(t);
+    expect(asked().sort()).toEqual(["Starlink", "Starship"]);
+    t = NOW + (GDELT_EMPTY_RETRY_SEC - 60) * 1000;
+    await c.tick(t);
+    expect(f.calls).toHaveLength(2);
+    // An hour on, only the trend whose reading would otherwise expire is asked again.
+    t = NOW + GDELT_EMPTY_RETRY_SEC * 1000;
+    await c.tick(t);
+    expect(asked().slice(2)).toEqual(["Starlink"]);
+    // Its reading expires 4 hours after the first empty answer: enough room for several tries.
+    expect(GDELT_EMPTY_RETRY_SEC * 4).toBeLessThanOrEqual(SOURCE_MAX_AGE_SEC.gdelt - 28_800);
+  });
+
+  test("GDELT with no lane that can send is skipped: a note, no failure and no request", async () => {
+    for (const id of ["topic:a", "topic:b", "topic:c"]) await store.insertCandidate(candidate(id));
+    let fetched = 0;
+    const gdelt = new Gdelt(undefined, async () => {}, undefined, {
+      lanes: [
+        {
+          id: "direct",
+          fetch: async () => {
+            fetched++;
+            throw new Error("The operation timed out.");
+          },
+        },
+        // A route with no budget left this month (or resting, or busy with an Elfa call).
+        { id: "fallback-1", ready: () => false, fetch: async () => (fetched++, json({})) },
+      ],
+    });
+    const s = sources();
+    const c = new Collector(store, fakeChain([]), { ...s.deps, elfa: null, nansen: null, gdelt }, { ...cfg, maxGdeltPerTick: 3 }, quietLog);
+    const first = await c.tick(NOW);
+    // The direct lane timed out and rests; nothing else could send, so the tick stops there.
+    expect(first.failed).toEqual({ gdelt: 1 });
+    expect(fetched).toBe(1);
+    const second = await c.tick(NOW + 60_000);
+    expect(second.failed).toEqual({});
+    expect(second.notes).toContain("gdelt: resting after rate limiting");
+    expect(fetched).toBe(1);
   });
 
   test("GDELT measures live trends first, and candidates at their own slower refresh", async () => {
