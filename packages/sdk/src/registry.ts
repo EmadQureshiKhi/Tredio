@@ -1,6 +1,6 @@
 // The registry as the oracle reads it: live trends with their identifiers, the last run id, the
 // next trend number and the free slots.
-import type { Address, Rpc, SolanaRpcApi } from "@solana/kit";
+import type { Address, ReadonlyUint8Array, Rpc, SolanaRpcApi } from "@solana/kit";
 import { pdas } from "./pdas";
 import * as tredio from "./generated/tredio";
 
@@ -43,24 +43,47 @@ export interface RegistryView {
   raw: tredio.Registry;
 }
 
-/** Identifiers never change for a trend number, so they are read once. */
+/** What a trend's listing recorded and never changes: its identifier, the asset's ticker and the AI review's hashes. */
+export interface TrendListing {
+  identifier: string;
+  assetClass: number;
+  /** Ticker of the asset behind it (crypto), or null. */
+  asset: string | null;
+  /** SHA-256 (hex) of the AI review's request and response bodies, or null when the listing recorded none. */
+  reviewRequestHash: string | null;
+  reviewResponseHash: string | null;
+}
+
+const hexOrNull = (b: ReadonlyUint8Array) => (b.some((x) => x !== 0) ? Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("") : null);
+
+/** The listing fields of a trend account. */
+export function trendListingOf(t: tredio.Trend): TrendListing {
+  const asset = new TextDecoder().decode(Uint8Array.from(t.asset)).replace(/\0+$/, "");
+  return { identifier: t.identifier, assetClass: t.assetClass, asset: asset || null, reviewRequestHash: hexOrNull(t.reviewRequestHash), reviewResponseHash: hexOrNull(t.reviewResponseHash) };
+}
+
+/** Identifiers (and the rest of a listing) never change for a trend number, so they are read once. */
 export class Identifiers {
-  private byNumber = new Map<number, string>();
+  private byNumber = new Map<number, TrendListing>();
   constructor(private readonly rpc: Rpc<SolanaRpcApi>) {}
   async get(number: number): Promise<string> {
+    return (await this.listing(number)).identifier;
+  }
+  async listing(number: number): Promise<TrendListing> {
     const hit = this.byNumber.get(number);
     if (hit) return hit;
     const t = await tredio.fetchTrend(this.rpc, await pdas.trend(number), { commitment: "confirmed" });
-    this.byNumber.set(number, t.data.identifier);
-    return t.data.identifier;
+    const listing = trendListingOf(t.data);
+    this.byNumber.set(number, listing);
+    return listing;
   }
-  /** Reads the identifiers of `numbers` not known yet, 100 to a request, so a cold start costs a few requests, not one per trend. */
+  /** Reads the trends of `numbers` not known yet, 100 to a request, so a cold start costs a few requests, not one per trend. */
   async prefetch(numbers: readonly number[]): Promise<void> {
     const missing = [...new Set(numbers)].filter((n) => !this.byNumber.has(n));
     for (let i = 0; i < missing.length; i += 100) {
       const chunk = missing.slice(i, i + 100);
       const accounts = await tredio.fetchAllTrend(this.rpc, await Promise.all(chunk.map((n) => pdas.trend(n))), { commitment: "confirmed" });
-      accounts.forEach((a, k) => this.byNumber.set(chunk[k]!, a.data.identifier));
+      accounts.forEach((a, k) => this.byNumber.set(chunk[k]!, trendListingOf(a.data)));
     }
   }
 }

@@ -1,10 +1,8 @@
 // The oracle coordinator service: a run every RUN_INTERVAL_SEC, and /health with each signer's
 // last answer, the submitter's balance and the last run.
-import { createRpc, loadKeypair } from "@tredio/sdk";
+import { createRpc, Identifiers, loadKeypair, METHOD } from "@tredio/sdk";
 import { Hono } from "hono";
-import { Identifiers } from "@tredio/sdk";
 import { loadConfig } from "./config";
-import { METHOD } from "./method";
 import { Oracle } from "./oracle";
 
 const STARTED_AT = Math.floor(Date.now() / 1000);

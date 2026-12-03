@@ -142,7 +142,7 @@ function OracleCard({ s, since }: { s: SystemStatus; since: number }) {
         <Fact label="Trends behind on reports" value={integer(s.oracle.staleTrends)} tone={s.oracle.staleTrends > 0 ? "warn" : undefined} testId="stale-trends" />
         <Fact label="Signatures a report needs" value={s.oracle.threshold === null ? "-" : `${s.oracle.threshold} of ${s.oracle.signers.length}`} testId="oracle-threshold" />
       </div>
-      <p className="text-[13px] leading-5 text-text-2">The oracle measures attention on X, Telegram, Bluesky, news, Wikipedia, Hacker News and smart-money flows. Each signer recomputes every index itself before signing, and the registry accepts a report only with enough of their signatures. Perps fill at it, and every Up/Down series settles on it.</p>
+      <p className="text-[13px] leading-5 text-text-2">The oracle measures attention on X, Telegram, Bluesky, news, Wikipedia, Hacker News and smart-money flows. Each signer counts every reading again from the public sources, with the search terms the trend's listing fixed, and recomputes the index before signing; an index needs at least two live sources, and the registry accepts a report only with enough of their signatures. Perps fill at it, and every Up/Down series settles on it.</p>
     </Card>
   );
 }

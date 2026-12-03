@@ -1,15 +1,17 @@
 // The coordinator: each run reads the registry, takes the collector's measurements, decides what
 // to report and list, asks every signer to sign, and submits whatever reaches the threshold.
 // It holds no key the registry trusts; it only pays the transaction fees.
-import { type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { AccountRole, type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
+import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, measure, type Method, pdas, type Readings, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
 import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
 import { waitingPerpRequests } from "./perp-requests";
-import { measure, type Method, type Readings } from "./method";
 import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } from "./plan";
 import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
 import { assetClassCode, type NewTrend, type Update } from "./types";
+
+/** The registry's status code of a retired trend (registry.rs STATUS_RETIRED). */
+const STATUS_RETIRED = 3;
 
 /**
  * Updates per report: what fits a 1,232-byte transaction with a threshold of signatures. Measured:
@@ -21,13 +23,10 @@ export function updatesPerReport(threshold: number): number {
 }
 export const UPDATES_PER_REPORT = updatesPerReport(4);
 
-/** The item positions signers' refusals name ("update 3: ...", "item 0 does not match ..."). */
+/** The item positions signers' refusals name ("update 3: ...; update 7: ...", "item 0 does not match ..."). */
 export function refusedItemsOf(reasons: readonly string[]): Set<number> {
   const out = new Set<number>();
-  for (const r of reasons) {
-    const m = /^(?:update|item) (\d+)\b/.exec(r);
-    if (m) out.add(Number(m[1]));
-  }
+  for (const r of reasons) for (const m of r.matchAll(/(?:^|; )(?:update|item) (\d+)\b/g)) out.add(Number(m[1]));
   return out;
 }
 /** The program reads "no surfacer" as the all-zero address. */
@@ -245,7 +244,11 @@ export class Oracle {
       const slot = slots.shift();
       if (slot === undefined) break;
       const pinned = candidates.find((c) => c.identifier === baseOf(n.identifier))?.pinned === true;
-      const { tx } = await this.list(n, slot, number, observedAt, chain.signers, chain.threshold, readingsOf(n.identifier), pinned);
+      // A slot a retired trend held: the listing names that trend's perp market, which the program
+      // checks holds no open position before the slot is listed again.
+      const held = chain.raw.slots[slot];
+      const previous = held && held.status === STATUS_RETIRED ? held.number : null;
+      const { tx } = await this.list(n, slot, number, observedAt, chain.signers, chain.threshold, readingsOf(n.identifier), pinned, previous);
       if (tx) {
         result.txs.push(tx);
         result.created.push(n.identifier);
@@ -264,7 +267,7 @@ export class Oracle {
     return result;
   }
 
-  private async list(n: NewTrend, slot: number, number: number, observedAt: number, signers: string[], threshold: number, readings: Readings, pinned: boolean): Promise<{ tx: string | null }> {
+  private async list(n: NewTrend, slot: number, number: number, observedAt: number, signers: string[], threshold: number, readings: Readings, pinned: boolean, previous: number | null = null): Promise<{ tx: string | null }> {
     const hex = (h: string | null) => (h ? Uint8Array.from(Buffer.from(h, "hex")) : new Uint8Array(32));
     const bytes = listingBytes(this.registry, {
       slot,
@@ -280,6 +283,10 @@ export class Oracle {
       identifier: n.identifier,
     });
     const proposal: ListingProposal = { kind: "listing", bytes: Buffer.from(bytes).toString("base64"), readings, pinned };
-    return this.submit("listing", proposal, bytes, signers, threshold, () => tredio.getListTrendInstructionAsync({ registry: this.registry, payer: this.submitter, listing: bytes, number }));
+    return this.submit("listing", proposal, bytes, signers, threshold, async () => {
+      const ix = await tredio.getListTrendInstructionAsync({ registry: this.registry, payer: this.submitter, listing: bytes, number });
+      if (previous === null) return ix;
+      return { ...ix, accounts: [...ix.accounts, { address: await pdas.perpMarket(previous), role: AccountRole.READONLY }] };
+    });
   }
 }

@@ -58,14 +58,19 @@ describe("readings for the oracle's signers", () => {
     const out = oracleReadings({
       wikipedia: { value: 73_306, windowSec: 86_400, observedAt: collectedAt, ref: { article: "Starlink", project: "en.wikipedia", day: "2026-12-01" } },
       gdelt: { value: 12, windowSec: 86_400, observedAt: collectedAt },
-    }) as Record<string, { value: number; windowSec: number; observedAt: number; ref?: { article: string; project: string } } | null>;
+      bluesky: { value: 40, windowSec: 86_400, observedAt: collectedAt, ref: { keywords: ["Starlink"], from: collectedAt - 86_400, to: collectedAt } },
+    }) as Record<string, { value: number; windowSec: number; observedAt: number; ref?: Record<string, unknown> } | null>;
     const w = out.wikipedia!;
-    expect(w.ref).toEqual({ article: "Starlink", project: "en.wikipedia" });
-    // The signer re-checks the UTC day holding observedAt - 1 (apps/oracle/src/proposal.ts).
-    expect(new Date((w.observedAt - 1) * 1000).toISOString().slice(0, 10)).toBe("2026-12-01");
+    // The signer counts the views of that article on the UTC day [from, to) again (apps/oracle/src/verify.ts).
+    const day = Date.parse("2026-12-01T00:00:00Z") / 1000;
+    expect(w.ref).toEqual({ article: "Starlink", project: "en.wikipedia", from: day, to: day + 86_400 });
+    expect(w.observedAt).toBe(day + 86_400);
     // Within the method's 48 h limit for Wikipedia, even on the fallback day before.
     expect(collectedAt - w.observedAt).toBeLessThan(172_800);
+    // A reading stored before refs were recorded goes without one; the signers count it as unverified.
     expect(out.gdelt).toEqual({ value: 12, windowSec: 86_400, observedAt: collectedAt });
+    // Every other reading carries its keywords and its exact window.
+    expect(out.bluesky!.ref).toEqual({ keywords: ["Starlink"], from: collectedAt - 86_400, to: collectedAt });
     expect(out.elfa).toBeNull();
   });
 });

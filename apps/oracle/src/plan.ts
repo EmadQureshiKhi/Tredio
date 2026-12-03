@@ -1,6 +1,5 @@
 import { ASSET_CLASSES, type AssetClass, type NewTrend, type Trend, type Update } from "./types";
-import { toIndexUnits } from "./index-method";
-import type { Measurement } from "./method";
+import { type Measurement, toIndexUnits } from "@tredio/sdk";
 
 /**
  * Which trends a run measures and what it reports, from what the registry holds and what the

@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { address } from "@solana/kit";
-import { listingBytes, reportBytes } from "@tredio/sdk";
+import { listingBytes, METHOD, measure, normalizeCount, reportBytes, toIndexUnits } from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
-import { boostedPoints, normalizeCount, toIndexUnits } from "../src/index-method";
-import { METHOD, measure } from "../src/method";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
-import { type CheckContext, checkListing, checkReport, parseReport, spotCheck } from "../src/proposal";
+import { type CheckContext, checkListing, checkReport, parseListing, parseReport } from "../src/proposal";
 import { refusedItemsOf, updatesPerReport } from "../src/oracle";
 import type { Status } from "../src/types";
 
@@ -14,26 +12,25 @@ const reading = (value: number, ageSec = 60) => ({ value, windowSec: 86_400, obs
 
 describe("index method", () => {
   test("log scale up to saturation, clipped", () => {
-    expect(normalizeCount(0, 10_000, 5_000, 1)).toBe(0);
-    expect(normalizeCount(5_000, 10_000, 5_000, 1)).toBeCloseTo(1);
-    expect(normalizeCount(1e9, 10_000, 5_000, 1)).toBe(1);
+    expect(normalizeCount(0, 10_000, 5_000)).toBe(0);
+    expect(normalizeCount(5_000, 10_000, 5_000)).toBeCloseTo(1);
+    expect(normalizeCount(1e9, 10_000, 5_000)).toBe(1);
     expect(toIndexUnits(0)).toBe(10_000n);
     expect(toIndexUnits(42.346)).toBe(42_350_000n);
   });
 
-  test("a boost only lifts", () => {
-    const base = [{ value: 0.5, weight: 1 }];
-    expect(boostedPoints(base, [{ value: 0.1, weight: 1 }])).toBe(50);
-    expect(boostedPoints(base, [{ value: 0.9, weight: 1 }])).toBe(70);
-  });
-
-  test("stale readings drop out; smart money needs an attention source; weights renormalize", () => {
-    const m = measure({ elfa: reading(5000), bluesky: reading(1000, 99_999) }, false, NOW);
-    expect(m.points).toBe(100);
-    expect(m.sources).toEqual(["elfa"]);
+  test("stale readings drop out; smart money and Hacker News never stand in for an attention source", () => {
+    // Bluesky's reading is past its window, so Elfa is alone: no index.
+    expect(measure({ elfa: reading(5000), bluesky: reading(1000, 99_999) }, false, NOW).points).toBeNull();
+    const two = measure({ elfa: reading(5000), wikipedia: reading(150_000), bluesky: reading(1000, 99_999) }, false, NOW);
+    expect(two.points).toBe(100);
+    expect(two.sources).toEqual(["elfa", "wikipedia"]);
     expect(measure({ nansen: reading(1e9) }, true, NOW).points).toBeNull();
-    const withFlow = measure({ elfa: reading(5000), nansen: reading(-1e9) }, true, NOW);
-    expect(withFlow.points).toBeCloseTo((100 * 0.6) / 0.8, 1);
+    expect(measure({ elfa: reading(5000), nansen: reading(1e9), hn: reading(300) }, true, NOW).points).toBeNull();
+    const withFlow = measure({ elfa: reading(5000), wikipedia: reading(150_000), nansen: reading(-1e9) }, true, NOW);
+    // Elfa (0.6) and Wikipedia (0.25) at full attention, smart money (0.2) selling hard: Elfa's
+    // weight share (0.57) is capped at a half, the other two share the rest by weight.
+    expect(withFlow.points).toBeCloseTo(100 * (0.5 + 0.5 * (0.25 / 0.45)), 1);
     expect(withFlow.netflowUsd).toBe(-1e9);
     expect(METHOD.elfa.weight).toBe(0.6);
   });
@@ -41,7 +38,7 @@ describe("index method", () => {
   test("a GDELT count stays in the blend for 12 hours: it counts a day of articles", () => {
     const hours = (h: number) => h * 3600;
     expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(10)) }, false, NOW).sources).toEqual(["gdelt", "bluesky"]);
-    expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(13)) }, false, NOW).sources).toEqual(["bluesky"]);
+    expect(measure({ bluesky: reading(1000), wikipedia: reading(9), gdelt: reading(7, hours(13)) }, false, NOW).sources).toEqual(["wikipedia", "bluesky"]);
     expect(METHOD.gdelt.maxAgeSec).toBe(43_200);
   });
 });
@@ -61,7 +58,7 @@ const trend = (id: string, over: Partial<LiveTrend> = {}): LiveTrend => ({
 const cand = (identifier: string, over: Partial<Candidate> = {}): Candidate => ({ identifier, surfacer: null, ticker: null, reviewRequestHash: null, reviewResponseHash: null, pinned: false, pick: false, ...over });
 const params = { now: NOW, heartbeatSec: 420, deviationBps: 100, minCreateIndexPoints: 5, minConfirmNetflowUsd: 100_000 };
 const ALICE = "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU";
-const m = (points: number | null, netflowUsd: number | null = null) => ({ points, netflowUsd, sources: [] });
+const m = (points: number | null, netflowUsd: number | null = null) => ({ points, netflowUsd, sources: [], shares: {} });
 
 describe("planning a run", () => {
   test("pending settlements first, then candidates while slots are free, then the oldest", () => {
@@ -187,20 +184,17 @@ describe("a signer's checks", () => {
     expect(checkListing({ kind: "listing", bytes: listing("nvidia", 6, good, false, 3, 0), readings, pinned: false }, ctx())).toBe("slot not free");
     expect(checkListing({ kind: "listing", bytes: listing("crypto:pepe", 0, good, true), readings, pinned: false }, ctx())).toBe("crypto needs smart-money inflow");
     expect(checkListing({ kind: "listing", bytes: listing("crypto:pepe", 0, good, true), readings, pinned: true }, ctx())).toBeNull();
+    // A signer reads the review hashes and the ticker from the bytes, to bind the listing's terms.
+    const reviewed = Buffer.from(
+      listingBytes(REGISTRY, { slot: 1, number: 3, observedAt: BigInt(NOW), index: good, assetClass: 0, smartMoneyConfirmed: true, surfacer: REGISTRY, reviewRequestHash: new Uint8Array(32).fill(0xab), reviewResponseHash: new Uint8Array(32).fill(0xcd), asset: "PEPE", identifier: "crypto:pepe" }),
+    );
+    expect(parseListing(reviewed)).toMatchObject({ identifier: "crypto:pepe", asset: "PEPE", reviewRequestHash: "ab".repeat(32), reviewResponseHash: "cd".repeat(32) });
+    expect(parseListing(Buffer.from(listing("nvidia", 6, good), "base64"))).toMatchObject({ asset: null, reviewRequestHash: null, reviewResponseHash: null });
   });
 
-  test("re-fetches a Wikipedia reading that names its article and refuses a mismatch", async () => {
-    let calls = 0;
-    const api = (views: number) => (async () => (calls++, new Response(JSON.stringify({ items: [{ views }] })))) as unknown as typeof fetch;
-    const r = (article: string) => ({ wikipedia: { ...reading(40_000), ref: { article } } });
-    expect((await spotCheck(r("Jensen_Huang"), api(41_000))).reason).toBeNull();
-    expect((await spotCheck(r("Lisa_Su"), api(10_000))).reason).toContain("do not match");
-    const down = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
-    expect((await spotCheck(r("Satya_Nadella"), down)).reason).toBeNull();
-    // A finished day's views never change: the second check of the same day asks Wikimedia nothing.
-    const before = calls;
-    expect((await spotCheck(r("Jensen_Huang"), api(1))).reason).toBeNull();
-    expect(calls).toBe(before);
+  test("refuses an update whose readings leave fewer than two attention sources", () => {
+    const one = { kind: "report" as const, bytes: report(good).bytes, items: [{ slot: 0, number: 1, id: "jensen-huang", readings: { elfa: reading(2_000) } }] };
+    expect(checkReport(one, ctx())).toBe("update 0: fewer live sources than the method needs");
   });
 });
 
@@ -214,5 +208,7 @@ describe("the coordinator", () => {
 
   test("it reads which items signers refused, to drop them and ask again", () => {
     expect([...refusedItemsOf(["update 3: index 1 is not the method's 2", "item 0 does not match its update", "run id not above the chain's", "HTTP 502"])].sort()).toEqual([0, 3]);
+    // A signer names every item it refuses in one answer.
+    expect([...refusedItemsOf(["update 1: bluesky reading: its terms are not the ones the trend's listing binds; update 4: index 50 is not within 1 of this signer's 61"])].sort()).toEqual([1, 4]);
   });
 });

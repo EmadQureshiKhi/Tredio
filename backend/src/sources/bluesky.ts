@@ -1,5 +1,9 @@
+import { BLUESKY_API, blueskyQuery, blueskySearchUrl, parseBlueskyHits } from "@tredio/sdk";
 import { query } from "./http";
 import { Polite, type PoliteOptions, TtlCache } from "./polite";
+
+// The search itself is the SDK's, so the oracle's signers send the same request for a reading.
+export { BLUESKY_API, BLUESKY_HITS_CAP, blueskyQuery } from "@tredio/sdk";
 
 /**
  * Bluesky's public AppView (https://docs.bsky.app), keyless. Two reads:
@@ -11,9 +15,6 @@ import { Polite, type PoliteOptions, TtlCache } from "./polite";
  * limits per IP (3,000 requests per 5 minutes); requests here are spaced a second apart.
  */
 
-export const BLUESKY_API = "https://api.bsky.app";
-/** Bluesky reports at most this many hits for a search. */
-export const BLUESKY_HITS_CAP = 10_000;
 export const BLUESKY_SPACING_MS = 1_000;
 const TRENDS_TTL_MS = 10 * 60_000;
 
@@ -50,33 +51,13 @@ export class Bluesky {
   async mentions(keywords: readonly string[], fromSec: number, toSec: number): Promise<number> {
     const q = blueskyQuery(keywords);
     if (q === null) throw new Error("bluesky: no keyword to search");
-    const json = await this.http.json<{ hitsTotal?: unknown }>(
-      `${this.baseUrl}/xrpc/app.bsky.feed.searchPosts?${query({ q, since: iso(fromSec), until: iso(toSec), limit: 1 })}`,
-    );
-    const total = json.hitsTotal;
-    // Bluesky leaves hitsTotal out when nothing matched.
-    if (total === undefined) return 0;
-    if (typeof total !== "number" || !Number.isFinite(total) || total < 0) throw new Error("bluesky: malformed searchPosts response");
-    return Math.min(total, BLUESKY_HITS_CAP);
+    return parseBlueskyHits(await this.http.json(blueskySearchUrl(q, fromSec, toSec, this.baseUrl)));
   }
 
   /** Topics trending on Bluesky now, fetched at most once every ten minutes. */
   trends(limit = 25): Promise<BlueskyTrend[]> {
     return this.trendsCache.get(async () => parseTrends(await this.http.json(`${this.baseUrl}/xrpc/app.bsky.unspecced.getTrends?${query({ limit })}`)));
   }
-}
-
-const iso = (sec: number) => new Date(sec * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-
-/**
- * A search query from keywords: phrases quoted, terms joined by `|` (OR). Cashtags are dropped:
- * the search tokenizes `$` away, so `$ONE` would count every post saying "one". Crypto trends
- * carry the token's name as a keyword too.
- */
-export function blueskyQuery(keywords: readonly string[]): string | null {
-  const terms = [...new Set(keywords.map((k) => k.trim()).filter((k) => !k.startsWith("$")).map((k) => k.replace(/["|()]/g, "").trim()).filter((k) => k.length >= 2))].slice(0, 5);
-  if (terms.length === 0) return null;
-  return terms.map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(" | ");
 }
 
 export function parseTrends(json: unknown): BlueskyTrend[] {

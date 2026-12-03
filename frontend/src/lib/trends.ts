@@ -59,7 +59,8 @@ export const atCap = (index: number) => index >= INDEX_CAP;
 
 /**
  * How old a reading may be before the oracle leaves it out of the blend (each source's `maxAgeSec`
- * in apps/oracle/src/method.ts). The app marks such readings as stale.
+ * in packages/sdk/src/method.ts; its weight fades over the last quarter of that). The app marks
+ * such readings as stale.
  */
 export const SOURCE_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = AGE;
 

@@ -1,5 +1,5 @@
 import type { Address } from "@solana/kit";
-import { ALLOWANCE, allowanceOf, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, type Standing } from "@tredio/sdk";
+import { ALLOWANCE, allowanceOf, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -108,9 +108,10 @@ const readings = (r: Partial<Record<SourceName, Reading>> | undefined) =>
   Object.fromEntries(SOURCES.map((s) => [s, r?.[s] ? { value: r[s]!.value, windowSec: r[s]!.windowSec, observedAt: r[s]!.observedAt } : null]));
 
 /**
- * Readings as the oracle's signers read them. A Wikipedia reading names its article and project
- * (`ref`) and is stamped at the end of the UTC day it counted, so a signer can fetch that day's
- * views for that article and compare.
+ * Readings as the oracle's signers read them, each with what it counted (`ref`: its terms and its
+ * exact window), so a signer can count it again. A Wikipedia reading is stamped at the end of the
+ * UTC day it counted and names its article and project. A reading stored without a ref (before
+ * refs were recorded) goes without one, and signers count it as unverified.
  */
 export function oracleReadings(r: Partial<Record<SourceName, Reading>> | undefined) {
   return Object.fromEntries(
@@ -119,9 +120,10 @@ export function oracleReadings(r: Partial<Record<SourceName, Reading>> | undefin
       if (!x) return [s, null];
       const day = typeof x.ref?.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.ref.day) ? Date.parse(`${x.ref.day}T00:00:00Z`) / 1000 : null;
       if (s === "wikipedia" && x.ref && day !== null) {
-        return [s, { value: x.value, windowSec: x.windowSec, observedAt: day + 86_400, ref: { article: x.ref.article, project: x.ref.project } }];
+        return [s, { value: x.value, windowSec: x.windowSec, observedAt: day + 86_400, ref: { article: x.ref.article, project: x.ref.project, from: day, to: day + 86_400 } }];
       }
-      return [s, { value: x.value, windowSec: x.windowSec, observedAt: x.observedAt }];
+      const ref = readRef(x.ref);
+      return [s, { value: x.value, windowSec: x.windowSec, observedAt: x.observedAt, ...(ref ? { ref } : {}) }];
     }),
   );
 }

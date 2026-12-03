@@ -97,29 +97,61 @@ function sources() {
 }
 
 describe("Collector", () => {
-  test("tracks live trends by base identifier and approved candidates, with their metadata", async () => {
-    await store.insertCandidate(candidate("topic:starlink-mobile"));
+  test("tracks live trends by base identifier and approved candidates, with the terms their listings bind", async () => {
+    await store.insertCandidate(candidate("topic:starlink"));
+    // Keywords that do not spell an unreviewed identifier are dropped; with none left, its own words.
+    await store.insertCandidate(candidate("topic:starlink-mobile", { keywords: ["Starlink", "Starlink Mobile"] }));
+    await store.insertCandidate(candidate("topic:spacex-spectrum", { keywords: ["Starlink"], article: "Starlink" }));
     await store.insertCandidate(candidate("topic:rejected", { status: "rejected" }));
     await store.upsertTrendMeta({ identifier: "topic:openai.2", trendId: "trend-1", displayName: "OpenAI", summary: null, keywords: ["OpenAI"], article: "OpenAI", ticker: null });
     const chain = fakeChain([trend("topic:openai.2"), trend("crypto:strk", { assetClass: 0 }), trend("topic:old", { status: "Retired" })]);
     const tracked = await new Collector(store, chain, sources().deps, cfg, quietLog).tracked();
-    expect(tracked.map((t) => [t.identifier, t.live, t.keywords, t.ticker])).toEqual([
+    const rows = tracked.map((t) => [t.identifier, t.live, t.keywords, t.ticker]);
+    expect(rows.slice(0, 2)).toEqual([
       ["topic:openai", true, ["OpenAI"], null],
       ["crypto:strk", true, ["$STRK"], "STRK"],
-      ["topic:starlink-mobile", false, ["Starlink"], null],
+    ]);
+    expect(rows.slice(2).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
+      ["topic:spacex-spectrum", false, ["spacex spectrum"], null],
+      ["topic:starlink", false, ["Starlink"], null],
+      ["topic:starlink-mobile", false, ["Starlink Mobile"], null],
+    ]);
+    expect(tracked.find((t) => t.identifier === "topic:spacex-spectrum")?.article).toBeNull();
+  });
+
+  test("a reviewed trend is measured with its review's keywords and article, whatever its metadata says; a missing review measures nothing", async () => {
+    const answer = { items: [{ index: 0, asset_class: "topic", slug: "dune-part-three", keywords: ["Dune: Part Three", "Denis Villeneuve"], wikipedia_article: "Dune: Part Three", ticker: null }] };
+    const review = { provider: "api.anthropic.com", model: "m", request: '{"model":"m"}', response: JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }] }) };
+    const h = await store.saveReview(review);
+    // An admin edited the metadata after the review: the listing still binds the review's terms.
+    await store.upsertTrendMeta({ identifier: "topic:dune-part-three", trendId: "trend-1", displayName: "Dune", summary: null, keywords: ["Dune"], article: "Dune_(franchise)", ticker: null });
+    const chain = fakeChain([
+      trend("topic:dune-part-three", { reviewRequestHash: h.requestHash, reviewResponseHash: h.responseHash }),
+      trend("topic:lost-review", { reviewRequestHash: "a".repeat(64), reviewResponseHash: "b".repeat(64) }),
+    ]);
+    const tracked = await new Collector(store, chain, sources().deps, cfg, quietLog).tracked();
+    expect(tracked.map((t) => [t.identifier, t.keywords, t.article])).toEqual([
+      ["topic:dune-part-three", ["Dune: Part Three", "Denis Villeneuve"], "Dune:_Part_Three"],
+      ["topic:lost-review", [], null],
     ]);
   });
 
   test("measures every source once, then waits for each refresh interval", async () => {
-    await store.insertCandidate(candidate("topic:starlink-mobile"));
+    await store.insertCandidate(candidate("topic:starlink"));
     const chain = fakeChain([trend("crypto:strk", { assetClass: 0 })]);
     const s = sources();
     const c = new Collector(store, chain, s.deps, cfg, quietLog);
     const first = await c.tick(NOW);
     expect(first.measured).toEqual({ elfa: 2, wikipedia: 1, gdelt: 1, nansen: 1 });
-    const latest = await store.latest(["crypto:strk", "topic:starlink-mobile"]);
+    const latest = await store.latest(["crypto:strk", "topic:starlink"]);
     expect(latest.get("crypto:strk")).toMatchObject({ elfa: { value: 250, windowSec: 86_400 }, nansen: { value: 250_000 } });
-    expect(latest.get("topic:starlink-mobile")).toMatchObject({ elfa: { value: 250 }, wikipedia: { value: 5000 }, gdelt: { value: 12 } });
+    expect(latest.get("topic:starlink")).toMatchObject({ elfa: { value: 250 }, wikipedia: { value: 5000 }, gdelt: { value: 12 } });
+    // Each reading records what it counted, so a signer can count it again.
+    const to = NOW / 1000;
+    expect(latest.get("topic:starlink")?.elfa?.ref).toEqual({ keywords: ["Starlink"], from: to - 86_400, to });
+    expect(latest.get("topic:starlink")?.gdelt?.ref).toEqual({ keywords: ["Starlink"], from: to - 86_400, to });
+    expect(latest.get("topic:starlink")?.wikipedia?.ref).toMatchObject({ article: "Starlink", project: "en.wikipedia", day: "2026-10-09", from: to - 86_400 - 43_200, to: to - 43_200 });
+    expect(latest.get("crypto:strk")?.nansen?.ref).toEqual({ ticker: "STRK", from: to - 86_400, to });
     const calls = s.f.calls.length;
     expect((await c.tick(NOW + 60_000)).measured).toEqual({});
     expect(s.f.calls.length).toBe(calls);
@@ -146,10 +178,10 @@ describe("Collector", () => {
   });
 
   test("after an empty GDELT answer, a trend whose reading still counts is asked again within the hour; one without waits its refresh", async () => {
-    await store.insertCandidate(candidate("topic:read-before", { keywords: ["Starlink"] }));
-    await store.insertCandidate(candidate("topic:never-read", { keywords: ["Starship"] }));
+    await store.insertCandidate(candidate("topic:starlink", { keywords: ["Starlink"] }));
+    await store.insertCandidate(candidate("topic:starship", { keywords: ["Starship"] }));
     // A reading from one refresh ago: still within its 12 hours, due again now.
-    await store.addMeasurement("topic:read-before", "gdelt", "articles", 40, 86_400, new Date(NOW - 28_800_000));
+    await store.addMeasurement("topic:starlink", "gdelt", "articles", 40, 86_400, new Date(NOW - 28_800_000));
     const f = fakeFetch([[/gdeltproject/, () => json({})]]);
     const asked = () => f.calls.map((x) => new URL(x.url).searchParams.get("query"));
     const s = sources();
@@ -171,7 +203,7 @@ describe("Collector", () => {
   });
 
   test("GDELT with no lane that can send is skipped: a note, no failure and no request", async () => {
-    for (const id of ["topic:a", "topic:b", "topic:c"]) await store.insertCandidate(candidate(id));
+    for (const id of ["topic:alpha", "topic:bravo", "topic:charlie"]) await store.insertCandidate(candidate(id));
     let fetched = 0;
     const gdelt = new Gdelt(undefined, async () => {}, undefined, {
       lanes: [
@@ -199,7 +231,7 @@ describe("Collector", () => {
   });
 
   test("GDELT measures live trends first, and candidates at their own slower refresh", async () => {
-    await store.insertCandidate(candidate("topic:waiting"));
+    await store.insertCandidate(candidate("topic:starlink"));
     await store.upsertTrendMeta({ identifier: "topic:openai", trendId: "trend-1", displayName: "OpenAI", summary: null, keywords: ["OpenAI"], article: null, ticker: null });
     const f = fakeFetch([[/gdeltproject/, () => json({ timeline: [{ data: [{ value: 5 }] }] })]]);
     const s = sources();
@@ -249,7 +281,7 @@ describe("Collector", () => {
   });
 
   test("measures Bluesky and Hacker News mentions over a day, paced, and skips keywords they cannot search", async () => {
-    await store.insertCandidate(candidate("topic:starlink-mobile", { keywords: ["Starlink", "$SPCX"] }));
+    await store.insertCandidate(candidate("topic:starlink", { keywords: ["Starlink", "$SPCX"] }));
     await store.insertCandidate(candidate("crypto:sol", { assetClass: 0, keywords: ["$SOL"], article: null }));
     const f = fakeFetch([
       [/searchPosts/, () => json({ posts: [], hitsTotal: 321 })],
@@ -261,11 +293,14 @@ describe("Collector", () => {
     const c = new Collector(store, fakeChain([]), deps, { ...cfg, blueskyRefreshSec: 1800, hnRefreshSec: 3600 }, quietLog);
     const report = await c.tick(NOW);
     expect(report.measured).toMatchObject({ bluesky: 1, hn: 1 });
-    expect((await store.latest(["topic:starlink-mobile"])).get("topic:starlink-mobile")).toMatchObject({ bluesky: { value: 321, windowSec: 86_400 }, hn: { value: 11, windowSec: 86_400 } });
+    expect((await store.latest(["topic:starlink"])).get("topic:starlink")).toMatchObject({ bluesky: { value: 321, windowSec: 86_400 }, hn: { value: 11, windowSec: 86_400 } });
     // A cashtag alone is no search on either.
     expect((await store.latest(["crypto:sol"])).get("crypto:sol")?.bluesky).toBeUndefined();
     const q = new URL(f.calls.find((x) => x.url.includes("searchPosts"))!.url).searchParams;
     expect([q.get("q"), q.get("since"), q.get("until")]).toEqual(["Starlink", "2026-10-09T12:00:00Z", "2026-10-10T12:00:00Z"]);
+    // Hacker News counts the same closed window, so it can be counted again later.
+    const h = new URL(f.calls.find((x) => x.url.includes("search_by_date"))!.url).searchParams;
+    expect(h.get("numericFilters")).toBe(`created_at_i>${NOW / 1000 - 86_400},created_at_i<=${NOW / 1000}`);
     // Bluesky refreshes after 30 minutes, Hacker News after an hour.
     const calls = f.calls.length;
     expect((await c.tick(NOW + 60_000)).measured).toEqual({});
@@ -378,6 +413,7 @@ describe("retired trends", () => {
     await live("topic:strong");
     const { candidate: next } = await store.insertCandidate(candidate("topic:next"));
     await store.addMeasurement("topic:next", "elfa", "mentions", 4_000, 86_400, new Date(NOW - 600_000));
+    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(NOW - 600_000));
     await store.addMeasurement("topic:faded", "elfa", "mentions", 100, 86_400, new Date(NOW - 600_000));
     await store.addMeasurement("topic:strong", "elfa", "mentions", 9_000, 86_400, new Date(NOW - 600_000));
     const board = [trend("topic:faded.2", { index: 12, peakIndex: 50, createdAt: T - 48 * 3600 }), trend("topic:strong", { index: 70, peakIndex: 80, createdAt: T - 72 * 3600 })];
@@ -423,6 +459,7 @@ describe("retired trends", () => {
     await live("topic:strong");
     await store.insertCandidate(candidate("topic:next"));
     await store.addMeasurement("topic:next", "elfa", "mentions", 4_000, 86_400, new Date(Date.now() - 600_000));
+    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(Date.now() - 600_000));
     await store.addMeasurement("topic:faded", "elfa", "mentions", 100, 86_400, new Date(Date.now() - 600_000));
     await store.addMeasurement("topic:strong", "elfa", "mentions", 9_000, 86_400, new Date(Date.now() - 600_000));
     const r = await store.startRotation({ identifier: "topic:faded.2", base: "topic:faded", trendId: "trend-1", replacement: "topic:next", reason: "test" });

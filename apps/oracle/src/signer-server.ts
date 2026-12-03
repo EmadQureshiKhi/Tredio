@@ -1,8 +1,14 @@
 // One oracle signer. Each runs on its own host with its own key and its own view of the chain: it
-// recomputes every proposed index from the readings sent along, re-fetches what it can check
-// against public APIs, and signs only what passes. The registry accepts a report once a majority
-// of its signer set signed the exact bytes.
+// recomputes every proposed index from the readings sent along, checks that each reading searched
+// the terms the trend's listing binds over the method's window, counts those readings again itself
+// from the public APIs (verify.ts), and signs only what passes. The registry accepts a report once
+// a threshold of its signer set signed the exact bytes.
 //   SIGNER_KEYPAIR=<path> SIGNER_TOKEN=<token> bun src/signer-server.ts
+//
+// Counting again: REVIEWS_URL is where the AI reviews listings recorded are read (the backend's
+// public GET /v1/reviews/<hash>; a review is kept once its bodies hash to the chain's values).
+// ELFA_API_KEYS (optional, hosts only) lets this signer count Elfa readings too, within
+// ELFA_CALLS_PER_KEY_PER_DAY each; VERIFY_WAIT_MS bounds how long a proposal waits on the counts.
 //
 // Requests are authorized by the coordinator's signature over the exact body (COORDINATOR_KEY, its
 // public key): a signer then holds nothing that would open another host, so reading one host's settings
@@ -17,10 +23,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, readRegistry, seedOf } from "@tredio/sdk";
+import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf } from "@tredio/sdk";
 import { Hono } from "hono";
-import { METHOD } from "./method";
-import { checkListing, checkReport, type CheckContext, type Proposal, spotCheck } from "./proposal";
+import { checkListing, checkReport, type CheckContext, type Proposal } from "./proposal";
+import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "./verify";
 
 const env = process.env;
 const STARTED_AT = Math.floor(Date.now() / 1000);
@@ -57,20 +63,38 @@ const rpc = createRpc({ cluster, heliusKeys: keysFrom(env.HELIUS_API_KEYS), extr
 const ids = new Identifiers(rpc);
 const maxSkewSec = Number(env.MAX_SKEW_SEC ?? 120);
 const log = (fields: Record<string, unknown>, msg: string) => console.log(JSON.stringify({ service: "signer", msg, ...fields }));
+/** The coordinator gives a signer 10 s: the counts get at most this much of it, the chain read the rest. */
+const verifyWaitMs = Number(env.VERIFY_WAIT_MS ?? 6_000);
+/**
+ * enforce (the default): a reading this signer counted differently, or too little of the index it
+ * could count, refuses the item. log: the same checks run and are counted in /health and the log,
+ * but do not refuse, for a rollout's first cycles; the recomputation and every other check still
+ * refuse as always.
+ */
+const verifyMode: "enforce" | "log" = env.VERIFY_MODE === "log" ? "log" : "enforce";
+const wouldRefuse = { count: 0, last: null as string | null };
+// The backend that serves the reviews listings recorded (anyone's copy works: each is checked against the chain's hashes). #mainnet
+const reviewsUrl = env.REVIEWS_URL || (cluster === "devnet" ? "https://api.tredio.bid" : null);
+const verifier = new Verifier({ elfaKeys: keysFrom(env.ELFA_API_KEYS), elfaCallsPerKeyPerDay: Number(env.ELFA_CALLS_PER_KEY_PER_DAY ?? 100), reviewsUrl });
 
-const stats = { signed: 0, refused: 0, lastReason: null as string | null, lastSignedAt: null as number | null, spotChecks: 0, spotSkipped: 0, attestations: 0 };
+const stats = { signed: 0, refused: 0, lastReason: null as string | null, lastSignedAt: null as number | null, attestations: 0 };
 
 export async function decideOn(p: Proposal, now = Math.floor(Date.now() / 1000)): Promise<string | null> {
+  const deadline = Date.now() + verifyWaitMs;
   const chain = await readRegistry(rpc, registry, ids, now);
   if (!chain.signers.includes(me.address)) return "this signer is not in the registry's signer set";
   const c: CheckContext = { registry, chain, now, method: METHOD, maxSkewSec, minConfirmNetflowUsd: METHOD.nansen.minConfirmNetflowUsd };
   const reason = p.kind === "report" ? checkReport(p, c) : p.kind === "listing" ? checkListing(p, c) : "unknown proposal";
   if (reason) return reason;
-  // Every item's spot check at once, each bounded by its own timeout, so a slow Wikimedia costs
-  // seconds, not seconds per item.
-  const results = await Promise.all((p.kind === "report" ? p.items.map((i) => i.readings) : [p.readings]).map((readings) => spotCheck(readings, fetch)));
-  for (const s of results) for (const x of s.checks) x.found === null ? stats.spotSkipped++ : stats.spotChecks++;
-  return results.find((s) => s.reason)?.reason ?? null;
+  // Every reading counted again at once, each source at its own polite pace, within the wait.
+  const { reason: refused } = await verifyProposal(p, chain, verifier, (n) => ids.listing(n), METHOD, deadline);
+  if (refused && verifyMode === "log") {
+    wouldRefuse.count++;
+    wouldRefuse.last = refused;
+    log({ kind: p.kind, reason: refused, mode: "log" }, "verification would refuse");
+    return null;
+  }
+  return refused;
 }
 
 /** What can be told before reading the body: the token, or a coordinator signature header with a fresh timestamp. */
@@ -108,7 +132,21 @@ async function attest(nonce: string): Promise<string> {
 
 const app = new Hono();
 app.get("/live", (c) => c.json({ live: true }));
-app.get("/health", (c) => c.json({ ok: true, service: "signer", address: me.address, key: key.source, attestation, coordinatorKey: env.COORDINATOR_KEY ?? null, auth: coordinatorKey ? "coordinator signature" : "token", startedAt: STARTED_AT, ...stats }));
+app.get("/health", (c) =>
+  c.json({
+    ok: true,
+    service: "signer",
+    address: me.address,
+    key: key.source,
+    attestation,
+    coordinatorKey: env.COORDINATOR_KEY ?? null,
+    auth: coordinatorKey ? "coordinator signature" : "token",
+    startedAt: STARTED_AT,
+    ...stats,
+    // What this signer counts again itself, and the rules it signs by.
+    verification: { mode: verifyMode, wouldRefuse, elfa: verifier.hasElfa, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
+  }),
+);
 app.get("/attestation", async (c) => {
   c.header("access-control-allow-origin", "*");
   if (!attestation) return c.json({ reason: "this signer runs outside an enclave" }, 404);

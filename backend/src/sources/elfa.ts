@@ -1,3 +1,4 @@
+import { elfaMentionsParams } from "@tredio/sdk";
 import type { KeyRing, KeyUsage } from "../budget";
 import { scrub } from "../errors";
 import { BudgetError, type Fetch, fetchJson, HttpError, isKeyRejected, isQuotaError, isThrottled, query } from "./http";
@@ -299,7 +300,8 @@ export class Elfa {
     if (toSec - fromSec < MIN_MENTIONS_WINDOW_SEC) throw new Error("elfa: keyword-mentions windows must span at least one day");
     const json = await this.get<{ success?: boolean; metadata?: { total?: unknown } }>(
       "/v2/data/keyword-mentions",
-      { keywords: keywords.slice(0, 5).join(","), from: fromSec, to: toSec, limit: 1, searchType: "or" },
+      // The SDK's parameters, so an oracle signer with its own key asks for the same window.
+      elfaMentionsParams(keywords, fromSec, toSec),
       1,
       { wait },
     );

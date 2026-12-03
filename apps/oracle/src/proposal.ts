@@ -1,16 +1,15 @@
-// What the coordinator asks a signer to sign, and the checks a signer makes before signing.
+// What the coordinator asks a signer to sign, and the checks a signer makes on the bytes before it
+// counts the readings again itself (verify.ts).
 //
 // A signer signs a report only when, by its own reading of the chain and its own computation:
 // the bytes are for this registry with a run id above the chain's last one and an observation
-// time close to its own clock; every update names a live trend in its slot; and every index equals
-// what the index method gives for the readings sent along. It also re-fetches the readings it can
-// check against a public API (`spotCheck`) and refuses one that does not match.
+// time close to its own clock; every update names a live trend in its slot; every index equals
+// what the index method gives for the readings sent along; and its own counts of those readings
+// agree (verify.ts).
 import type { Address } from "@solana/kit";
 import { getAddressDecoder } from "@solana/kit";
-import { toIndexUnits } from "./index-method";
-import { measure, type Method, type Readings } from "./method";
+import { measure, type Method, type Readings, type RegistryView, toIndexUnits } from "@tredio/sdk";
 import { assetClassOf } from "./plan";
-import type { RegistryView } from "@tredio/sdk";
 import { ASSET_CLASSES } from "./types";
 
 export interface ReportItem {
@@ -37,7 +36,6 @@ export interface ListingProposal {
 
 export type Proposal = ReportProposal | ListingProposal;
 
-const te = new TextEncoder();
 const td = new TextDecoder();
 const addr = getAddressDecoder();
 
@@ -96,8 +94,15 @@ export interface ParsedListing {
   assetClass: number;
   smartMoney: boolean;
   surfacer: Address;
+  /** SHA-256 (hex) of the AI review's request and response bodies, or null when the listing records none. */
+  reviewRequestHash: string | null;
+  reviewResponseHash: string | null;
+  /** Ticker of the asset behind it, or null. */
+  asset: string | null;
   identifier: string;
 }
+
+const hexOrNull = (b: Uint8Array) => (b.some((x) => x !== 0) ? Buffer.from(b).toString("hex") : null);
 
 export function parseListing(bytes: Uint8Array): ParsedListing {
   const r = new Reader(bytes);
@@ -110,10 +115,12 @@ export function parseListing(bytes: Uint8Array): ParsedListing {
   const assetClass = r.u8();
   const smartMoney = r.u8() === 1;
   const surfacer = addr.decode(r.take(32));
-  r.take(32 + 32 + 16);
+  const reviewRequestHash = hexOrNull(r.take(32));
+  const reviewResponseHash = hexOrNull(r.take(32));
+  const asset = td.decode(r.take(16)).replace(/\0+$/, "") || null;
   const identifier = td.decode(r.take(r.u8()));
   if (r.at !== bytes.length) throw new Error("trailing bytes");
-  return { registry, slot, number, observedAt, index, assetClass, smartMoney, surfacer, identifier };
+  return { registry, slot, number, observedAt, index, assetClass, smartMoney, surfacer, reviewRequestHash, reviewResponseHash, asset, identifier };
 }
 
 export interface CheckContext {
@@ -166,7 +173,7 @@ export function checkReport(p: ReportProposal, c: CheckContext): string | null {
     if (!live || live.status === "retired") return `update ${i}: no live trend ${u.number} in slot ${u.slot}`;
     if (live.id !== item.id) return `update ${i}: identifier differs from the chain's`;
     const m = measure(item.readings, assetClassOf(live.id) === "crypto", r.observedAt, c.method);
-    if (m.points === null) return `update ${i}: no reading counts`;
+    if (m.points === null) return `update ${i}: fewer live sources than the method needs`;
     if (toIndexUnits(m.points) !== u.index) return `update ${i}: index ${u.index} is not the method's ${toIndexUnits(m.points)}`;
   }
   return null;
@@ -195,57 +202,3 @@ export function checkListing(p: ListingProposal, c: CheckContext): string | null
   }
   return null;
 }
-
-/** A reading this signer can re-fetch itself from a public API, and what it found. */
-export interface SpotCheck {
-  source: string;
-  claimed: number;
-  found: number | null;
-}
-
-/** Wikimedia asks automated clients to name themselves with a way to reach them. */
-export const WIKIMEDIA_USER_AGENT = "TredioOracleSigner/1.0 (https://tredio.bid; security@tredio.bid)";
-
-/**
- * Views Wikimedia published for an article's day: a finished day's count never changes, so each is
- * fetched once per signer (failures are not kept, so they are tried again next time).
- */
-const viewsCache = new Map<string, number>();
-const VIEWS_CACHE_MAX = 5_000;
-
-/**
- * Re-fetches Wikipedia views for readings that name their article (`ref`), for the day the
- * reading covers. A mismatch beyond `tolerance` is a reason to refuse; an API failure is not
- * (the check is skipped and counted). Each check waits at most `timeoutMs`, so a slow Wikimedia
- * never holds a signature past the coordinator's wait.
- */
-export async function spotCheck(readings: Readings, fetchImpl: typeof fetch, tolerance = 0.25, timeoutMs = 3_000): Promise<{ reason: string | null; checks: SpotCheck[] }> {
-  const checks: SpotCheck[] = [];
-  const w = readings.wikipedia as (Readings["wikipedia"] & { ref?: { article?: string; project?: string } }) | null | undefined;
-  if (w?.ref?.article) {
-    const day = new Date((w.observedAt - 1) * 1000);
-    const ymd = `${day.getUTCFullYear()}${String(day.getUTCMonth() + 1).padStart(2, "0")}${String(day.getUTCDate()).padStart(2, "0")}`;
-    const project = w.ref.project ?? "en.wikipedia";
-    const url = `https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/${project}/all-access/user/${encodeURIComponent(w.ref.article)}/daily/${ymd}/${ymd}`;
-    let found: number | null = viewsCache.get(url) ?? null;
-    if (found === null) {
-      try {
-        const res = await fetchImpl(url, { headers: { "user-agent": WIKIMEDIA_USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
-        if (res.ok) found = ((await res.json()) as { items?: Array<{ views: number }> }).items?.[0]?.views ?? null;
-      } catch {
-        found = null;
-      }
-      if (found !== null) {
-        if (viewsCache.size >= VIEWS_CACHE_MAX) viewsCache.delete(viewsCache.keys().next().value!);
-        viewsCache.set(url, found);
-      }
-    }
-    checks.push({ source: "wikipedia", claimed: w.value, found });
-    if (found !== null && Math.abs(found - w.value) > Math.max(10, tolerance * Math.max(found, w.value))) {
-      return { reason: `wikipedia views ${w.value} do not match the API's ${found}`, checks };
-    }
-  }
-  return { reason: null, checks };
-}
-
-export { te };

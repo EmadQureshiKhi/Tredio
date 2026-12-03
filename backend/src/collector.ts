@@ -1,3 +1,4 @@
+import { boundTerms, gdeltQuery, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
 import type { KeyRing } from "./budget";
 import type { ChainReader } from "./chain";
 import { assetClassOf, baseOf, CRYPTO, defaultKeywords, defaultName, tickerOf } from "./identifiers";
@@ -22,7 +23,10 @@ import type { Reading, SourceName, Store } from "./store";
  * source; the oracle reads them all in one call and applies the index method.
  *
  * Tracked trends are the registry's live trends plus approved candidates waiting to be listed,
- * including topics back in the queue after their trend retired stale.
+ * including topics back in the queue after their trend retired stale. Each is measured with the
+ * terms its listing binds (the SDK's terms.ts): a reviewed trend with its AI review's keywords and
+ * article, any other with the spellings of its identifier among its keywords. Every reading records
+ * those terms and its exact window (`ref`), so each oracle signer can count it again.
  * Each source refreshes the stalest readings first, and the sources run side by side, so a slow
  * one (GDELT spaces its requests 6 to 10 seconds apart) never delays the others. Elfa's refresh interval stretches with the
  * number of trends, so the day's credits last the whole day, and credits are held back for the radar.
@@ -83,6 +87,9 @@ export const DEFAULT_HN_REFRESH_SEC = 3_600;
 
 export const MENTIONS_WINDOW_SEC = 86_400;
 
+/** What a keyword reading counted: its keywords and its exact window, which ends at the reading's time. */
+export const windowRef = (keywords: readonly string[], to: number) => ({ keywords: [...keywords], from: to - MENTIONS_WINDOW_SEC, to });
+
 export interface Tracked {
   /** Base identifier (`topic:x`, never `topic:x.2`); measurements are keyed by it. */
   identifier: string;
@@ -112,6 +119,8 @@ export interface CollectorReport {
 export class Collector {
   /** When GDELT last answered a trend with no timeline: retried at the refresh pace (sooner while a reading is in use, GDELT_EMPTY_RETRY_SEC), not every tick. */
   private readonly gdeltEmptyAt = new Map<string, number>();
+  /** AI reviews by response hash: they never change once stored. */
+  private readonly reviews = new Map<string, ReviewBodies>();
   constructor(
     private readonly store: Store,
     private readonly chain: ChainReader,
@@ -127,6 +136,29 @@ export class Collector {
     private readonly log: Log,
   ) {}
 
+  /** The stored AI review behind a listing's hashes, null when it recorded none, "unavailable" when it is not in the store. */
+  private async reviewOf(requestHash: string | null, responseHash: string | null): Promise<ReviewBodies | null | "unavailable"> {
+    if (!requestHash || !responseHash) return null;
+    const hit = this.reviews.get(responseHash);
+    if (hit) return hit;
+    const r = await this.store.review(responseHash);
+    if (!r) return "unavailable";
+    const bodies = { request: r.request, response: r.response };
+    this.reviews.set(responseHash, bodies);
+    return bodies;
+  }
+
+  /**
+   * The keywords and article a trend is measured with: the ones its listing (or, for a candidate,
+   * the listing it will make) binds, so every signer accepts the query. A reviewed trend whose
+   * review is missing from the store is measured with nothing a signer could check.
+   */
+  private async bound(identifier: string, asset: string | null, requestHash: string | null, responseHash: string | null, given: { keywords: string[]; article: string | null }) {
+    const terms = boundTerms({ identifier, asset, reviewRequestHash: requestHash, reviewResponseHash: responseHash }, await this.reviewOf(requestHash, responseHash));
+    const m = termsToMeasure(terms, given);
+    return { keywords: m.keywords ?? [], article: m.article };
+  }
+
   /** Live trends and approved candidates, with what the sources need to measure them. */
   async tracked(): Promise<Tracked[]> {
     const [trends, meta, approved] = await Promise.all([this.chain.trends(), this.store.trendMeta(), this.store.candidates("approved", 500)]);
@@ -135,24 +167,26 @@ export class Collector {
       if (t.status === "Retired" || t.status === "None") continue;
       const base = baseOf(t.identifier);
       const m = meta.get(t.identifier) ?? meta.get(base);
+      const terms = await this.bound(base, t.asset, t.reviewRequestHash, t.reviewResponseHash, { keywords: m?.keywords.length ? m.keywords : defaultKeywords(base), article: m?.article ?? null });
       out.set(base, {
         identifier: base,
         displayName: m?.displayName ?? defaultName(base),
         assetClass: t.assetClass,
-        keywords: m?.keywords.length ? m.keywords : defaultKeywords(base),
-        article: m?.article ?? null,
+        keywords: terms.keywords,
+        article: terms.article,
         ticker: m?.ticker ?? tickerOf(base),
         live: true,
       });
     }
     for (const c of approved) {
       if (out.has(c.identifier)) continue;
+      const terms = await this.bound(c.identifier, c.ticker, c.reviewRequestHash, c.reviewResponseHash, { keywords: c.keywords, article: c.article });
       out.set(c.identifier, {
         identifier: c.identifier,
         displayName: c.displayName,
         assetClass: c.assetClass,
-        keywords: c.keywords,
-        article: c.article,
+        keywords: terms.keywords,
+        article: terms.article,
         ticker: c.ticker,
         live: false,
       });
@@ -335,7 +369,7 @@ export class Collector {
         const to = Math.floor(nowMs / 1000);
         try {
           const n = await elfa.client.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
-          await this.store.addMeasurement(t.identifier, "elfa", "mentions", n, MENTIONS_WINDOW_SEC, now);
+          await this.store.addMeasurement(t.identifier, "elfa", "mentions", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
           ok("elfa");
         } catch (e) {
           if (e instanceof PacedError) {
@@ -354,7 +388,8 @@ export class Collector {
         try {
           const { views, day } = await this.sources.wikipedia.latestPageviews(t.article!, nowMs);
           const ymd = day.toISOString().slice(0, 10);
-          await this.store.addMeasurement(t.identifier, "wikipedia", "pageviews", views, 86_400, now, { article: t.article!, project: this.sources.wikipedia.projectName, day: ymd });
+          const from = Date.parse(`${ymd}T00:00:00Z`) / 1000;
+          await this.store.addMeasurement(t.identifier, "wikipedia", "pageviews", views, 86_400, now, { article: t.article!, project: this.sources.wikipedia.projectName, day: ymd, from, to: from + 86_400 });
           ok("wikipedia");
         } catch (e) {
           fail("wikipedia", t, e);
@@ -368,7 +403,7 @@ export class Collector {
         report.notes.push("gdelt: resting after rate limiting");
         return;
       }
-      const searchable = (x: Tracked) => x.keywords.some((k) => !k.startsWith("$"));
+      const searchable = (x: Tracked) => gdeltQuery(x.keywords) !== null;
       const due = [
         ...stalest("gdelt", this.cfg.gdeltRefreshSec, (x) => x.live && searchable(x)),
         ...stalest("gdelt", this.cfg.gdeltCandidateRefreshSec ?? this.cfg.gdeltRefreshSec, (x) => !x.live && searchable(x)),
@@ -376,14 +411,16 @@ export class Collector {
       const deadline = Date.now() + (this.cfg.gdeltTickBudgetMs ?? DEFAULT_GDELT_TICK_BUDGET_MS);
       for (const t of due) {
         if (Date.now() > deadline) break;
+        // The window ends at the tick's time, which the reading records.
+        const to = Math.floor(nowMs / 1000);
         try {
-          const n = await this.sources.gdelt.articles(t.keywords);
+          const n = await this.sources.gdelt.articles(t.keywords, to);
           if (n === null) {
             this.gdeltEmptyAt.set(t.identifier, nowMs / 1000);
             report.notes.push(`gdelt: no timeline for ${t.identifier}`);
             continue;
           }
-          await this.store.addMeasurement(t.identifier, "gdelt", "articles", n, 86_400, now);
+          await this.store.addMeasurement(t.identifier, "gdelt", "articles", n, 86_400, new Date(to * 1000), windowRef(t.keywords, to));
           this.gdeltEmptyAt.delete(t.identifier);
           ok("gdelt");
         } catch (e) {
@@ -399,9 +436,10 @@ export class Collector {
       if (!this.sources.nansen || crypto.length === 0 || !crypto.some((t) => age(t, "nansen") >= this.cfg.nansenRefreshSec)) return;
       try {
         const flows = await this.sources.nansen.netflow();
+        const to = Math.floor(nowMs / 1000);
         for (const t of crypto) {
           // A ticker smart money did not trade has no flow: zero, not unknown.
-          await this.store.addMeasurement(t.identifier, "nansen", "netflow_usd", flows.get(t.ticker!) ?? 0, 86_400, now);
+          await this.store.addMeasurement(t.identifier, "nansen", "netflow_usd", flows.get(t.ticker!) ?? 0, 86_400, new Date(to * 1000), { from: to - 86_400, to, ticker: t.ticker!.toUpperCase() });
           ok("nansen");
         }
       } catch (e) {
@@ -422,7 +460,7 @@ export class Collector {
         const to = Math.floor(nowMs / 1000);
         try {
           const n = await bluesky.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
-          await this.store.addMeasurement(t.identifier, "bluesky", "posts", n, MENTIONS_WINDOW_SEC, now);
+          await this.store.addMeasurement(t.identifier, "bluesky", "posts", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
           ok("bluesky");
         } catch (e) {
           fail("bluesky", t, e);
@@ -441,9 +479,10 @@ export class Collector {
       }
       const due = stalest("hn", this.cfg.hnRefreshSec ?? DEFAULT_HN_REFRESH_SEC, (x) => hnTerms(x.keywords).length > 0);
       for (const t of due.slice(0, this.cfg.maxHnPerTick ?? 10)) {
+        const to = Math.floor(nowMs / 1000);
         try {
-          const n = await hn.mentions(t.keywords, Math.floor(nowMs / 1000) - MENTIONS_WINDOW_SEC);
-          await this.store.addMeasurement(t.identifier, "hn", "mentions", n, MENTIONS_WINDOW_SEC, now);
+          const n = await hn.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
+          await this.store.addMeasurement(t.identifier, "hn", "mentions", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
           ok("hn");
         } catch (e) {
           fail("hn", t, e);
