@@ -129,7 +129,9 @@ function SessionRow() {
  */
 function AllowanceRow() {
   const s = useAccount().session!;
-  const usage = useQuery({ queryKey: ["sponsor-usage", s.sessionKey], queryFn: () => sponsorUsage(s.sessionKey), refetchInterval: 60_000, staleTime: 30_000 });
+  // A session granted seconds ago counts under its own key until the indexer places it with its
+  // account: asked again every 10 seconds until then, every minute after.
+  const usage = useQuery({ queryKey: ["sponsor-usage", s.sessionKey], queryFn: () => sponsorUsage(s.sessionKey), refetchInterval: (q) => (q.state.data?.standing && !q.state.data.account ? 10_000 : 60_000), staleTime: 5_000 });
   const a = ALLOWANCE;
   const hint = `Tredio pays your fees and rent. A new account starts with ${a.start.perDay} transactions a day; each day you trade adds ${a.perActiveDay.perDay}, and every 100 USDC traded adds ${a.per100Usdc.perDay}, up to ${a.max.perDay.toLocaleString("en-US")} a day.`;
   const u = usage.data;
@@ -147,11 +149,16 @@ function AllowanceRow() {
             <Num value={u.limits.perDay} format={{ maximumFractionDigits: 0 }} testId="free-limit" />
             {" left today"}
           </span>
-          <span className="text-[12.5px] text-text-3">
-            {u.standing && u.standing.activeDays > 0
-              ? `${u.standing.activeDays} ${u.standing.activeDays === 1 ? "day" : "days"} with trades, ${compact(u.standing.volumeUsdc)} USDC traded`
-              : "Grows from your first trade"}
-          </span>
+          {/* Without a standing the sponsor applies flat terms per key, which do not grow. */}
+          {u.standing ? (
+            <span className="text-[12.5px] text-text-3">
+              {!u.account
+                ? "Joins your account's allowance in a few seconds"
+                : u.standing.activeDays > 0
+                  ? `${u.standing.activeDays} ${u.standing.activeDays === 1 ? "day" : "days"} with trades, ${compact(u.standing.volumeUsdc)} USDC traded`
+                  : "Grows from your first trade"}
+            </span>
+          ) : null}
         </span>
       )}
     </SettingRow>
