@@ -68,6 +68,30 @@ export default function OutcomeTicket({ trend, initialSide = "up" }: { trend: Tr
   );
 }
 
+/**
+ * Why the book did not rest an order (the program's `OrderSkipped` reasons in book.rs). What
+ * filled before the skip stays filled.
+ */
+export function skipMessage(reason: number, at: string, someFilled: boolean): string {
+  const rest = someFilled ? "What filled stands; the rest was not placed" : "Not placed";
+  switch (reason) {
+    case 1:
+      return `Not placed: at ${at} the order would have crossed the book, and post-only orders only rest. Nothing was spent.`;
+    case 2:
+      return `${rest}: the order reached its fill limit, and resting the rest at ${at} would cross the book.`;
+    case 3:
+      return `${rest}: an order rests only when it locks at least 0.10 USDC.`;
+    case 4:
+      return `${rest}: the book is full and ${at} is not better than its worst order.`;
+    case 5:
+      return `${rest}: every maker seat in this market is taken right now; try again shortly.`;
+    case 6:
+      return `${rest}: orders rest within 0.25 USDC of the attention-implied price, and ${at} is further away.`;
+    default:
+      return `${rest} at ${at}.`;
+  }
+}
+
 function SeriesBody({ trend, series: s, initialSide }: { trend: Trend; series: SeriesView; initialSide: Side }) {
   const account = useAccount();
   const position = useRef<HTMLElement>(null);
@@ -216,7 +240,8 @@ function Trade({ trend, series: s, book, up, down, initialSide, onFilled, onFina
     const r = await tx.run(
       async () => {
         const sent = await account.trade(placeOrder(s, { side, dir: mode, tick, size, tif: postOnly ? "postOnly" : "gtc" }));
-        if (eventsNamed(sent.events, "OrderSkipped").length > 0) throw new NotFilled(`Not placed: at ${at} the order would have crossed the book, and post-only orders only rest. Nothing was spent.`, sent.signature);
+        const skipped = eventsNamed(sent.events, "OrderSkipped")[0];
+        if (skipped) throw new NotFilled(skipMessage(skipped.reason, at, eventsNamed(sent.events, "Trade").length > 0), sent.signature);
         return sent;
       },
       { action: `${buy ? "Buy" : "Sell"} ${sideName} at ${at}`, done: `Limit ${buy ? "buy" : "sell"} placed: ${tokenAmount(size, DECIMALS)} ${sideName} at ${at}`, pending: confirmNote(account.kind, false) },
