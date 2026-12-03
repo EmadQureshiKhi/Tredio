@@ -1,7 +1,8 @@
-# Builds the enclave signer image for linux/amd64 and pushes it, tagged with the commit.
+# Builds the enclave signer image for linux/amd64 and pushes it, tagged with the commit, to the public
+# repository (anyone can pull it: docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>).
 #   gcloud builds submit --config deploy/enclave/cloudbuild.yaml --substitutions=_TAG=<commit> .
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ["build", "-f", "deploy/enclave/Dockerfile", "-t", "us-central1-docker.pkg.dev/$PROJECT_ID/tredio/enclave-signer:${_TAG}", "."]
+    args: ["build", "-f", "deploy/enclave/Dockerfile", "-t", "us-central1-docker.pkg.dev/$PROJECT_ID/tredio-public/enclave-signer:${_TAG}", "."]
 images:
-  - us-central1-docker.pkg.dev/$PROJECT_ID/tredio/enclave-signer:${_TAG}
+  - us-central1-docker.pkg.dev/$PROJECT_ID/tredio-public/enclave-signer:${_TAG}
