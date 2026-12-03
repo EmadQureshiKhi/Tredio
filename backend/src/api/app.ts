@@ -23,6 +23,7 @@ import { type MemoSender, readTransaction } from "../signals/chain";
 import { socialRoutes } from "../social/routes";
 import { parseServices, serviceDetails, status } from "../status";
 import { AccountKeys, ChainUnavailableError, issueUserToken, SIGNER_CHECK_TTL_MS, SignInError, userAuth } from "./user-auth";
+import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
 import { type AccountReader, isSolanaAddress } from "./solana-auth";
 import type { Config } from "../config";
@@ -232,7 +233,9 @@ export function createApp(d: AppDeps): Hono {
   // The Autopilot executor's key never signs in: it trades only through the sessions accounts grant it.
   const readAccount: AccountReader = (a) => d.chain.account(a);
   const executorKey = d.cfg.AUTOPILOT_SESSION_KEY;
-  const keys = new AccountKeys(readAccount, async (a, k) => k === executorKey || (await d.autopilot.store.isGrantKey(a, k)), SIGNER_CHECK_TTL_MS, now);
+  // Every signature that carries only a timestamp (sign-ins, admin requests, signed profiles) is accepted once.
+  const used = new UsedSignatures(d.store.sql, now);
+  const keys = new AccountKeys(readAccount, async (a, k) => k === executorKey || (await d.autopilot.store.isGrantKey(a, k)), used, SIGNER_CHECK_TTL_MS, now);
   const signedIn = userAuth(d.adminSessionSecret, (h) => d.store.isRevoked(h), keys, now);
   // Follows, enabling rules and identity links also need the owner's approval, not only a session.
   const owner: OwnerReader = async (a) => {
@@ -663,7 +666,7 @@ export function createApp(d: AppDeps): Hono {
   // Admin, signed by an allowlisted wallet.
   const admin = new Hono<{ Variables: { admin: string; token: string | null } }>();
   admin.use("*", (c, next) => (/^Bearer\s/i.test(c.req.header("authorization") ?? "") ? next() : adminSignedLimit(c, next)));
-  admin.use("*", adminAuth(d.cfg.ADMIN_WALLETS, d.adminSessionSecret, (h) => d.store.isRevoked(h), now));
+  admin.use("*", adminAuth(d.cfg.ADMIN_WALLETS, d.adminSessionSecret, (h) => d.store.isRevoked(h), used, now));
   // The oracle's newest reports and listings, each signature checked over the exact bytes.
   const oracleLog = d.oracleLog ?? new OracleLog(d.chain.rpc, d.chain.registry, () => d.chain.registryState());
   admin.get("/oracle", async (c) => {
@@ -965,12 +968,12 @@ export function createApp(d: AppDeps): Hono {
   app.route("/v1", autopilotRoutes(autopilotDeps));
   // How USDC reaches an account (the faucet's test USDC on devnet).
   app.route("/v1", depositRoutes({ deployment: d.cfg.deployment }));
-  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, now }));
+  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), used, activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, now }));
   // A signal's price is its attention perp's mark: the live trend's index.
   const signalMark = async (market: string) => (await d.chain.trends().catch(() => [])).find((t) => t.identifier === market && (t.status === "Active" || t.status === "Cooling"))?.index ?? null;
   app.route(
     "/v1",
-    signalsRoutes({ sql: d.store.sql, secret: signalsSecret, memo: d.memo ?? null, readTx: (sig) => readTransaction(d.chain.rpc, sig), signedIn, mark: signalMark, now }),
+    signalsRoutes({ sql: d.store.sql, secret: signalsSecret, memo: d.memo ?? null, readTx: (sig) => readTransaction(d.chain.rpc, sig), signedIn, used, mark: signalMark, now }),
   );
   app.route("/v1", ownerApprovalRoutes(approvals, signedIn, now));
   // Sign-up: the sponsor pays for a new account only with this API's ticket.

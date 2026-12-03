@@ -5,6 +5,7 @@ import { z } from "zod";
 import { issueSession, tokenHash, verifySession } from "../api/admin-auth";
 import type { OwnerApprovals } from "../api/owner-approval";
 import { isSolanaAddress, verifyMessageSignature } from "../api/solana-auth";
+import type { SignatureLedger } from "../api/used-signatures";
 import type { ChainReader } from "../chain";
 import type { Sql } from "../db";
 
@@ -14,7 +15,9 @@ import type { Sql } from "../db";
  * can tell which account it belongs to unless the identity signs a link and the account's owner
  * (its wallet or its passkey) approves it. Calls resolve from the registry's own checkpoints, so track records are
  * verifiable. The vault holds private data the device sealed with the passkey's vault key; the
- * server only ever sees ciphertext.
+ * server only ever sees ciphertext. Every signed body works once: sent again within its window (in
+ * whichever encoding), it is refused, so nobody can sign in with someone's vault sign-in or put
+ * back a profile they changed.
  */
 
 export const SIGNED_WINDOW_SEC = 300;
@@ -51,6 +54,8 @@ export interface SocialDeps {
   approvals: Pick<OwnerApprovals, "check">;
   sessionSecret: string;
   isRevoked: (tokenHash: string) => Promise<boolean>;
+  /** Where each accepted signature is spent (used-signatures.ts). */
+  used: SignatureLedger;
   /** Days each trading account traded on (the indexer's); without it no caller is ranked. */
   activeDays?: (accounts: string[]) => Promise<Map<string, number>>;
   now?: () => number;
@@ -109,6 +114,8 @@ export function socialRoutes(d: SocialDeps) {
     if (Math.abs(nowSec() - issuedAt) > SIGNED_WINDOW_SEC) return null;
     return verifyMessageSignature(identity, message, sig) ? identity : null;
   };
+  /** Spends a verified signature made at `issuedAt`: false when it was already used. */
+  const spend = (sig: string, issuedAt: number) => d.used.spend(sig, issuedAt + SIGNED_WINDOW_SEC);
   const ensureCaller = (address: string) => d.sql`INSERT INTO callers (address) VALUES (${address}) ON CONFLICT DO NOTHING`;
 
   // Calls.
@@ -121,6 +128,7 @@ export function socialRoutes(d: SocialDeps) {
     if (!trend || (trend.status !== "Active" && trend.status !== "Cooling")) return c.json({ error: "calls are made on live trends" }, 400);
     const today = await d.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM calls WHERE caller = ${caller} AND called_at > ${nowSec() - 86_400}`;
     if ((today[0]?.n ?? 0) >= MAX_CALLS_PER_DAY) return c.json({ error: `at most ${MAX_CALLS_PER_DAY} calls a day` }, 429);
+    if (!(await spend(b.data.signature, b.data.issuedAt))) return c.json({ error: "this call was already submitted" }, 409);
     await ensureCaller(caller);
     const calledAt = nowSec();
     const rows = await d.sql<{ id: string }[]>`
@@ -140,6 +148,7 @@ export function socialRoutes(d: SocialDeps) {
     if (!(await d.chain.trends()).some((t) => t.identifier === b.data.identifier)) return c.json({ error: "no such trend" }, 404);
     const recent = await d.sql<{ n: number }[]>`SELECT count(*)::int AS n FROM posts WHERE caller = ${caller} AND created_at > now() - interval '1 minute'`;
     if ((recent[0]?.n ?? 0) >= 5) return c.json({ error: "slow down" }, 429);
+    if (!(await spend(b.data.signature, b.data.issuedAt))) return c.json({ error: "this post was already submitted" }, 409);
     await ensureCaller(caller);
     const rows = await d.sql<{ id: string }[]>`
       INSERT INTO posts (caller, identifier, body, reply_to, call_id, signature) VALUES (${caller}, ${b.data.identifier}, ${b.data.body}, ${b.data.replyTo}, ${b.data.callId}, ${b.data.signature})
@@ -167,6 +176,8 @@ export function socialRoutes(d: SocialDeps) {
     if (!b.success) return c.json({ error: issues(b.error) }, 400);
     const caller = await signer(profileMessage(b.data), b.data.issuedAt, b.data.signature, b.data.caller);
     if (!caller) return c.json({ error: "bad or expired signature" }, 401);
+    // Sent again, an older signed profile would put back what its owner has since changed.
+    if (!(await spend(b.data.signature, b.data.issuedAt))) return c.json({ error: "this profile change was already applied; sign a new one" }, 409);
     try {
       await d.sql`
         INSERT INTO callers (address, handle, bio) VALUES (${caller}, ${b.data.handle}, ${b.data.bio || null})
@@ -260,6 +271,8 @@ export function socialRoutes(d: SocialDeps) {
     if (!b.success) return c.json({ error: issues(b.error) }, 400);
     const who = await signer(identitySignInMessage(b.data.identity, b.data.issuedAt), b.data.issuedAt, b.data.signature, b.data.identity);
     if (!who) return c.json({ error: "bad or expired signature" }, 401);
+    // 401, as for any refused sign-in: the app signs a new one and tries again.
+    if (!(await spend(b.data.signature, b.data.issuedAt))) return c.json({ error: "this sign-in was already used; sign a new one" }, 401);
     const expiresAt = nowSec() + 12 * 3600;
     return c.json({ token: issueSession(d.sessionSecret, who, expiresAt, "identity"), identity: who, expiresAt });
   });

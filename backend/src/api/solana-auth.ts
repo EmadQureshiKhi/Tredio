@@ -9,16 +9,21 @@ import { type Address, getAddressEncoder, isAddress } from "@solana/kit";
 
 export const isSolanaAddress = (a: string): a is Address => typeof a === "string" && isAddress(a);
 
+/** The 64 bytes of a signature given in base64 or base58, or null when it is neither. */
+export function signatureBytes(signature: string): Uint8Array | null {
+  try {
+    const sig = /^[A-Za-z0-9+/]{86}==$/.test(signature) ? Uint8Array.from(Buffer.from(signature, "base64")) : base58Decode(signature);
+    return sig.length === 64 ? sig : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Verifies `signature` (base64 or base58, 64 bytes) by `signer` (an address) over `message`. */
 export function verifyMessageSignature(signer: string, message: string, signature: string): boolean {
   if (!isSolanaAddress(signer)) return false;
-  let sig: Uint8Array;
-  try {
-    sig = /^[A-Za-z0-9+/]{86}==$/.test(signature) ? Uint8Array.from(Buffer.from(signature, "base64")) : base58Decode(signature);
-  } catch {
-    return false;
-  }
-  if (sig.length !== 64) return false;
+  const sig = signatureBytes(signature);
+  if (!sig) return false;
   try {
     return ed25519.verify(sig, new TextEncoder().encode(message), Uint8Array.from(getAddressEncoder().encode(signer)));
   } catch {

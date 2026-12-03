@@ -1,19 +1,23 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { getAddressDecoder, getAddressEncoder } from "@solana/kit";
+import { getAddressDecoder, getAddressEncoder, getBase58Decoder } from "@solana/kit";
 import { approvalMessage, ownerApprovalDigest, ownerRequests, pdas, solvePuzzle, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
 import { SignupPuzzle } from "../src/activation/puzzle";
 import { ActivationTickets, blockOf, TicketError } from "../src/activation/tickets";
 import { OwnerApprovals } from "../src/api/owner-approval";
 import type { AccountView } from "../src/api/solana-auth";
+import { Hono } from "hono";
+import { ADMIN_WINDOW_SEC, adminAuth, adminMessage } from "../src/api/admin-auth";
 import { verifyMessageSignature } from "../src/api/solana-auth";
-import { AccountKeys, SignInError, signInMessage } from "../src/api/user-auth";
+import { type SignatureLedger, signatureFingerprint, UsedSignatures } from "../src/api/used-signatures";
+import { AccountKeys, SIGN_IN_WINDOW_SEC, SignInError, signInMessage } from "../src/api/user-auth";
 import type { Sql } from "../src/db";
 import { testDb } from "./helpers";
 
 /**
- * Sign-in by an account's wallet or an active session key (read on chain), activation tickets the
- * program accepts, and owner approvals signed by the wallet, each with what is refused.
+ * Sign-in by an account's wallet or an active session key (read on chain), each signed sign-in and
+ * admin request working once, activation tickets the program accepts, and owner approvals signed by
+ * the wallet, each with what is refused.
  */
 
 const key = (seed: number) => {
@@ -29,13 +33,28 @@ const NOW = 1_794_000_000;
 const ACCOUNT = await pdas.walletAccount(WALLET.address);
 
 const view = (sessions: AccountView["sessions"] = []): AccountView => ({ kind: 0, wallet: WALLET.address, label: 0, usdc: 0n, sessions });
-const keysFor = (accounts: Record<string, AccountView>) =>
+/** The ledger in memory, as the Postgres one answers (by the signature's bytes), for tests with no database. */
+const memoryLedger = (): SignatureLedger => {
+  const spent = new Set<string>();
+  return {
+    spend: async (signature) => {
+      const f = signatureFingerprint(signature);
+      if (!f || spent.has(f)) return false;
+      spent.add(f);
+      return true;
+    },
+  };
+};
+const keysFor = (accounts: Record<string, AccountView>, used: SignatureLedger = memoryLedger()) =>
   new AccountKeys(
     async (a) => accounts[a] ?? null,
     async (_a, k) => k === EXECUTOR.address,
+    used,
     30_000,
     () => NOW * 1000,
   );
+/** The same signature in base58, which the API reads as well as base64. */
+const base58 = (b64: string) => getBase58Decoder().decode(Buffer.from(b64, "base64"));
 const signIn = (signer: ReturnType<typeof key>, issuedAt = NOW, account: string = ACCOUNT) => ({ account, signer: signer.address, issuedAt, signature: signer.sign(signInMessage(account, signer.address, issuedAt)) });
 
 describe("sign-in", () => {
@@ -72,6 +91,21 @@ describe("sign-in", () => {
     expect(verifyMessageSignature(WALLET.address, message, b58)).toBe(true);
     expect(verifyMessageSignature(WALLET.address.toLowerCase(), message, WALLET.sign(message))).toBe(false);
   });
+
+  test("a signed sign-in works once: sent again, or in base58, it is refused; one refused for another reason is not spent", async () => {
+    const used = memoryLedger();
+    const keys = keysFor(accounts, used);
+    const body = signIn(SESSION);
+    expect((await keys.verify(body, NOW)).signer).toBe(SESSION.address);
+    await expect(keys.verify(body, NOW)).rejects.toThrow("this sign-in was already used");
+    await expect(keys.verify({ ...body, signature: base58(body.signature) }, NOW)).rejects.toThrow("this sign-in was already used");
+    // A key the account does not hold yet (its session not on chain): refused, and its signature not spent, so it may be sent again.
+    const pending = signIn(STRANGER);
+    const later = keysFor({ [ACCOUNT]: view([{ key: STRANGER.address, expires: NOW + 3600, dailyCap: 1n, allowed: 4 }]) }, used);
+    await expect(keys.verify(pending, NOW)).rejects.toThrow(/not this account's wallet/);
+    expect((await later.verify(pending, NOW)).signer).toBe(STRANGER.address);
+    await expect(later.verify(pending, NOW)).rejects.toThrow("this sign-in was already used");
+  });
 });
 
 describe("database-backed", () => {
@@ -83,7 +117,7 @@ describe("database-backed", () => {
     await sql.end();
   });
   beforeEach(async () => {
-    await sql`TRUNCATE activation_tickets, owner_approvals`;
+    await sql`TRUNCATE activation_tickets, owner_approvals, used_signatures`;
   });
 
   const TICKET_SEED = new Uint8Array(32).fill(40);
@@ -175,5 +209,51 @@ describe("database-backed", () => {
     expect(await approvals.check(ACCOUNT, ownerRequests.follow(EXECUTOR.address, {}), signedBy(WALLET))).toMatchObject({ status: 403 });
     expect(await approvals.check(ACCOUNT, request, signedBy(WALLET))).toBeNull();
     expect(await approvals.check(ACCOUNT, request, signedBy(WALLET))).toMatchObject({ status: 403, body: { error: "this approval is no longer valid; try again" } });
+  });
+
+  test("signatures are spent in Postgres by their bytes, once, until their window passes", async () => {
+    let now = NOW;
+    const used = new UsedSignatures(sql, () => now * 1000);
+    const sig = WALLET.sign("one");
+    expect(await used.spend(sig, NOW + SIGN_IN_WINDOW_SEC)).toBe(true);
+    expect(await used.spend(sig, NOW + SIGN_IN_WINDOW_SEC)).toBe(false);
+    expect(await used.spend(base58(sig), NOW + SIGN_IN_WINDOW_SEC)).toBe(false);
+    // Requests racing with one signature: exactly one spends it.
+    const raced = WALLET.sign("two");
+    const results = await Promise.all(Array.from({ length: 8 }, () => used.spend(raced, NOW + SIGN_IN_WINDOW_SEC)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    // Kept while the window lasts, dropped once it has passed.
+    expect(await used.prune(NOW + SIGN_IN_WINDOW_SEC)).toBe(0);
+    now = NOW + SIGN_IN_WINDOW_SEC + 1;
+    expect(await used.prune()).toBe(2);
+    expect((await sql`SELECT count(*)::int AS n FROM used_signatures`)[0]!.n).toBe(0);
+  });
+
+  test("a sign-in replayed against the API's ledger is refused, after a restart too", async () => {
+    const accounts = { [ACCOUNT]: view([{ key: SESSION.address, expires: NOW + 3600, dailyCap: 1n, allowed: 4 }]) };
+    const body = signIn(SESSION);
+    expect((await keysFor(accounts, new UsedSignatures(sql, () => NOW * 1000)).verify(body, NOW)).signer).toBe(SESSION.address);
+    // Another process, or the API after a restart: the same ledger.
+    await expect(keysFor(accounts, new UsedSignatures(sql, () => NOW * 1000)).verify(body, NOW + 60)).rejects.toThrow("this sign-in was already used");
+  });
+
+  test("a signed admin request works once, whichever process sees it", async () => {
+    const app = () =>
+      new Hono<{ Variables: { admin: string; token: string | null } }>()
+        .use("*", adminAuth([WALLET.address], "s".repeat(64), async () => false, new UsedSignatures(sql, () => NOW * 1000), () => NOW * 1000))
+        .post("/v1/admin/session", (c) => c.json({ admin: c.get("admin") }));
+    const body = "{}";
+    const nonce = "n".repeat(24);
+    const signature = WALLET.sign(adminMessage("POST", "/v1/admin/session", NOW, nonce, body));
+    const send = (a: ReturnType<typeof app>, sig = signature) =>
+      a.request("http://api.test/v1/admin/session", { method: "POST", headers: { "content-type": "application/json", "x-tredio-account": WALLET.address, "x-tredio-timestamp": String(NOW), "x-tredio-nonce": nonce, "x-tredio-signature": sig }, body });
+    expect((await send(app())).status).toBe(200);
+    const replay = await send(app());
+    expect(replay.status).toBe(401);
+    expect(await replay.json()).toEqual({ error: "signature already used" });
+    // A signature by another key is refused before anything is spent; the accepted one is kept for its window.
+    const forged = await send(app(), STRANGER.sign(adminMessage("POST", "/v1/admin/session", NOW, nonce, body)));
+    expect(await forged.json()).toEqual({ error: "bad signature" });
+    expect((await sql`SELECT expires_at::int AS e FROM used_signatures`).map((r) => r.e)).toEqual([NOW + ADMIN_WINDOW_SEC]);
   });
 });

@@ -1,14 +1,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { isSolanaAddress, verifyMessageSignature } from "./solana-auth";
+import type { SignatureLedger } from "./used-signatures";
 
 const isAccount = (a: string) => isSolanaAddress(a);
 
 /**
  * Admin requests are signed by an allowlisted Solana wallet (`signMessage` from any wallet); the
  * address is the key, so no chain read is needed. The signed message binds the method, path, body
- * and a timestamp, and a signature is accepted once, so a captured request cannot be replayed or
- * altered.
+ * and a timestamp, and a signature is accepted once (spent in Postgres, so across restarts and every
+ * process of the API: used-signatures.ts), so a captured request cannot be replayed or altered.
  *
  * Signing every click would mean a wallet prompt per action, so a signed `POST /v1/admin/session`
  * returns a session token (HMAC over the address and expiry) that later requests send as a bearer
@@ -84,9 +85,10 @@ export function adminAuth(
   allowlist: readonly string[],
   sessionSecret: string,
   isRevoked: IsRevoked,
+  /** Where each accepted request's signature is spent. */
+  used: SignatureLedger,
   now: () => number = Date.now,
 ): MiddlewareHandler<{ Variables: { admin: string; token: string | null } }> {
-  const used = new Map<string, number>();
   return async (c, next) => {
     const deny = (reason: string) => c.json({ error: reason }, 401);
     const nowSec = Math.floor(now() / 1000);
@@ -107,13 +109,11 @@ export function adminAuth(
     if (!NONCE_RE.test(nonce)) return deny("missing nonce");
     if (!Number.isInteger(ts) || Math.abs(nowSec - ts) > ADMIN_WINDOW_SEC) return deny("signature expired; check the clock");
     if (!/^[A-Za-z0-9+/]{86}==$/.test(signature)) return deny("missing signature");
-    for (const [sig, at] of used) if (at < nowSec - 2 * ADMIN_WINDOW_SEC) used.delete(sig);
-    if (used.has(signature)) return deny("signature already used");
     const body = c.req.method === "GET" || c.req.method === "HEAD" ? "" : await c.req.raw.clone().text();
     const url = new URL(c.req.url);
     const message = adminMessage(c.req.method, `${url.pathname}${url.search}`, ts, nonce, body);
     if (!verifyMessageSignature(account, message, signature)) return deny("bad signature");
-    used.set(signature, nowSec);
+    if (!(await used.spend(signature, ts + ADMIN_WINDOW_SEC))) return deny("signature already used");
     c.set("admin", account);
     c.set("token", null);
     await next();

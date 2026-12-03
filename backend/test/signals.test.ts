@@ -4,6 +4,7 @@ import { type Address, getAddressDecoder } from "@solana/kit";
 import { tredio } from "@tredio/sdk";
 import { channelMessage, epochOf, openSignal, signalCommitment, signalMessage } from "@tredio/autopilot";
 import { Hono, type MiddlewareHandler } from "hono";
+import { UsedSignatures } from "../src/api/used-signatures";
 import type { Sql } from "../src/db";
 import { moderationRoutes } from "../src/social/moderation";
 import { accessMemo, COMMIT_MEMO_PREFIX, readLogs, type TxFacts } from "../src/signals/chain";
@@ -58,7 +59,7 @@ const signedIn: MiddlewareHandler<{ Variables: { user: string; token: string } }
   await next();
 };
 const MARKET = "crypto:btc";
-const app = () => signalsRoutes({ sql, secret: SECRET, memo, readTx: async (sig) => txs.get(sig) ?? null, signedIn, mark: async (m) => (m === MARKET ? 76 : null), now: () => now * 1000 });
+const app = () => signalsRoutes({ sql, secret: SECRET, memo, readTx: async (sig) => txs.get(sig) ?? null, signedIn, used: new UsedSignatures(sql, () => now * 1000), mark: async (m) => (m === MARKET ? 76 : null), now: () => now * 1000 });
 const call = async <T>(method: string, path: string, body?: unknown, user?: string) => {
   const res = await app().request(path, { method, headers: { "content-type": "application/json", ...(user ? { "x-user": user } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as T };
@@ -91,7 +92,7 @@ afterAll(async () => {
   await sql.end();
 });
 beforeEach(async () => {
-  await sql`TRUNCATE moderation_log, signal_access, signals, signal_channels, follows, callers RESTART IDENTITY CASCADE`;
+  await sql`TRUNCATE moderation_log, signal_access, signals, signal_channels, follows, callers, used_signatures RESTART IDENTITY CASCADE`;
   await sql`INSERT INTO callers (address, handle, linked_account) VALUES (${IDENTITY}, 'chartist', ${LEADER_ACCOUNT})`;
   txs = new Map();
   memos = [];
@@ -111,6 +112,18 @@ describe("channels", () => {
     expect(ok.body.channel).toMatchObject({ leader: IDENTITY, account: LEADER_ACCOUNT, handle: "chartist", price_usdc: "5000000", reveal_delay_sec: 3600 });
     const list = await call<{ channels: Array<{ leaderId: string; signals: number }> }>("GET", "/signals/channels");
     expect(list.body.channels).toEqual([expect.objectContaining({ leaderId: `signals:${IDENTITY}`, signals: 0 })]);
+  });
+
+  test("a signed channel works once, so an older price cannot be sent again over a newer one", async () => {
+    const signed = (priceUsdc: string, issuedAt: number) => {
+      const body = { priceUsdc, periodDays: 30, revealDelaySec: 3600, issuedAt };
+      return { caller: IDENTITY, ...body, signature: sign(channelMessage(body)) };
+    };
+    const older = signed("5000000", now - 10);
+    expect((await call("PUT", "/signals/channel", older)).status).toBe(200);
+    expect((await call("PUT", "/signals/channel", signed("9000000", now))).status).toBe(200);
+    expect(await call("PUT", "/signals/channel", older)).toEqual({ status: 409, body: { error: "this channel change was already applied; sign a new one" } });
+    expect((await call<{ channels: Array<{ price_usdc: string }> }>("GET", "/signals/channels")).body.channels[0]?.price_usdc).toBe("9000000");
   });
 });
 

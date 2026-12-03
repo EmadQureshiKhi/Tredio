@@ -2,6 +2,7 @@ import { channelMessage, epochOf, openSignal, sealSignal, type Signal, signalCom
 import { Hono, type MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { isSolanaAddress, verifyMessageSignature } from "../api/solana-auth";
+import type { SignatureLedger } from "../api/used-signatures";
 import { identityOfLeader, signalInputSchema, signalLeader } from "../autopilot/rules";
 import type { Sql } from "../db";
 import { accessMemo, COMMIT_MEMO_PREFIX, type MemoSender, type TxFacts } from "./chain";
@@ -50,6 +51,8 @@ export interface SignalsDeps {
   /** Reads a purchase transaction back. */
   readTx: (signature: string) => Promise<TxFacts | null>;
   signedIn: MiddlewareHandler<{ Variables: { user: string; token: string } }>;
+  /** Where each accepted channel signature is spent, so a signed channel cannot be sent again to put back an older price. */
+  used: SignatureLedger;
   /** The attention perp's mark (the trend's index now), stamped on each signal as the price copies are held to. */
   mark: (market: string) => Promise<number | null>;
   now?: () => number;
@@ -133,6 +136,7 @@ export function signalsRoutes(d: SignalsDeps) {
     const linked = await d.sql<{ linked_account: string | null }[]>`SELECT linked_account FROM callers WHERE address = ${b.data.caller}`;
     if (!linked[0]?.linked_account) return c.json({ error: "link this identity to your account first: signals are paid to it and committed from it" }, 409);
     if (BigInt(b.data.priceUsdc) <= 0n) return c.json({ error: "the price must be above zero" }, 400);
+    if (!(await d.used.spend(b.data.signature, b.data.issuedAt + SIGNED_WINDOW_SEC))) return c.json({ error: "this channel change was already applied; sign a new one" }, 409);
     await d.sql`
       INSERT INTO signal_channels (leader, price_usdc, period_days, reveal_delay_sec) VALUES (${b.data.caller}, ${b.data.priceUsdc}, ${b.data.periodDays}, ${b.data.revealDelaySec})
       ON CONFLICT (leader) DO UPDATE SET price_usdc = EXCLUDED.price_usdc, period_days = EXCLUDED.period_days, reveal_delay_sec = EXCLUDED.reveal_delay_sec, updated_at = now()`;

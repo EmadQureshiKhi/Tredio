@@ -1,18 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { getAddressDecoder } from "@solana/kit";
+import { getAddressDecoder, getBase58Decoder } from "@solana/kit";
 import { Hono } from "hono";
 import type { ChainReader, ChainTrend } from "../src/chain";
 import type { Sql } from "../src/db";
 import { moderationRoutes } from "../src/social/moderation";
-import { callMessage, resolveCalls, socialRoutes, wilson } from "../src/social/routes";
+import { UsedSignatures } from "../src/api/used-signatures";
+import { callMessage, identitySignInMessage, profileMessage, resolveCalls, socialRoutes, wilson } from "../src/social/routes";
 import { testDb } from "./helpers";
 
 /**
  * The social layer on Postgres: calls resolve from the registry's checkpoints after their window,
  * callers rank by the Wilson lower bound of their hit rate, a profile's record counts every call
  * (as the leaderboard does), one call is found by its id however old it is, and moderation hides
- * and restores calls and posts in every public view.
+ * and restores calls and posts in every public view; every signed body works once.
  */
 
 const NOW = 1_790_000_000;
@@ -51,11 +52,11 @@ afterAll(async () => {
   await sql.end();
 });
 beforeEach(async () => {
-  await sql`TRUNCATE moderation_log, index_points, posts, calls, callers RESTART IDENTITY CASCADE`;
+  await sql`TRUNCATE moderation_log, index_points, posts, calls, callers, used_signatures RESTART IDENTITY CASCADE`;
   trends = [trend("topic:openai"), trend("topic:world-cup")];
 });
 
-const app = () => socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, now: () => NOW * 1000 });
+const app = () => socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, used: new UsedSignatures(sql, () => NOW * 1000), now: () => NOW * 1000 });
 /** The moderation routes as an admin reaches them, signed in. */
 const admin = () =>
   new Hono<{ Variables: { admin: string } }>()
@@ -186,7 +187,7 @@ describe("leaderboard", () => {
     await sql`UPDATE callers SET linked_account = ${TRADER} WHERE address = ${BOB}`;
     await sql`UPDATE callers SET linked_account = ${NEWCOMER} WHERE address = ${CAROL}`;
     const days = async (accounts: string[]) => new Map(accounts.map((a) => [a, a === TRADER ? 5 : 1]));
-    const ranked = socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, activeDays: days, now: () => NOW * 1000 });
+    const ranked = socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, used: new UsedSignatures(sql, () => NOW * 1000), activeDays: days, now: () => NOW * 1000 });
     const { body } = await get<{ callers: Array<{ address: string; ranked: boolean; needs: unknown[] }> }>(ranked, "/callers/leaderboard");
     expect(body.callers.map((c) => [c.address, c.ranked])).toEqual([
       [BOB, true],
@@ -233,6 +234,47 @@ describe("one call by id", () => {
     expect(made.status).toBe(201);
     const { body } = await get<{ call: Record<string, unknown> }>(app(), `/calls/${made.body.call.id}`);
     expect(body.call).toMatchObject({ id: made.body.call.id, caller, identifier: "topic:world-cup", direction: "down", horizon_sec: 604_800, note: "fading after the final", opening_index: 50, called_at: NOW, outcome: "open" });
+  });
+});
+
+describe("signed bodies work once", () => {
+  const seed = new Uint8Array(32).fill(77);
+  const identity = getAddressDecoder().decode(ed25519.getPublicKey(seed));
+  const sign = (m: string) => Buffer.from(ed25519.sign(new TextEncoder().encode(m), seed)).toString("base64");
+  const base58 = (b64: string) => getBase58Decoder().decode(Buffer.from(b64, "base64"));
+  const put = async <T>(path: string, body: unknown) => {
+    const res = await app().request(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: (await res.json()) as T };
+  };
+
+  test("a vault sign-in gives one token: sent again, in either encoding, it is refused as a sign-in is", async () => {
+    const body = { identity, issuedAt: NOW, signature: sign(identitySignInMessage(identity, NOW)) };
+    const first = await post<{ token: string; identity: string }>(app(), "/identity/session", body);
+    expect(first.status).toBe(200);
+    expect(first.body.identity).toBe(identity);
+    for (const signature of [body.signature, base58(body.signature)]) {
+      const again = await post<{ error: string }>(app(), "/identity/session", { ...body, signature });
+      expect(again).toEqual({ status: 401, body: { error: "this sign-in was already used; sign a new one" } });
+    }
+    // A new signature a second later signs in again.
+    expect((await post(app(), "/identity/session", { identity, issuedAt: NOW + 1, signature: sign(identitySignInMessage(identity, NOW + 1)) })).status).toBe(200);
+  });
+
+  test("an older signed profile cannot be sent again to put back what its owner changed", async () => {
+    const profile = (handle: string, issuedAt: number) => ({ caller: identity, handle, bio: "", issuedAt, signature: sign(profileMessage({ handle, bio: "", issuedAt })) });
+    const older = profile("first_name", NOW - 10);
+    expect((await put("/callers/me", older)).status).toBe(200);
+    expect((await put("/callers/me", profile("second_name", NOW))).status).toBe(200);
+    expect(await put("/callers/me", older)).toEqual({ status: 409, body: { error: "this profile change was already applied; sign a new one" } });
+    expect((await get<{ caller: { handle: string } }>(app(), `/callers/${identity}`)).body.caller.handle).toBe("second_name");
+  });
+
+  test("a call sent again in base58 is the same call, not a second one", async () => {
+    const call = { identifier: "topic:openai", direction: "up" as const, horizonSec: 86_400, note: "", issuedAt: NOW };
+    const signature = sign(callMessage(call));
+    expect((await post(app(), "/calls", { caller: identity, ...call, signature })).status).toBe(201);
+    expect(await post(app(), "/calls", { caller: identity, ...call, signature: base58(signature) })).toEqual({ status: 409, body: { error: "this call was already submitted" } });
+    expect((await sql`SELECT count(*)::int AS n FROM calls`)[0]!.n).toBe(1);
   });
 });
 

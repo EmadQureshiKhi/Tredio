@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { type IsRevoked, issueSession, readSession, tokenHash } from "./admin-auth";
 import { type AccountReader, isSolanaAddress, verifyMessageSignature } from "./solana-auth";
+import type { SignatureLedger } from "./used-signatures";
 
 /**
  * App sign-in. A Tredio account is a trading account on Solana, owned by a wallet or by a passkey.
@@ -8,7 +9,8 @@ import { type AccountReader, isSolanaAddress, verifyMessageSignature } from "./s
  * unexpired session keys, both read from the account on chain, so signing in needs no wallet
  * prompt once a session exists. The answer is a bearer token naming the key that signed, never
  * longer-lived than that session, and every request checks again (cached briefly) that the key is
- * still active, so revoking the session on chain ends the token too.
+ * still active, so revoking the session on chain ends the token too. A signed sign-in works once:
+ * sent again within its window, it is refused (used-signatures.ts).
  */
 
 export const SIGN_IN_WINDOW_SEC = 300;
@@ -41,6 +43,8 @@ export class AccountKeys {
     private readonly read: AccountReader,
     /** True for session keys the account granted Autopilot: they belong to the executor. */
     private readonly isGrantKey: (account: string, key: string) => Promise<boolean>,
+    /** Where each accepted sign-in's signature is spent, so it cannot sign in twice. */
+    private readonly used: SignatureLedger,
     private readonly ttlMs = SIGNER_CHECK_TTL_MS,
     private readonly now: () => number = Date.now,
   ) {}
@@ -55,9 +59,9 @@ export class AccountKeys {
   }
 
   /**
-   * Checks a sign-in (or any `message` the key signed). Returns the account, the signer and when a
-   * token for them must expire. Throws SignInError, or ChainUnavailableError when the chain cannot
-   * be read.
+   * Checks a sign-in (or any `message` the key signed), then spends its signature. Returns the
+   * account, the signer and when a token for them must expire. Throws SignInError (a replayed
+   * signature included), or ChainUnavailableError when the chain cannot be read.
    */
   async verify(body: { account: string; signer: string; issuedAt: number; signature: string }, nowSec: number, message?: string): Promise<{ account: string; signer: string; expiresAt: number }> {
     const { account, signer } = body;
@@ -67,6 +71,8 @@ export class AccountKeys {
     if (await this.isGrantKey(account, signer)) throw new SignInError("Autopilot's session key cannot sign in");
     const until = await this.activeUntil(account, signer, nowSec);
     if (until <= nowSec) throw new SignInError("the key is not this account's wallet or an active session key");
+    // Spent last, once everything else holds: a sign-in refused for another reason can be sent again.
+    if (!(await this.used.spend(body.signature, body.issuedAt + SIGN_IN_WINDOW_SEC))) throw new SignInError("this sign-in was already used; sign a new one");
     this.remember(account, signer, until);
     return { account, signer, expiresAt: Math.min(nowSec + USER_SESSION_SEC, until) };
   }

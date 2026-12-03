@@ -11,6 +11,7 @@ The [root README](../README.md) explains the project as a whole.
 - Trends come from the registry account (its 64 slots, each with a ring of the last 96 checkpoints) and each trend's own account; the history job mirrors the checkpoints into Postgres.
 - Account history, leaderboards and trend statistics come from the indexer's Postgres schema (`INDEXER_DATABASE_URL`, `INDEXER_SCHEMA`); they leave out the team's house and bot accounts (`label` 1 and 2), and every account answer carries its label.
 - Sign-in: the account's wallet or one of its unexpired session keys signs a short message; the key is read on the account and checked again on every request.
+  A signature that carries only a timestamp (an app or vault sign-in, an admin request, a signed profile, call, post or signals channel) works once: its hash stays in `used_signatures` until its window has passed, and the same signature sent again, in base64 or base58, is refused.
 - Owner approvals (following, enabling a rule, linking a caller identity) need a fresh wallet signature or passkey assertion over the approval's digest.
 - The AI review uses any OpenAI-compatible chat-completions endpoint (`AI_API_BASE`, `AI_API_KEY`, `AI_MODELS`); the exact request and response bodies are stored, a listing records their SHA-256 on chain, and `GET /v1/reviews/<hash>` serves them so anyone can hash and compare.
   Without a key the radar still proposes candidates, which wait for a reviewer without an AI review.
