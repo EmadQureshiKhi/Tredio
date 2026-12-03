@@ -8,8 +8,9 @@
  * It finds the oracle's report and listing transactions (every transaction the newest report's fee
  * payer sent, then the registry's own history around any checkpoint those do not explain), verifies every Ed25519 signature over the exact bytes the
  * registry received, and checks that:
- * - each report and listing carries a threshold of distinct members of the registry's signer set,
- *   and names this registry;
+ * - each report and listing carries a threshold of distinct members of the signer set in force at
+ *   its slot, and names this registry (the admin's set_signers transactions are replayed, so a
+ *   report from before a change is judged by the set it was sent to);
  * - run ids only increase, and each report's observation time is not after the block it landed in
  *   (beyond the registry's allowed skew);
  * - every checkpoint the registry keeps for a live trend comes from one of the reports found.
@@ -19,11 +20,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Signature } from "@solana/kit";
-import { type CheckedTx, checkTransaction, createRpc, Identifiers, keysFrom, readRegistry, signaturesOf } from "@tredio/sdk";
+import { type CheckedTx, checkTransaction, createRpc, Identifiers, keysFrom, meetsThreshold, readRegistry, type SignerSetChange, signaturesOf, signerChangeIn, tredio } from "@tredio/sdk";
 
 const ROOT = join(import.meta.dir, "..");
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
-const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { accounts: { registry: Address } };
+const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { accounts: { registry: Address; config: Address } };
 const arg = (name: string) => {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -48,6 +49,44 @@ async function checkAll(signatures: Signature[]): Promise<CheckedTx[]> {
   }
   return found;
 }
+
+// 0. The signer sets in force over the window. Only the admin (read from the program's config) changes
+// them, so every change is a transaction both the admin and the registry appear in: walk the registry's
+// history back through the window, fetch only the transactions the admin also signed, and if the set
+// changed inside the window, keep walking back to the change that was in force when the window opened.
+const admin = (await tredio.fetchConfig(rpc, D.accounts.config)).data.admin;
+const adminSigs = new Set<string>();
+const adminPages = signaturesOf(rpc, admin, 500_000);
+let adminReached = Number.POSITIVE_INFINITY;
+async function adminBack(to: number) {
+  while (adminReached >= to) {
+    const n = await adminPages.next();
+    if (n.done) {
+      adminReached = Number.NEGATIVE_INFINITY;
+      return;
+    }
+    if (!n.value.err) adminSigs.add(n.value.signature);
+    if (n.value.blockTime !== null) adminReached = Number(n.value.blockTime);
+  }
+}
+const changes: SignerSetChange[] = [];
+for await (const s of signaturesOf(rpc, registry, 500_000)) {
+  const t = s.blockTime === null ? now : Number(s.blockTime);
+  if (t < since && (changes.length === 0 || changes.some((c) => (c.blockTime ?? now) < since))) break;
+  await adminBack(t);
+  if (s.err || !adminSigs.has(s.signature)) continue;
+  const c = await signerChangeIn(rpc, s.signature, registry);
+  if (c) changes.push(c);
+}
+changes.sort((a, b) => (a.slot < b.slot ? -1 : a.slot > b.slot ? 1 : 0));
+/** The sets a transaction at `slot` may have been checked against: the one in force before it, and any installed in that same slot. */
+function setsAt(slot: bigint): Array<{ signers: readonly string[]; threshold: number }> {
+  if (changes.length === 0) return [{ signers: reg.signers, threshold: reg.threshold }];
+  const before = changes.filter((c) => c.slot < slot).at(-1);
+  return [...(before ? [before] : []), ...changes.filter((c) => c.slot === slot)];
+}
+const judged = (t: CheckedTx) => setsAt(t.slot).some((set) => meetsThreshold(t, set.signers, set.threshold));
+const inForce = (t: CheckedTx) => setsAt(t.slot).map((set) => `${set.threshold} of ${set.signers.length}`).join(" or ") || "no known set";
 
 // 1. The newest report names who pays for reports; trades also read the registry, so look a few pages back.
 let submitter: Address | null = null;
@@ -100,7 +139,7 @@ const reports = txs.filter((t) => t.payload.kind === "report");
 const listings = txs.filter((t) => t.payload.kind === "listing");
 
 const failures: string[] = [];
-for (const t of txs) if (!t.ok) failures.push(`${t.signature}: ${t.payload.signers.length} valid member signatures (threshold ${reg.threshold}), ${t.payload.invalid} invalid`);
+for (const t of txs) if (!judged(t)) failures.push(`${t.signature}: ${t.payload.signers.length} valid signatures, not a threshold of the set in force (${inForce(t)}), ${t.payload.invalid} invalid`);
 let last = -1n;
 for (const r of reports) {
   const run = r.report!.runId;
@@ -116,18 +155,21 @@ failures.push(...unexplained.map((u) => `${u} matches no report found`));
 
 const signerCounts = new Map<string, number>();
 for (const t of txs) for (const s of t.payload.signers) signerCounts.set(s, (signerCounts.get(s) ?? 0) + 1);
+const windowChanges = changes.filter((c) => (c.blockTime ?? now) >= since);
+const everyMember = [...new Set([...changes.flatMap((c) => c.signers), ...reg.signers])];
 const summary = {
   cluster: CLUSTER,
   registry,
   window: { from: new Date(since * 1000).toISOString(), to: new Date(now * 1000).toISOString() },
   signerSet: reg.signers,
   threshold: reg.threshold,
+  signerSetChanges: windowChanges.map((c) => ({ signature: c.signature, at: c.blockTime === null ? null : new Date(c.blockTime * 1000).toISOString(), signers: c.signers, threshold: c.threshold })),
   submitters: [...new Set(txs.map((t) => t.feePayer))],
   reports: reports.length,
   listings: listings.length,
   updates: reports.reduce((a, r) => a + r.report!.updates.length, 0),
   checkpointsMatched: covered,
-  signedBy: Object.fromEntries(reg.signers.map((s) => [s, signerCounts.get(s) ?? 0])),
+  signedBy: Object.fromEntries(everyMember.map((s) => [s, signerCounts.get(s) ?? 0])),
   failures,
   firstReport: reports[0]?.signature ?? null,
   lastReport: reports.at(-1)?.signature ?? null,
@@ -135,7 +177,8 @@ const summary = {
 if (out) writeFileSync(out, `${JSON.stringify(summary, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
 console.log(`Audit of the attention index on ${CLUSTER}, ${summary.window.from} to ${summary.window.to}`);
 console.log(`  ${reports.length} reports (${summary.updates} index updates) and ${listings.length} listings, paid by ${summary.submitters.join(", ")}`);
-console.log(`  signer set ${reg.threshold} of ${reg.signers.length}; signatures per signer: ${reg.signers.map((s) => `${s.slice(0, 6)} ${signerCounts.get(s) ?? 0}`).join(", ")}`);
+console.log(`  signer set ${reg.threshold} of ${reg.signers.length}; signatures per signer: ${everyMember.map((s) => `${s.slice(0, 6)} ${signerCounts.get(s) ?? 0}`).join(", ")}`);
+for (const c of windowChanges) console.log(`  signer set changed to ${c.threshold} of ${c.signers.length} at ${c.blockTime === null ? `slot ${c.slot}` : new Date(c.blockTime * 1000).toISOString()} (${c.signature.slice(0, 20)}...); earlier reports are judged by the set before it`);
 console.log(`  ${covered} registry checkpoints in the window, each from a verified report`);
 for (const f of failures.slice(0, 20)) console.log(`  FAIL  ${f}`);
 console.log(failures.length ? `audit: ${failures.length} problem(s)` : "audit: every report and listing verifies");

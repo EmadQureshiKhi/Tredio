@@ -4,13 +4,15 @@
 // program checked, with nothing but public data.
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { type Address, getAddressDecoder, getAddressEncoder, getBase58Encoder, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
-import { LIST_TREND_DISCRIMINATOR, SUBMIT_REPORT_DISCRIMINATOR } from "./generated/tredio/instructions";
+import { getInitRegistryInstructionDataDecoder, getSetSignersInstructionDataDecoder, INIT_REGISTRY_DISCRIMINATOR, LIST_TREND_DISCRIMINATOR, SET_SIGNERS_DISCRIMINATOR, SUBMIT_REPORT_DISCRIMINATOR } from "./generated/tredio/instructions";
 import { TREDIO_PROGRAM_ADDRESS } from "./generated/tredio/programs";
 
 import { ED25519_PROGRAM, SIGNED_OFFSET } from "./signed";
 const addrDec = getAddressDecoder();
 const addrEnc = getAddressEncoder();
 const te = new TextEncoder();
+
+const is = (data: Uint8Array, disc: { readonly [i: number]: number; readonly length: number }) => Array.from({ length: disc.length }, (_, i) => disc[i]).every((x, i) => data[i] === x);
 
 export interface ReportUpdate {
   slot: number;
@@ -59,7 +61,6 @@ export interface SignedPayload {
  * transaction's instructions in order, each with its program and raw data.
  */
 export function signedPayloadOf(instructions: Array<{ program: string; data: Uint8Array }>, program: Address = TREDIO_PROGRAM_ADDRESS): SignedPayload | null {
-  const is = (data: Uint8Array, disc: { readonly [i: number]: number; readonly length: number }) => Array.from({ length: disc.length }, (_, i) => disc[i]).every((x, i) => data[i] === x);
   const at = instructions.findIndex((ix) => ix.program === program && (is(ix.data, SUBMIT_REPORT_DISCRIMINATOR) || is(ix.data, LIST_TREND_DISCRIMINATOR)));
   if (at < 0) return null;
   const target = instructions[at]!.data;
@@ -94,12 +95,54 @@ export function signedPayloadOf(instructions: Array<{ program: string; data: Uin
 
 export interface CheckedTx {
   signature: Signature;
+  slot: bigint;
   blockTime: number | null;
   feePayer: Address;
   payload: SignedPayload;
   report: DecodedReport | null;
-  /** A threshold of distinct members of `signerSet` signed, and the bytes name this registry. */
+  /** The bytes name this registry, and a report's bytes decode. */
+  wellFormed: boolean;
+  /** Well formed, and a threshold of distinct members of `signerSet` signed. */
   ok: boolean;
+}
+
+/** Whether a well-formed payload carries `threshold` distinct members of `signerSet`. */
+export const meetsThreshold = (c: Pick<CheckedTx, "wellFormed" | "payload">, signerSet: readonly string[], threshold: number) =>
+  c.wellFormed && c.payload.signers.filter((s) => signerSet.includes(s)).length >= threshold;
+
+/** A signer set the registry took on: from `init_registry`, or a later `set_signers` by the admin. */
+export interface SignerSetChange {
+  signature: Signature;
+  slot: bigint;
+  blockTime: number | null;
+  signers: Address[];
+  threshold: number;
+}
+
+/** The signer set a transaction's instructions install on `registry`, or null when they install none. */
+export function signerSetOf(instructions: Array<{ program: string; accounts: string[]; data: Uint8Array }>, registry: Address, program: Address = TREDIO_PROGRAM_ADDRESS): { signers: Address[]; threshold: number } | null {
+  let found: { signers: Address[]; threshold: number } | null = null;
+  for (const ix of instructions) {
+    // Both instructions take the registry as their second account (config, registry, admin).
+    if (ix.program !== program || ix.accounts[1] !== registry) continue;
+    if (is(ix.data, SET_SIGNERS_DISCRIMINATOR)) found = getSetSignersInstructionDataDecoder().decode(ix.data);
+    else if (is(ix.data, INIT_REGISTRY_DISCRIMINATOR)) found = getInitRegistryInstructionDataDecoder().decode(ix.data);
+    else continue;
+    found = { signers: [...found.signers], threshold: found.threshold };
+  }
+  return found;
+}
+
+/** Fetches one transaction; the signer set it installed on `registry`, or null. */
+export async function signerChangeIn(rpc: Rpc<SolanaRpcApi>, signature: Signature, registry: Address): Promise<SignerSetChange | null> {
+  const tx = await rpc.getTransaction(signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
+  if (!tx || tx.meta?.err) return null;
+  const loaded = tx.meta?.loadedAddresses;
+  const keys = [...(tx.transaction.message.accountKeys as unknown as string[]), ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])] as string[];
+  const b58 = getBase58Encoder();
+  const ixs = tx.transaction.message.instructions.map((ix) => ({ program: keys[ix.programIdIndex]!, accounts: (ix.accounts as readonly number[]).map((i) => keys[i]!), data: Uint8Array.from(b58.encode(ix.data)) }));
+  const set = signerSetOf(ixs, registry);
+  return set ? { signature, slot: BigInt(tx.slot), blockTime: tx.blockTime === null ? null : Number(tx.blockTime), ...set } : null;
 }
 
 /** One transaction, fetched and checked against the registry and its signer set; null when it carries no report or listing. */
@@ -115,8 +158,8 @@ export async function checkTransaction(rpc: Rpc<SolanaRpcApi>, signature: Signat
   const reg = Uint8Array.from(addrEnc.encode(registry));
   const prefix = payload.kind === "report" ? 16 : 17;
   const names = payload.bytes.length >= prefix + 32 && reg.every((x, i) => payload.bytes[prefix + i] === x);
-  const members = payload.signers.filter((s) => signerSet.includes(s)).length;
-  return { signature, blockTime: tx.blockTime === null ? null : Number(tx.blockTime), feePayer: keys[0] as Address, payload, report, ok: names && members >= threshold && (payload.kind === "listing" || report !== null) };
+  const checked = { signature, slot: BigInt(tx.slot), blockTime: tx.blockTime === null ? null : Number(tx.blockTime), feePayer: keys[0] as Address, payload, report, wellFormed: names && (payload.kind === "listing" || report !== null) };
+  return { ...checked, ok: meetsThreshold(checked, signerSet, threshold) };
 }
 
 /** Signatures of an address, newest first, `pageSize` at a time, until `max` or the start of its history. */

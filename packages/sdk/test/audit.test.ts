@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { getAddressDecoder } from "@solana/kit";
-import { decodeReport, ED25519_PROGRAM, reportBytes, signEd25519, signedPayloadOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
+import { decodeReport, ED25519_PROGRAM, meetsThreshold, reportBytes, signEd25519, signedPayloadOf, signerSetOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
 
 const registry = getAddressDecoder().decode(new Uint8Array(32).fill(7));
 const seeds = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
@@ -50,5 +50,29 @@ describe("the oracle audit", () => {
 
   test("a transaction without a report or listing is not a payload", () => {
     expect(signedPayloadOf([BUDGET])).toBeNull();
+  });
+  test("reads the signer set a set_signers or init_registry installs, and only on this registry", () => {
+    const admin = members[3]!;
+    const other = getAddressDecoder().decode(new Uint8Array(32).fill(9));
+    const set = tredio.getSetSignersInstructionDataEncoder().encode({ signers: members.slice(0, 3), threshold: 2 });
+    const ix = (data: Uint8Array, reg = registry) => ({ program: TREDIO_PROGRAM_ADDRESS as string, accounts: [other as string, reg as string, admin as string], data });
+    expect(signerSetOf([BUDGET as never, ix(Uint8Array.from(set))], registry)).toEqual({ signers: members.slice(0, 3), threshold: 2 });
+    expect(signerSetOf([ix(Uint8Array.from(set), other)], registry)).toBeNull();
+    const init = tredio.getInitRegistryInstructionDataEncoder().encode({
+      params: { stalenessLimit: 21_600n, maxMoveBps: 1_000n, attentionFloor: 1_000_000n, coolingWindow: 3_600n, retireWindow: 7_200n, staleRetireWindow: 21_600n, settlementTolerance: 900n, maxReportAge: 600n, maxFutureSkew: 60n },
+      signers: members,
+      threshold: 3,
+    });
+    expect(signerSetOf([ix(Uint8Array.from(init))], registry)).toEqual({ signers: members, threshold: 3 });
+    const submit = tredio.getSubmitReportInstruction({ config: registry, registry, report: new Uint8Array(80) });
+    expect(signerSetOf([ix(Uint8Array.from(submit.data))], registry)).toBeNull();
+  });
+
+  test("a report is judged by the set it names: three of four old members pass three of five, not four of six", () => {
+    const p = signedPayloadOf(reportTx(seeds.slice(0, 3)))!;
+    const c = { wellFormed: true, payload: p };
+    expect(meetsThreshold(c, [...members, "x"], 3)).toBe(true);
+    expect(meetsThreshold(c, [...members, "x", "y"], 4)).toBe(false);
+    expect(meetsThreshold({ ...c, wellFormed: false }, members, 1)).toBe(false);
   });
 });
