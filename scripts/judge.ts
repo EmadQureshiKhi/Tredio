@@ -192,12 +192,19 @@ interface Result {
 
 const indent = (text: string) => text.replace(/^(?=.)/gm, "    ");
 
-// What puts the tree back after the running step, also when the run is stopped part way.
+// What puts the tree back after the running step, also when the run is stopped part way (Ctrl-C, a
+// sandbox's timeout, a closed terminal): the step's process is stopped first, so it cannot write
+// after the tree is put back.
 let undoing: (() => void) | null = null;
-process.on("SIGINT", () => {
-  undoing?.();
-  process.exit(130);
-});
+let child: { kill(): void; exited: Promise<number> } | null = null;
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
+  process.on(signal, async () => {
+    child?.kill();
+    if (child) await Promise.race([child.exited, new Promise((r) => setTimeout(r, 5_000))]);
+    undoing?.();
+    process.exit(code);
+  });
+}
 
 async function run(step: Step, n: number): Promise<Result> {
   console.log(`\n[${n}/${steps.length}] ${step.name}: ${step.cmd.join(" ")}`);
@@ -218,6 +225,7 @@ async function run(step: Step, n: number): Promise<Result> {
       console.log(`  FAIL  ${step.name}  0.0 s  ${detail}`);
       return { step, ok: false, seconds: 0, detail, log: "" };
     }
+    child = proc;
     const timer = setTimeout(() => {
       timedOut = true;
       proc.kill();
@@ -242,6 +250,7 @@ async function run(step: Step, n: number): Promise<Result> {
     console.log(`  ${ok ? "PASS" : "FAIL"}  ${step.name}  ${seconds.toFixed(1)} s  ${detail}`);
     return { step, ok, seconds, detail, log };
   } finally {
+    child = null;
     undoing = null;
     undo?.();
   }
