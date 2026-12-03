@@ -27,7 +27,8 @@ const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "ut
   builds?: Record<string, string>;
   oracle: { signers: Address[]; threshold: number };
 };
-const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS) });
+// With no key, everything goes to the public endpoint, which answers bursts with 429: wait it out (up to three minutes a call) rather than fail.
+const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS), maxWaitMs: 180_000 });
 const b64 = getBase64Encoder();
 const addrDec = getAddressDecoder();
 const now = Math.floor(Date.now() / 1000);
@@ -128,18 +129,18 @@ console.log("\nMoney");
 // Accounts of the current layout only; any of an older layout are counted and named, never decoded.
 const older: string[] = [];
 async function current<T>(name: string, disc: Uint8Array, decoder: Parameters<typeof programAccounts<T>>[2], size: number) {
-  const [now, all] = await Promise.all([programAccounts(rpc, disc, decoder, undefined, [{ dataSize: size }]), rpc.getProgramAccounts(D.programs.tredio, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters: [{ memcmp: { offset: 0n, bytes: getBase58Decoder().decode(disc) as never, encoding: "base58" } }] }).send()]);
+  // One scan at a time: the public endpoint allows few getProgramAccounts calls a second.
+  const now = await programAccounts(rpc, disc, decoder, undefined, [{ dataSize: size }]);
+  const all = await rpc.getProgramAccounts(D.programs.tredio, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters: [{ memcmp: { offset: 0n, bytes: getBase58Decoder().decode(disc) as never, encoding: "base58" } }] }).send();
   if (all.length > now.length) older.push(`${all.length - now.length} ${name}`);
   return now;
 }
-const [accounts, series, markets, perps, earners, curves] = await Promise.all([
-  current("trading accounts", tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array, tredio.getTradingAccountDecoder(), tredio.getTradingAccountSize()),
-  current("series", tredio.SERIES_DISCRIMINATOR as Uint8Array, tredio.getSeriesDecoder(), tredio.getSeriesSize()),
-  current("markets", tredio.MARKET_DISCRIMINATOR as Uint8Array, tredio.getMarketDecoder(), tredio.getMarketSize()),
-  current("perp positions", tredio.PERP_POSITION_DISCRIMINATOR as Uint8Array, tredio.getPerpPositionDecoder(), tredio.getPerpPositionSize()),
-  current("earners", tredio.EARNER_DISCRIMINATOR as Uint8Array, tredio.getEarnerDecoder(), tredio.getEarnerSize()),
-  current("curves", tredio.CURVE_DISCRIMINATOR as Uint8Array, tredio.getCurveDecoder(), tredio.getCurveSize()),
-]);
+const accounts = await current("trading accounts", tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array, tredio.getTradingAccountDecoder(), tredio.getTradingAccountSize());
+const series = await current("series", tredio.SERIES_DISCRIMINATOR as Uint8Array, tredio.getSeriesDecoder(), tredio.getSeriesSize());
+const markets = await current("markets", tredio.MARKET_DISCRIMINATOR as Uint8Array, tredio.getMarketDecoder(), tredio.getMarketSize());
+const perps = await current("perp positions", tredio.PERP_POSITION_DISCRIMINATOR as Uint8Array, tredio.getPerpPositionDecoder(), tredio.getPerpPositionSize());
+const earners = await current("earners", tredio.EARNER_DISCRIMINATOR as Uint8Array, tredio.getEarnerDecoder(), tredio.getEarnerSize());
+const curves = await current("curves", tredio.CURVE_DISCRIMINATOR as Uint8Array, tredio.getCurveDecoder(), tredio.getCurveSize());
 const pool = (await tredio.fetchPool(rpc, D.accounts.pool)).data;
 const sum = <T>(xs: T[], f: (x: T) => bigint) => xs.reduce((a, x) => a + f(x), 0n);
 const parts = {

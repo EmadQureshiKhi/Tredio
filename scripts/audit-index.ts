@@ -34,17 +34,28 @@ const out = arg("--out");
 /** Seconds a report's observation may run ahead of its block (the registry's future skew). */
 const FUTURE_SKEW = 60;
 
-const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS) });
+// The public endpoint answers bursts with 429: wait it out (up to three minutes a call) rather than drop a transaction.
+const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS), maxWaitMs: 180_000 });
 const now = Math.floor(Date.now() / 1000);
 const since = now - hours * 3600;
 const registry = D.accounts.registry;
 const reg = await readRegistry(rpc, registry, new Identifiers(rpc), now);
 
+/** Transactions the audit could not read: each is a failure, never a silent skip. */
+const unreadable: string[] = [];
+
 /** Fetches transactions a few at a time and keeps those that carry a report or listing. */
 async function checkAll(signatures: Signature[]): Promise<CheckedTx[]> {
   const found: CheckedTx[] = [];
   for (let i = 0; i < signatures.length; i += 6) {
-    const batch = await Promise.all(signatures.slice(i, i + 6).map((s) => checkTransaction(rpc, s, registry, reg.signers, reg.threshold).catch(() => null)));
+    const batch = await Promise.all(
+      signatures.slice(i, i + 6).map((s) =>
+        checkTransaction(rpc, s, registry, reg.signers, reg.threshold).catch((e) => {
+          unreadable.push(`${s}: could not be read (${String((e as Error)?.message ?? e).slice(0, 80)})`);
+          return null;
+        }),
+      ),
+    );
     for (const c of batch) if (c) found.push(c);
   }
   return found;
@@ -116,8 +127,9 @@ for (const slot of reg.raw.slots) {
   if (slot.number === 0) continue;
   for (let k = 0; k < slot.historyLen; k++) {
     const c = slot.history[(slot.historyHead + k) % slot.history.length]!;
-    // Listings (run 0) are checked as listings; the window's first hour may hold reports from before it.
-    if (c.run !== 0n && Number(c.at) >= since + 3600) checkpoints.push({ trend: slot.number, at: Number(c.at), run: c.run });
+    // Listings (run 0) are checked as listings. A checkpoint records its report's observation time, which is never after
+    // its block by more than FUTURE_SKEW, so any checkpoint past since + FUTURE_SKEW came from a transaction in the window.
+    if (c.run !== 0n && Number(c.at) >= since + FUTURE_SKEW) checkpoints.push({ trend: slot.number, at: Number(c.at), run: c.run });
   }
 }
 const explained = () => new Set(txs.filter((t) => t.report).map((t) => t.report!.runId));
@@ -152,6 +164,7 @@ const runs = explained();
 const covered = checkpoints.filter((c) => runs.has(c.run)).length;
 const unexplained = checkpoints.filter((c) => !runs.has(c.run)).map((c) => `trend ${c.trend} checkpoint at ${c.at} (run ${c.run})`);
 failures.push(...unexplained.map((u) => `${u} matches no report found`));
+failures.push(...unreadable);
 
 const signerCounts = new Map<string, number>();
 for (const t of txs) for (const s of t.payload.signers) signerCounts.set(s, (signerCounts.get(s) ?? 0) + 1);

@@ -14,6 +14,7 @@ import type { Signature } from "@solana/kit";
 import { createRpc, keysFrom } from "@tredio/sdk";
 
 const ROOT = join(import.meta.dir, "..");
+const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
 const args = new Set(process.argv.slice(2));
 
@@ -75,7 +76,10 @@ async function main() {
   }
   const sources = testSources();
   const rpc = args.has("--offline") ? null : createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS) });
+  const deployment = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { programs: Record<string, string> };
+  const ours = new Set(Object.values(deployment.programs));
   let failed = 0;
+  let filesOnly = 0;
   for (const c of claims) {
     const problems: string[] = [];
     for (const f of c.files) if (!existsSync(join(ROOT, f))) problems.push(`missing file ${f}`);
@@ -89,13 +93,25 @@ async function main() {
         if (tx === undefined) problems.push(`could not read ${sig.slice(0, 8)}`);
         else if (!tx) problems.push(`transaction ${sig.slice(0, 8)} not found`);
         else if (tx.meta?.err) problems.push(`transaction ${sig.slice(0, 8)} failed`);
+        else {
+          // It must run the deployment's own programs, not just any transaction that succeeded.
+          const keys = [...tx.transaction.message.accountKeys, ...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])].map(String);
+          const called = tx.transaction.message.instructions.map((ix) => keys[ix.programIdIndex]);
+          // A signal's commitment is a memo alone, `tredio-signal:<hash>` (backend/src/signals/chain.ts), in the log.
+          const commitment = called.includes(MEMO) && (tx.meta?.logMessages ?? []).some((l) => l.includes("Memo (len") && l.includes("tredio-signal:"));
+          if (!called.some((p) => p !== undefined && ours.has(p)) && !commitment) problems.push(`transaction ${sig.slice(0, 8)} calls neither Tredio program`);
+        }
       }
     }
     if (problems.length) failed++;
-    const evidence = `${c.files.length} files, ${c.tests.length} tests, ${c.transactions.length} transactions`;
+    // A claim with no test and no transaction is checked only as far as its files exist: say so.
+    const onlyFiles = c.tests.length === 0 && c.transactions.length === 0;
+    if (onlyFiles) filesOnly++;
+    const evidence = onlyFiles ? `${c.files.length} files; read them to check it` : `${c.files.length} files, ${c.tests.length} tests, ${c.transactions.length} transactions`;
     console.log(`${problems.length ? "FAIL" : "ok  "}  ${c.claim}  (${evidence})${problems.length ? `\n        ${problems.join("\n        ")}` : ""}`);
   }
-  console.log(failed ? `claims: ${failed} of ${claims.length} did not check out` : `claims: all ${claims.length} check out${rpc ? "" : " (transactions skipped)"}`);
+  const scope = `${claims.length - filesOnly} with tests or transactions checked, ${filesOnly} resting on the files they cite`;
+  console.log(failed ? `claims: ${failed} of ${claims.length} did not check out (${scope})` : `claims: all ${claims.length} check out: ${scope}${rpc ? "" : " (transactions skipped)"}`);
   process.exit(failed ? 1 : 0);
 }
 
