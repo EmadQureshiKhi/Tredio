@@ -146,14 +146,13 @@ if (refused.status === 200) {
   log(`4. buyer asks for the viewing keys -> 402: deposit ${Number(priceUsdc) / 1e6} USDC into ${payTo} with memo ${memo}`);
   const [buyerUsdc] = await findAssociatedTokenPda({ owner: buyer.wallet.address, mint: D.accounts.usdcMint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
   const balance = BigInt((await rpc.getTokenAccountBalance(buyerUsdc, { commitment: "confirmed" }).send().catch(() => null))?.value.amount ?? "0");
-  if (balance < BigInt(priceUsdc)) {
-    const sender = await createSender({ rpc, session: buyer.wallet, sponsorUrl: SPONSOR, computeUnits: 60_000 });
-    const drip = await sponsored(buyer, [await faucet.getDripInstructionAsync({ wallet: buyer.wallet, payer: sender.payer, amount: 5n * USDC })], "faucet");
-    log(`   faucet: 5 test USDC to the buyer's wallet, fee paid by the sponsor: ${txUrl(drip)}`);
-  }
+  // The sponsor pays for a faucet draw only beside a deposit, so a buyer short of USDC draws it in the payment itself.
+  const sender = await createSender({ rpc, session: buyer.wallet, sponsorUrl: SPONSOR, computeUnits: 120_000 });
+  const drip = balance < BigInt(priceUsdc) ? [await faucet.getDripInstructionAsync({ wallet: buyer.wallet, payer: sender.payer, amount: 5n * USDC })] : [];
+  if (drip.length) log("   the buyer draws 5 test USDC from the faucet in the same transaction");
   const memoIx: Instruction = { programAddress: MEMO_PROGRAM, accounts: [], data: new TextEncoder().encode(memo) };
   const deposit = await tredio.getDepositInstructionAsync({ account: payTo as Address, source: buyerUsdc, depositor: buyer.wallet, amount: BigInt(priceUsdc) });
-  const paid = await sponsored(buyer, [deposit, memoIx], "payment");
+  const paid = await sponsored(buyer, [...drip, deposit, memoIx], "payment");
   log(`   paid: deposit into the leader's account beside the memo, one transaction, fee paid by the sponsor: ${txUrl(paid)}`);
   let claim: { status: number; body: { startsAt?: number; expiresAt?: number; error?: string } } = { status: 0, body: {} };
   for (let i = 0; i < 10; i++) {

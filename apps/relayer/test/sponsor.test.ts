@@ -6,6 +6,7 @@ import {
   type Blockhash,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
+  createNoopSigner,
   createTransactionMessage,
   generateKeyPairSigner,
   getBase64EncodedWireTransaction,
@@ -15,37 +16,63 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
+import { findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstructionAsync, getTransferCheckedInstruction, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { faucet, tredio } from "@tredio/sdk";
 import { policyFor } from "../src/policy";
-import { check, COMPUTE_BUDGET, MEMO, parseSignerLimits, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
+import { ATA, check, COMPUTE_BUDGET, ED25519, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
+import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
 
 const PROGRAM = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" as Address;
 const FAUCET = "8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx" as Address;
 const TABLE = "4mWQ8z5tQhBrUuAx8dWm6pTLhC2b1n2cG3nN9W8nXv5s" as Address;
 const CONFIG = "7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e" as Address;
+const USDC = "3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF" as Address;
+const OTHER_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address;
 const limits = { perSignerPerHour: 10, perSignerPerDay: 10, lamportsPerSignerPerDay: 1_000_000, lamportsPerHour: 100_000_000, lamportsPerDay: 100_000_000, maxMicroLamportsPerCu: 100_000n };
 const blockhash = { blockhash: "11111111111111111111111111111111" as Blockhash, lastValidBlockHeight: 1n };
-const policy = policyFor({ tredio: PROGRAM, faucet: FAUCET, lookupTables: [TABLE] });
+const policy = policyFor({ tredio: PROGRAM, faucet: FAUCET, lookupTables: [TABLE], usdcMint: USDC });
 
 const data = (disc: ArrayLike<number>) => Uint8Array.from([...Array.from(disc), 1, 2, 3]);
 
-async function build(opts: { feePayer?: Address; program?: Address; ixs?: Uint8Array[]; sign?: boolean; price?: bigint; table?: Address; memo?: string } = {}) {
+/** An instruction of another program, given the transaction's sponsor and user (the default program's take only data). */
+type Make = (k: { sponsor: Address; user: Address }) => Instruction | Promise<Instruction>;
+/** The app's withdrawal token account (frontend/src/lib/account/owner.ts `destinationAta`), the sponsor paying. */
+const tokenAccount = (mint: Address = USDC): Make => async (k) => getCreateAssociatedTokenIdempotentInstructionAsync({ payer: createNoopSigner(k.sponsor), owner: k.user, mint });
+/** The user signs `make`'s instruction as an extra account (as the app's `signedBy` does), so only the instructions differ from a sponsored transaction. */
+const userSigns = (make: Make): Make => async (k) => {
+  const ix = await make(k);
+  return { ...ix, accounts: [...(ix.accounts ?? []), { address: k.user, role: AccountRole.READONLY_SIGNER }] };
+};
+const onFaucet = (disc: ArrayLike<number>): Make => (k) => ({ programAddress: FAUCET, accounts: [{ address: k.user, role: AccountRole.READONLY_SIGNER }], data: data(disc) });
+
+async function build(opts: { feePayer?: Address; program?: Address; ixs?: Array<Uint8Array | Make>; sign?: boolean; price?: bigint; units?: number; table?: Address; tableHolds?: Address[]; memo?: string } = {}) {
   const sponsor = await generateKeyPairSigner();
   const user = await generateKeyPairSigner();
+  const k = { sponsor: sponsor.address, user: user.address };
+  const main: Instruction[] = [];
+  for (const d of opts.ixs ?? [data(tredio.DEPOSIT_DISCRIMINATOR)]) {
+    main.push(
+      d instanceof Uint8Array
+        ? {
+            programAddress: opts.program ?? PROGRAM,
+            accounts: [
+              { address: user.address, role: AccountRole.READONLY_SIGNER },
+              { address: CONFIG, role: AccountRole.READONLY },
+            ],
+            data: d,
+          }
+        : await d(k),
+    );
+  }
   const ixs: Instruction[] = [
+    ...(opts.units !== undefined ? [getSetComputeUnitLimitInstruction({ units: opts.units })] : []),
     ...(opts.price !== undefined ? [{ programAddress: COMPUTE_BUDGET, accounts: [], data: Uint8Array.from([3, ...new Uint8Array(new BigUint64Array([opts.price]).buffer)]) }] : []),
-    ...(opts.ixs ?? [data(tredio.DEPOSIT_DISCRIMINATOR)]).map((d) => ({
-      programAddress: opts.program ?? PROGRAM,
-      accounts: [
-        { address: user.address, role: AccountRole.READONLY_SIGNER },
-        { address: CONFIG, role: AccountRole.READONLY },
-      ],
-      data: d,
-    })),
+    ...main,
     ...(opts.memo !== undefined ? [{ programAddress: MEMO, accounts: [], data: new TextEncoder().encode(opts.memo) }] : []),
   ];
   let msg = pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayer(opts.feePayer ?? sponsor.address, m), (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m), (m) => appendTransactionMessageInstructions(ixs, m));
-  if (opts.table) msg = compressTransactionMessageUsingAddressLookupTables(msg, { [opts.table]: [CONFIG] }) as typeof msg;
+  if (opts.table) msg = compressTransactionMessageUsingAddressLookupTables(msg, { [opts.table]: opts.tableHolds ?? [CONFIG] }) as typeof msg;
   const tx = compileTransaction(msg);
   const signed = opts.sign === false ? tx : await partiallySignTransaction([user.keyPair], tx);
   return { wire: getBase64EncodedWireTransaction(signed), sponsor: sponsor.address, user: user.address };
@@ -88,11 +115,51 @@ describe("what the sponsor co-signs", () => {
       expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toHaveLength(1);
     }
   });
-  test("the faucet's drip, and not its admin mint", async () => {
-    let t = await build({ program: FAUCET, ixs: [data(faucet.DRIP_DISCRIMINATOR)] });
-    expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual(["drip"]);
+  test("the faucet's drip only beside a deposit into a Tredio account (the app's dripAndDeposit), and never its admin mint", async () => {
+    let t = await build({ ixs: [onFaucet(faucet.DRIP_DISCRIMINATOR), data(tredio.DEPOSIT_DISCRIMINATOR)] });
+    expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual(["drip", "deposit"]);
+    t = await build({ program: FAUCET, ixs: [data(faucet.DRIP_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "drip is sponsored only beside deposit");
+    t = await build({ ixs: [onFaucet(faucet.DRIP_DISCRIMINATOR), data(tredio.PLACE_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "drip is sponsored only beside deposit");
     t = await build({ program: FAUCET, ixs: [data(faucet.ADMIN_MINT_DISCRIMINATOR)] });
     await refuses(check(t.wire, t.sponsor, policy, limits), "instruction");
+  });
+  test("compute budget, precompiles, token accounts or memos alone are never paid for", async () => {
+    const budgetOnly = await build({ ixs: [userSigns(() => getSetComputeUnitLimitInstruction({ units: 50_000 }))], price: 10_000n });
+    await refuses(check(budgetOnly.wire, budgetOnly.sponsor, policy, limits), "needs a Tredio instruction");
+    const precompile = await build({ ixs: [(k) => ({ programAddress: ED25519, accounts: [{ address: k.user, role: AccountRole.READONLY_SIGNER }], data: Uint8Array.from([0, 0]) })] });
+    await refuses(check(precompile.wire, precompile.sponsor, policy, limits), "needs a Tredio instruction");
+    const ataOnly = await build({ ixs: [userSigns(tokenAccount())] });
+    await refuses(check(ataOnly.wire, ataOnly.sponsor, policy, limits), "needs a Tredio instruction");
+    const memoOnly = await build({ ixs: [(k) => ({ programAddress: MEMO, accounts: [{ address: k.user, role: AccountRole.READONLY_SIGNER }], data: new TextEncoder().encode("hello") })] });
+    await refuses(check(memoOnly.wire, memoOnly.sponsor, policy, limits), "needs a Tredio instruction");
+  });
+  test("a token account only for a withdrawal: beside an owner call, once a transaction, for Tredio's USDC named in full", async () => {
+    for (const disc of [tredio.OWNER_CALL_DISCRIMINATOR, tredio.OWNER_CALL_PASSKEY_DISCRIMINATOR]) {
+      const t = await build({ ixs: [tokenAccount(), data(disc)] });
+      expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual([ATA, disc === tredio.OWNER_CALL_DISCRIMINATOR ? "ownerCall" : "ownerCallPasskey"]);
+    }
+    let t = await build({ ixs: [tokenAccount(OTHER_MINT), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "only for Tredio's USDC");
+    t = await build({ ixs: [tokenAccount(), tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "at most one token account");
+    t = await build({ ixs: [tokenAccount(), data(tredio.DEPOSIT_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "is sponsored only beside ownerCall or ownerCallPasskey");
+    // The mint behind a lookup table's index is not read here, so it is refused.
+    t = await build({ ixs: [tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)], table: TABLE, tableHolds: [USDC] });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "named in full");
+    // Without a configured mint no token account is sponsored.
+    t = await build({ ixs: [tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    await refuses(check(t.wire, t.sponsor, policyFor({ tredio: PROGRAM, faucet: FAUCET }), limits), "only for Tredio's USDC");
+  });
+  test("the most a transaction's fees can cost: its signatures and the priority fee at its compute limit", async () => {
+    let t = await build({ price: 10_000n, units: 100_000 });
+    // Two signatures (sponsor and user) and 10,000 micro-lamports for 100,000 units.
+    expect((await check(t.wire, t.sponsor, policy, limits)).maxFee).toBe(2 * 5_000 + 1_000);
+    // Without a limit instruction, the runtime's default of 200,000 units an instruction.
+    t = await build({ price: 10_000n });
+    expect((await check(t.wire, t.sponsor, policy, limits)).maxFee).toBe(2 * 5_000 + 4_000);
   });
   test("a coin opens with the sponsor's rent only beside a buy the person signs", async () => {
     let t = await build({ ixs: [data(tredio.CREATE_CURVE_DISCRIMINATOR)] });
@@ -123,18 +190,124 @@ describe("what the sponsor co-signs", () => {
     now = 1500;
     expect(w.sum("a")).toBe(0);
   });
+  test("a window keeps only keys with live events: reading stores nothing, and expired keys are dropped", () => {
+    let now = 0;
+    const w = new Window(1000, () => now);
+    for (let i = 0; i < 1_000; i++) expect(w.sum(`unknown-${i}`)).toBe(0);
+    expect(w.size).toBe(0);
+    w.add("a");
+    w.add("b", 2);
+    expect(w.size).toBe(2);
+    now = 1500;
+    // "a" is dropped when read; "b", never read again, goes in the next sweep.
+    expect(w.sum("a")).toBe(0);
+    expect(w.size).toBe(1);
+    w.add("c");
+    expect(w.size).toBe(1);
+    expect(w.sum("c")).toBe(1);
+  });
 });
 
 describe("budgets and failures", () => {
-  // A chain that answers every simulation with a spend of 10,000 lamports and every send at once.
-  function fakeRpc(fail?: Error) {
-    const ok = <T>(v: T) => ({ send: async () => v });
+  // A chain that answers every simulation with a spend of 10,000 lamports and every send at once
+  // (or after `delayMs` per call, so requests overlap), or fails the simulation when asked.
+  function fakeRpc(fail?: Error, o: { delayMs?: number; simErr?: unknown } = {}) {
+    const ok = <T>(v: T) => ({ send: async () => (o.delayMs ? new Promise<T>((r) => setTimeout(() => r(v), o.delayMs)) : v) });
     return {
       getBalance: () => (fail ? { send: async () => Promise.reject(fail) } : ok({ value: 1_000_000_000n })),
-      simulateTransaction: () => ok({ value: { err: null, logs: [], accounts: [{ lamports: 999_990_000 }] } }),
+      simulateTransaction: () => ok({ value: { err: o.simErr ?? null, logs: [], accounts: [{ lamports: 999_990_000 }] } }),
       sendTransaction: () => ok("5ig"),
     } as never;
   }
+  const signedBy = async (sponsorKey: Address, who: Awaited<ReturnType<typeof generateKeyPairSigner>>) => {
+    const msg = pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayer(sponsorKey, m), (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m), (m) => appendTransactionMessageInstructions([{ programAddress: PROGRAM, accounts: [{ address: who.address, role: AccountRole.READONLY_SIGNER }], data: data(tredio.REQUEST_OPEN_DISCRIMINATOR) }], m));
+    return getBase64EncodedWireTransaction(await partiallySignTransaction([who.keyPair], compileTransaction(msg)));
+  };
+
+  test("requests sent together cannot pass a per-signer limit: what is in flight is held", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    // Lamport budgets well above ten holds, so only the transaction count can refuse.
+    const own = { ...limits, perSignerPerHour: 3, perSignerPerDay: 100, lamportsPerSignerPerDay: 1e9, lamportsPerHour: 1e9, lamportsPerDay: 1e9 };
+    const s = new Sponsor({ rpc: fakeRpc(undefined, { delayMs: 20 }), sponsor: sponsorKey, policy, limits: own });
+    const person = await generateKeyPairSigner();
+    const wires = await Promise.all(Array.from({ length: 10 }, () => signedBy(sponsorKey.address, person)));
+    const results = await Promise.allSettled(wires.map((w) => s.sponsor(w)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(3);
+    const refused = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => r.reason as SponsorError);
+    expect(refused).toHaveLength(7);
+    for (const e of refused) {
+      expect(e.status).toBe(429);
+      expect(e.message).toContain("reached its sponsored transactions");
+    }
+    expect(s.usage(person.address).lastHour).toBe(3);
+    // Each costs 10,000 lamports moved and two signatures.
+    expect(s.budgets()).toEqual({ spentLastHour: 60_000, spentLastDay: 60_000, heldLamports: 0 });
+  });
+
+  test("the overall budget counts what requests in flight hold, and a failed request gives its hold back", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    // Room for two holds in flight, not three.
+    const own = { ...limits, lamportsPerSignerPerDay: 1e9, lamportsPerHour: 2 * RENT_HOLD_LAMPORTS, lamportsPerDay: 1e9 };
+    const s = new Sponsor({ rpc: fakeRpc(undefined, { delayMs: 50 }), sponsor: sponsorKey, policy, limits: own });
+    const people = await Promise.all(Array.from({ length: 3 }, () => generateKeyPairSigner()));
+    const wires = await Promise.all(people.map((p) => signedBy(sponsorKey.address, p)));
+    const together = await Promise.allSettled(wires.map((w) => s.sponsor(w)));
+    expect(together.map((r) => (r.status === "rejected" ? (r.reason as SponsorError).status : 200)).sort()).toEqual([200, 200, 503]);
+    expect(s.budgets()).toEqual({ spentLastHour: 40_000, spentLastDay: 40_000, heldLamports: 0 });
+
+    const failing = new Sponsor({ rpc: fakeRpc(undefined, { simErr: { InstructionError: [0, "Custom"] } }), sponsor: sponsorKey, policy, limits: { ...own, lamportsPerHour: RENT_HOLD_LAMPORTS } });
+    for (let i = 0; i < 3; i++) await refuses(failing.sponsor(wires[0]!), "the transaction fails");
+    expect(failing.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
+    expect(failing.usage(people[0]!.address).lastHour).toBe(0);
+  });
+
+  test("requests in flight are capped, and more are answered 429", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const s = new Sponsor({ rpc: fakeRpc(undefined, { delayMs: 20 }), sponsor: sponsorKey, policy, limits: { ...limits, lamportsPerHour: 1e9, lamportsPerDay: 1e9 }, maxInFlight: 2 });
+    const people = await Promise.all(Array.from({ length: 4 }, () => generateKeyPairSigner()));
+    const wires = await Promise.all(people.map((p) => signedBy(sponsorKey.address, p)));
+    const results = await Promise.allSettled(wires.map((w) => s.sponsor(w)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+    for (const r of results.filter((r): r is PromiseRejectedResult => r.status === "rejected")) {
+      expect((r.reason as SponsorError).status).toBe(429);
+      expect((r.reason as SponsorError).message).toContain("busy");
+    }
+    // Once they finish, there is room again.
+    expect((await s.sponsor(wires[3]!)).signature).toBe("5ig");
+  });
+
+  test("a usage read takes only a Solana address and keeps nothing for keys it does not know", async () => {
+    const s = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits });
+    for (const bad of ["x", "not-an-address", "0".repeat(44), `${"1".repeat(31)}O`]) {
+      const e = (() => {
+        try {
+          s.usage(bad);
+          return null;
+        } catch (x) {
+          return x as SponsorError;
+        }
+      })();
+      expect(e?.status).toBe(400);
+    }
+    for (let i = 0; i < 200; i++) expect(s.usage((await generateKeyPairSigner()).address).lastDay).toBe(0);
+    expect(s.trackedKeys).toBe(0);
+  });
+
+  test("a spend outside sponsored transactions (an x402 settlement) is held, booked or released against the same budgets", async () => {
+    const s = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits: { ...limits, lamportsPerHour: 20_000 } });
+    const released = s.reserve(15_000);
+    expect(s.budgets().heldLamports).toBe(15_000);
+    released.release();
+    released.commit(15_000);
+    expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
+    const held = s.reserve(15_000);
+    const next = s.reserve(5_000);
+    expect(() => s.reserve(1)).toThrow("budget");
+    held.commit(15_000);
+    next.commit(5_000);
+    expect(s.budgets()).toEqual({ spentLastHour: 20_000, spentLastDay: 20_000, heldLamports: 0 });
+    expect(() => s.reserve(1)).toThrow("budget");
+  });
 
   test("a signer with its own limits (the Autopilot executor) goes past the default per-signer budget", async () => {
     const sponsorKey = await generateKeyPairSigner();
@@ -181,16 +354,103 @@ describe("budgets and failures", () => {
   });
 });
 
-import { allowedRequirements } from "../src/x402";
-
 describe("the x402 facilitator settles only Tredio's own payments", () => {
-  const o = { network: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", payTo: "TREASURY", asset: "USDC", perMinute: 1 };
+  const o = { network: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1", payTo: "TREASURY", asset: "USDC", perMinute: 10, maxMicroLamportsPerCu: 200_000n, minAmount: 1_000n };
   test("the right scheme, network, recipient and asset pass; anything else is refused", () => {
-    const ok = { scheme: "exact", network: o.network, payTo: "TREASURY", asset: "USDC" };
+    const ok = { scheme: "exact", network: o.network, payTo: "TREASURY", asset: "USDC", amount: "10000" };
     expect(allowedRequirements(ok, o)).toBeNull();
     expect(allowedRequirements({ ...ok, payTo: "SOMEONE" }, o)).toContain("treasury");
     expect(allowedRequirements({ ...ok, asset: "OTHER" }, o)).toContain("USDC");
     expect(allowedRequirements({ ...ok, network: "solana:other" }, o)).toContain("settled here");
     expect(allowedRequirements(undefined, o)).toContain("missing");
+  });
+  test("a payment below the floor is refused, whichever amount field names it", () => {
+    const ok = { scheme: "exact", network: o.network, payTo: "TREASURY", asset: "USDC" };
+    expect(allowedRequirements({ ...ok, amount: "1000" }, o)).toBeNull();
+    expect(allowedRequirements({ ...ok, maxAmountRequired: "1000" }, o)).toBeNull();
+    expect(allowedRequirements({ ...ok, amount: "999" }, o)).toContain("at least 1000");
+    expect(allowedRequirements({ ...ok, amount: "1" }, o)).toContain("at least 1000");
+    expect(allowedRequirements({ ...ok, maxAmountRequired: "999" }, o)).toContain("at least 1000");
+    expect(allowedRequirements({ ...ok, amount: "5000", maxAmountRequired: "1" }, o)).toContain("at least 1000");
+    expect(allowedRequirements({ ...ok, amount: "1e9" }, o)).toContain("whole number");
+    expect(allowedRequirements({ ...ok, amount: 5000 }, o)).toContain("whole number");
+    expect(allowedRequirements(ok, o)).toContain("missing the payment amount");
+  });
+
+  // A payment as the x402 client makes it: compute limit, compute price, a USDC transfer the payer signs.
+  async function payment(p: { feePayer: Address; units?: number | null; price?: bigint | null; extra?: Instruction[]; amount?: bigint }) {
+    const payer = await generateKeyPairSigner();
+    const [source] = await findAssociatedTokenPda({ owner: payer.address, mint: USDC, tokenProgram: TOKEN_PROGRAM_ADDRESS });
+    const [destination] = await findAssociatedTokenPda({ owner: CONFIG, mint: USDC, tokenProgram: TOKEN_PROGRAM_ADDRESS });
+    const ixs: Instruction[] = [
+      ...(p.units === null ? [] : [getSetComputeUnitLimitInstruction({ units: p.units ?? 20_000 })]),
+      ...(p.price === null ? [] : [getSetComputeUnitPriceInstruction({ microLamports: p.price ?? 1n })]),
+      ...(p.extra ?? []),
+      getTransferCheckedInstruction({ source, mint: USDC, destination, authority: payer, amount: p.amount ?? 10_000n, decimals: 6 }),
+    ];
+    const msg = pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayer(p.feePayer, m), (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m), (m) => appendTransactionMessageInstructions(ixs, m));
+    const transaction = getBase64EncodedWireTransaction(await partiallySignTransaction([payer.keyPair], compileTransaction(msg)));
+    const requirements = { scheme: "exact", network: o.network, payTo: CONFIG, asset: USDC, amount: String(p.amount ?? 10_000n), maxTimeoutSeconds: 60, extra: { feePayer: p.feePayer } };
+    return { paymentPayload: { x402Version: 2, accepted: requirements, payload: { transaction } }, paymentRequirements: requirements };
+  }
+
+  test("a payment's compute limit and price are bounded, and its worst-case fee is what the sponsor holds", async () => {
+    const feePayer = (await generateKeyPairSigner()).address;
+    // Two signatures, and 1 micro-lamport for 20,000 units rounds up to 1 lamport.
+    expect(paymentCost((await payment({ feePayer })).paymentPayload, o)).toEqual({ lamports: 10_001 });
+    expect(paymentCost((await payment({ feePayer, units: X402_MAX_COMPUTE_UNITS, price: 200_000n })).paymentPayload, o)).toEqual({ lamports: 10_000 + 20_000 });
+    const reason = async (p: Parameters<typeof payment>[0]) => {
+      const r = paymentCost((await payment(p)).paymentPayload, o);
+      return "reason" in r ? r.reason : null;
+    };
+    expect(await reason({ feePayer, price: 200_001n })).toContain("compute price above");
+    expect(await reason({ feePayer, price: 5_000_000n, units: 400_000 })).toContain("above");
+    expect(await reason({ feePayer, units: X402_MAX_COMPUTE_UNITS + 1 })).toContain("compute unit limit above");
+    expect(await reason({ feePayer, units: null })).toContain("must set its compute unit limit and price");
+    expect(await reason({ feePayer, price: null })).toContain("must set its compute unit limit and price");
+    expect(await reason({ feePayer, extra: [getSetComputeUnitPriceInstruction({ microLamports: 2n })] })).toContain("once each");
+    expect(await reason({ feePayer, extra: [{ programAddress: COMPUTE_BUDGET, data: Uint8Array.from([1, 0, 0, 1, 0]) }] })).toContain("nothing else of the compute budget");
+    const ok = (await payment({ feePayer })).paymentPayload;
+    expect(paymentCost({ ...ok, x402Version: 1 }, o)).toEqual({ reason: "only x402 version 2 payments are settled here" });
+    expect(paymentCost({ ...ok, payload: {} }, o)).toEqual({ reason: "the payment carries no transaction" });
+    expect(paymentCost({ ...ok, payload: { transaction: "bm90IGEgdHg=" } }, o)).toEqual({ reason: "the payment's transaction cannot be decoded" });
+    expect(paymentCost(undefined, o)).toEqual({ reason: "missing payment payload" });
+  });
+
+  test("the routes refuse such payments before the facilitator, and settle nothing once the sponsor's budget is spent", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const s = new Sponsor({ rpc: {} as never, sponsor: sponsorKey, policy, limits: { ...limits, lamportsPerHour: 50_000 } });
+    const x = x402Routes("http://127.0.0.1:9", sponsorKey, s, { ...o, payTo: CONFIG, asset: USDC }, () => {});
+    const post = async (path: string, body: unknown) => {
+      const r = await x.app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      return { status: r.status, body: (await r.json()) as { isValid?: boolean; success?: boolean; errorReason?: string; transaction?: string } };
+    };
+    for (const p of [{ price: 1_000_000n }, { units: 400_000 }, { amount: 999n }]) {
+      for (const path of ["/verify", "/settle"]) {
+        const r = await post(path, await payment({ feePayer: sponsorKey.address, ...p }));
+        expect(r.status).toBe(400);
+        expect(r.body.isValid === false && r.body.success === false).toBe(true);
+      }
+    }
+    expect(x.stats.refused).toBe(6);
+    expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
+
+    // The scheme is registered for x402 version 2 on the deployment's network, the sponsor paying fees
+    // (the backend's facilitator client finds it here).
+    const supported = (await (await x.app.request("/supported")).json()) as { kinds: Array<{ x402Version: number; scheme: string; network: string; extra?: { feePayer?: string } }> };
+    expect(supported.kinds).toEqual([expect.objectContaining({ x402Version: 2, scheme: "exact", network: o.network, extra: expect.objectContaining({ feePayer: sponsorKey.address }) })]);
+
+    // A settlement the library refuses before sending anything (no fee payer named) gives its hold back.
+    const unsent = await payment({ feePayer: sponsorKey.address });
+    const r = await post("/settle", { ...unsent, paymentRequirements: { ...unsent.paymentRequirements, extra: {} } });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual(expect.objectContaining({ success: false, transaction: "", errorReason: "invalid_exact_svm_payload_missing_fee_payer" }));
+    expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
+
+    // Once the hourly budget is spent (here by sponsored transactions), settlements are refused with 503.
+    s.reserve(50_000).commit(50_000);
+    const spent = await post("/settle", await payment({ feePayer: sponsorKey.address }));
+    expect(spent.status).toBe(503);
+    expect(spent.body.errorReason).toContain("budget");
   });
 });

@@ -1,5 +1,6 @@
 // What the sponsor pays for: the instructions a person (or a person's session) sends, and nothing
-// that only the admin, the oracle or the keeper send. Those carry their own fee payers.
+// that only the admin, the oracle or the keeper send. Those carry their own fee payers. Every
+// sponsored transaction calls Tredio or its faucet; the other programs only come beside.
 import { faucet, tredio } from "@tredio/sdk";
 import { ATA, COMPUTE_BUDGET, ED25519, MEMO, type Policy, SECP256R1 } from "./sponsor";
 
@@ -42,13 +43,21 @@ export const FAUCET_SPONSORED = { drip: faucet.DRIP_DISCRIMINATOR } as const;
  *   where a person also buys the coin (the program checks that buyer's session or wallet).
  * - A memo (named by the Memo program's address) is paid for only beside a Tredio deposit: it names
  *   what the payment is for, such as early access to a signals channel, and nothing else.
+ * - A drip opens the drawing key's USDC account on the sponsor's rent, and the key can close it and
+ *   keep that rent; so a drip is paid for only beside a deposit into a Tredio account (the app's
+ *   `dripAndDeposit` sends both), never for a bare key.
+ * - A token account (named by the Associated Token program's address; once a transaction, for the
+ *   deployment's USDC only) is opened on the sponsor's rent only for a withdrawal to a wallet, which
+ *   the owner's request carries (`destinationAta` in the app's owner calls).
  */
 export const NEEDS: ReadonlyMap<string, readonly string[]> = new Map([
   ["createCurve", ["buyCoin"]],
   [MEMO, ["deposit"]],
+  ["drip", ["deposit"]],
+  [ATA, ["ownerCall", "ownerCallPasskey"]],
 ]);
 
-export function policyFor(o: { tredio: string; faucet?: string; lookupTables?: string[] }): Policy {
+export function policyFor(o: { tredio: string; faucet?: string; lookupTables?: string[]; usdcMint?: string }): Policy {
   const byDisc = (m: Record<string, ArrayLike<number>>) => new Map(Object.entries(m).map(([name, d]) => [hex(d), name]));
   const instructions = new Map<string, ReadonlyMap<string, string>>([[o.tredio, byDisc(TREDIO_SPONSORED)]]);
   if (o.faucet) instructions.set(o.faucet, byDisc(FAUCET_SPONSORED));
@@ -57,5 +66,6 @@ export function policyFor(o: { tredio: string; faucet?: string; lookupTables?: s
     instructions,
     needs: NEEDS,
     lookupTables: new Set(o.lookupTables ?? []),
+    ...(o.usdcMint ? { usdcMint: o.usdcMint } : {}),
   };
 }

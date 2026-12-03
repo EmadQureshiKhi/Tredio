@@ -14,7 +14,7 @@ const cfg = loadConfig(process.env);
 const log = (fields: Record<string, unknown>, msg: string) => console.log(JSON.stringify({ service: "sponsor", msg, ...fields }));
 const rpc = createRpc({ cluster: cfg.SOLANA_CLUSTER, heliusKeys: cfg.heliusKeys, extraUrls: cfg.rpcUrls, log: (m, f) => log(f, m) });
 const key = await loadKeypair(cfg.SPONSOR_KEYPAIR);
-const policy = policyFor({ tredio: cfg.programs.tredio, faucet: cfg.programs.faucet || undefined, lookupTables: cfg.lookupTables });
+const policy = policyFor({ tredio: cfg.programs.tredio, faucet: cfg.programs.faucet || undefined, lookupTables: cfg.lookupTables, usdcMint: cfg.usdcMint });
 const signerLimits = parseSignerLimits(cfg.SIGNER_LIMITS);
 const limits = {
   perSignerPerHour: cfg.PER_SIGNER_PER_HOUR,
@@ -27,7 +27,13 @@ const limits = {
 const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, log });
 
 const x402RpcUrl = cfg.heliusKeys[0] ? `https://${cfg.SOLANA_CLUSTER}.helius-rpc.com/?api-key=${cfg.heliusKeys[0]}` : cfg.SOLANA_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com";
-const x402 = x402Routes(x402RpcUrl, key, { network: cfg.SOLANA_CLUSTER === "devnet" ? SOLANA_DEVNET : SOLANA_MAINNET, payTo: cfg.treasury, asset: cfg.usdcMint, perMinute: cfg.X402_SETTLES_PER_MINUTE }, log);
+const x402 = x402Routes(
+  x402RpcUrl,
+  key,
+  sponsor,
+  { network: cfg.SOLANA_CLUSTER === "devnet" ? SOLANA_DEVNET : SOLANA_MAINNET, payTo: cfg.treasury, asset: cfg.usdcMint, perMinute: cfg.X402_SETTLES_PER_MINUTE, maxMicroLamportsPerCu: cfg.MAX_MICRO_LAMPORTS_PER_CU, minAmount: cfg.X402_MIN_AMOUNT },
+  log,
+);
 const app = new Hono();
 app.route("/x402", x402.app);
 // The app calls the sponsor, its liveness and its health from the browser.
@@ -42,12 +48,20 @@ app.get("/v1/sponsor", (c) =>
     programs: [...policy.programs],
     instructions: { tredio: Object.keys(TREDIO_SPONSORED), faucet: ["drip"] },
     needs: Object.fromEntries(policy.needs),
+    tokenAccountMint: policy.usdcMint ?? null,
     lookupTables: [...policy.lookupTables],
     limits: { ...limits, maxMicroLamportsPerCu: limits.maxMicroLamportsPerCu.toString() },
   }),
 );
-/** One signer's sponsored use today, for the admin console and for services that watch their budget. */
-app.get("/v1/sponsor/usage/:signer", (c) => c.json(sponsor.usage(c.req.param("signer"))));
+/** One signer's sponsored use today, for the admin console and for services that watch their budget (400 unless the signer is a Solana address). */
+app.get("/v1/sponsor/usage/:signer", (c) => {
+  try {
+    return c.json(sponsor.usage(c.req.param("signer")));
+  } catch (e) {
+    if (e instanceof SponsorError) return c.json({ error: e.message }, e.status);
+    throw e;
+  }
+});
 app.post("/v1/sponsor", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { transaction?: unknown } | null;
   if (!body || typeof body.transaction !== "string" || body.transaction.length > 4_000) return c.json({ error: "send { transaction: <base64 wire transaction> }" }, 400);

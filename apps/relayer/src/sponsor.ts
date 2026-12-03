@@ -2,12 +2,14 @@
 // It co-signs a transaction only when every instruction is one it sponsors, the compute price is
 // bounded, every other signer has already signed, a simulation succeeds, and the signer that asks
 // is within its limits. What the sponsor would spend is measured by that simulation (its balance
-// before and after), and counts against hourly and daily budgets.
+// before and after), and counts against hourly and daily budgets. While a request is in flight its
+// worst case is held against those budgets, so requests sent together cannot all pass one check.
 import {
   type Address,
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
+  isAddress,
   type KeyPairSigner,
   partiallySignTransaction,
   type Rpc,
@@ -48,23 +50,45 @@ export interface Limits {
   maxMicroLamportsPerCu: bigint;
 }
 
-/** Counts per key over a sliding window. */
+/**
+ * Counts per key over a sliding window. Only keys with events inside the window are kept: reading
+ * a key never stores it, a key whose events have all expired is dropped when read, and once a
+ * window every key is swept, so keys nobody reads again do not pile up either.
+ */
 export class Window {
   private events = new Map<string, Array<{ at: number; n: number }>>();
+  private swept: number;
   constructor(
     private readonly ms: number,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.swept = now();
+  }
+  /** Keys held now (for tests and health). */
+  get size(): number {
+    return this.events.size;
+  }
   sum(key: string): number {
-    const t = this.now();
-    const list = (this.events.get(key) ?? []).filter((e) => t - e.at < this.ms);
-    this.events.set(key, list);
-    return list.reduce((a, e) => a + e.n, 0);
+    const list = this.events.get(key);
+    if (!list) return 0;
+    return this.keep(key, list, this.now()).reduce((a, e) => a + e.n, 0);
   }
   add(key: string, n = 1): void {
-    const list = this.events.get(key) ?? [];
-    list.push({ at: this.now(), n });
+    const t = this.now();
+    if (t - this.swept >= this.ms) {
+      this.swept = t;
+      for (const [k, list] of this.events) this.keep(k, list, t);
+    }
+    const list = this.keep(key, this.events.get(key) ?? [], t);
+    list.push({ at: t, n });
     this.events.set(key, list);
+  }
+  /** The key's events still inside the window; the key is dropped when none are. */
+  private keep(key: string, list: Array<{ at: number; n: number }>, t: number) {
+    const live = list.filter((e) => t - e.at < this.ms);
+    if (live.length) this.events.set(key, live);
+    else this.events.delete(key);
+    return live;
   }
 }
 
@@ -75,6 +99,8 @@ export interface Checked {
   programs: Address[];
   /** The named instructions, in order (programs without a name list show as their address). */
   instructions: string[];
+  /** The most the transaction's fees can cost: 5,000 lamports a signature (precompile signatures too) and the priority fee at its compute unit limit. */
+  maxFee: number;
 }
 
 /** What the sponsor pays for. */
@@ -87,9 +113,28 @@ export interface Policy {
   needs: ReadonlyMap<string, readonly string[]>;
   /** The only address lookup tables a sponsored transaction may use. */
   lookupTables: ReadonlySet<string>;
+  /** The only mint a sponsored token account may be opened for (the deployment's USDC); without one, none is. */
+  usdcMint?: string;
 }
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+/** Lamports a signature costs (the transaction's own and every precompile's). */
+export const LAMPORTS_PER_SIGNATURE = 5_000;
+/** The runtime's compute unit limits: per instruction without a limit instruction, and per transaction. */
+const DEFAULT_UNITS_PER_INSTRUCTION = 200_000;
+const MAX_UNITS = 1_400_000;
+/**
+ * Rent held for a transaction until its simulation measures what it costs. It is more than the most
+ * one sponsored transaction opens: a coin's curve (175 bytes) and mint (82) beside the buyer's
+ * holding (53) and the surfacer's earner (57), about 0.0061 SOL; an account (413 bytes) is 0.0038.
+ */
+export const RENT_HOLD_LAMPORTS = 10_000_000;
+/** Requests checked, simulated or sent at once; more are answered 429. */
+export const MAX_IN_FLIGHT = 32;
+
+/** Priority fee in lamports: the price (micro-lamports per compute unit) at the limit, rounded up. */
+export const priorityFee = (microLamportsPerCu: bigint, units: number): number => Number((microLamportsPerCu * BigInt(units) + 999_999n) / 1_000_000n);
 
 /** Decodes a wire transaction and checks it against the sponsor's rules (no chain reads). */
 export async function check(wireBase64: string, sponsor: Address, policy: Policy, limits: Limits): Promise<Checked> {
@@ -111,15 +156,35 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   if (keys[0] !== sponsor) throw new SponsorError("the sponsor must be the fee payer");
   const programs: Address[] = [];
   const names: string[] = [];
+  let tokenAccounts = 0;
+  let price = 0n;
+  let units: number | null = null;
+  let precompileSignatures = 0;
   for (const ix of msg.instructions) {
     const program = keys[ix.programAddressIndex];
     if (!program) throw new SponsorError("an instruction's program comes from a lookup table");
     if (!policy.programs.has(program)) throw new SponsorError(`program ${program} is not sponsored`);
-    if (program === ATA && !(ix.data && ix.data.length === 1 && ix.data[0] === 1)) throw new SponsorError("only idempotent token account creation is sponsored");
-    if (program === COMPUTE_BUDGET && ix.data?.[0] === 3) {
-      const price = Buffer.from(ix.data).readBigUInt64LE(1);
-      if (price > limits.maxMicroLamportsPerCu) throw new SponsorError("compute price above the sponsor's limit");
+    if (program === ATA) {
+      if (!(ix.data && ix.data.length === 1 && ix.data[0] === 1)) throw new SponsorError("only idempotent token account creation is sponsored");
+      // Its accounts: payer, the token account, its owner, the mint, the system program, the token
+      // program. The mint must be named in full (a lookup table's entry is not read here).
+      const mint = keys[ix.accountIndices?.[3] ?? keys.length];
+      if (!policy.usdcMint || mint !== policy.usdcMint) throw new SponsorError("a token account is sponsored only for Tredio's USDC, its mint named in full");
+      if (++tokenAccounts > 1) throw new SponsorError("a sponsored transaction opens at most one token account");
     }
+    if (program === COMPUTE_BUDGET) {
+      const d = ix.data ?? new Uint8Array();
+      if (d[0] === 3) {
+        if (d.length !== 9) throw new SponsorError("a malformed compute price instruction");
+        price = Buffer.from(d).readBigUInt64LE(1);
+        if (price > limits.maxMicroLamportsPerCu) throw new SponsorError("compute price above the sponsor's limit");
+      } else if (d[0] === 2) {
+        if (d.length !== 5) throw new SponsorError("a malformed compute unit limit instruction");
+        units = Buffer.from(d).readUInt32LE(1);
+      }
+    }
+    // A precompile instruction's first byte counts its signatures, each charged like the transaction's own.
+    if (program === ED25519 || program === SECP256R1) precompileSignatures += ix.data?.[0] ?? 0;
     const listed = policy.instructions.get(program);
     if (listed) {
       const name = ix.data && ix.data.length >= 8 ? listed.get(hex(ix.data.subarray(0, 8))) : undefined;
@@ -128,9 +193,15 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
     } else names.push(program);
     programs.push(program);
   }
+  // Compute budget, precompiles, token accounts and memos alone are never paid for: the sponsor pays
+  // only where Tredio (or its faucet) is called, and the instructions that rent can be taken back
+  // from come only beside one a person signs.
+  if (!programs.some((p) => policy.instructions.has(p))) throw new SponsorError("a sponsored transaction needs a Tredio instruction");
   for (const [name, companions] of policy.needs) {
     if (names.includes(name) && !companions.some((c) => names.includes(c))) throw new SponsorError(`${name} is sponsored only beside ${companions.join(" or ")} in the same transaction`);
   }
+  const limit = Math.min(units ?? DEFAULT_UNITS_PER_INSTRUCTION * msg.instructions.length, MAX_UNITS);
+  const maxFee = LAMPORTS_PER_SIGNATURE * (msg.header.numSignerAccounts + precompileSignatures) + priorityFee(price, limit);
   // Every signer but the sponsor must have signed already, and correctly.
   const signers = keys.slice(0, msg.header.numSignerAccounts);
   let first: Address | null = null;
@@ -142,7 +213,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
     first ??= s;
   }
   if (!first) throw new SponsorError("a sponsored transaction needs a signer besides the sponsor");
-  return { tx, signer: first, programs, instructions: names };
+  return { tx, signer: first, programs, instructions: names, maxFee };
 }
 
 /** Per-signer limits that differ from the defaults (a service key that signs for many accounts). */
@@ -176,13 +247,28 @@ export interface SponsorDeps {
   limits: Limits;
   /** Signers with their own limits (for example the Autopilot executor's key). */
   signerLimits?: ReadonlyMap<string, SignerLimits>;
+  /** Requests handled at once before more are answered 429 (default `MAX_IN_FLIGHT`). */
+  maxInFlight?: number;
   now?: () => number;
   log?: (fields: Record<string, unknown>, msg: string) => void;
+}
+
+/** Lamports (and, for a signer, one transaction) held against the budgets while a spend is in flight. */
+export interface Hold {
+  /** Holds `lamports` instead, still in flight (what a simulation measured). */
+  resize(lamports: number): void;
+  /** Books `lamports` as spent in place of the hold. */
+  commit(lamports: number): void;
+  /** Drops the hold: nothing was spent. */
+  release(): void;
 }
 
 export class Sponsor {
   private hour: Window;
   private day: Window;
+  /** What requests in flight hold, under the same keys as the windows. */
+  private held = new Map<string, number>();
+  private inFlight = 0;
   sponsored = 0;
   refused = 0;
   spentLamports = 0;
@@ -194,13 +280,23 @@ export class Sponsor {
 
   /** Checks, simulates, signs and sends; returns the signature. */
   async sponsor(wireBase64: string): Promise<{ signature: string; lamports: number }> {
-    const l = this.d.limits;
+    if (this.inFlight >= (this.d.maxInFlight ?? MAX_IN_FLIGHT)) {
+      this.refused++;
+      this.d.log?.({ status: 429, reason: "busy", inFlight: this.inFlight }, "refused");
+      throw new SponsorError("the sponsor is busy; try again in a moment", 429);
+    }
+    this.inFlight++;
+    let hold: Hold | null = null;
     try {
-      const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, l);
+      const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, this.d.limits);
+      // No await from the limit checks to the hold: what requests in flight hold counts in every check,
+      // so requests sent together cannot all pass the same one. The hold comes after the signatures are
+      // checked, so nobody can tie up another key's limits with a transaction it did not sign.
       const own = this.limitsOf(c.signer);
-      if (this.hour.sum(`tx:${c.signer}`) >= own.perHour || this.day.sum(`tx:${c.signer}`) >= own.perDay) throw new SponsorError("this key reached its sponsored transactions for now; try again later", 429);
-      if (this.day.sum(`lamports:${c.signer}`) >= own.lamportsPerDay) throw new SponsorError("this key reached its sponsored budget for today", 429);
-      if (this.hour.sum("lamports") >= l.lamportsPerHour || this.day.sum("lamports") >= l.lamportsPerDay) throw new SponsorError("the sponsor reached its budget for now; try again in a little while", 503);
+      if (this.used(this.hour, `tx:${c.signer}`) >= own.perHour || this.used(this.day, `tx:${c.signer}`) >= own.perDay) throw new SponsorError("this key reached its sponsored transactions for now; try again later", 429);
+      if (this.used(this.day, `lamports:${c.signer}`) >= own.lamportsPerDay) throw new SponsorError("this key reached its sponsored budget for today", 429);
+      this.checkBudget();
+      hold = this.hold(c.signer, c.maxFee + RENT_HOLD_LAMPORTS);
       const signed = await partiallySignTransaction([this.d.sponsor.keyPair], c.tx);
       const wire = getBase64EncodedWireTransaction(signed);
       // Simulate with every signature in place, reading the sponsor's balance before and after.
@@ -211,18 +307,15 @@ export class Sponsor {
       if (sim.value.err) throw new SponsorError(`the transaction fails: ${JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`, 400, [...(sim.value.logs ?? [])].slice(-12));
       const after = sim.value.accounts?.[0]?.lamports ?? before;
       // The fee is charged on top of what the simulation shows moving.
-      const lamports = Math.max(0, Number(before - BigInt(after))) + 5_000 * Object.keys(signed.signatures).length;
+      const lamports = Math.max(0, Number(before - BigInt(after))) + LAMPORTS_PER_SIGNATURE * Object.keys(signed.signatures).length;
+      hold.resize(lamports);
       const signature = await this.d.rpc.sendTransaction(wire, { encoding: "base64", skipPreflight: true, maxRetries: 3n }).send();
-      this.hour.add(`tx:${c.signer}`);
-      this.day.add(`tx:${c.signer}`);
-      this.day.add(`lamports:${c.signer}`, lamports);
-      this.hour.add("lamports", lamports);
-      this.day.add("lamports", lamports);
+      hold.commit(lamports);
       this.sponsored++;
-      this.spentLamports += lamports;
       this.d.log?.({ signer: c.signer, lamports, signature, instructions: c.instructions.join(",") }, "sponsored");
       return { signature, lamports };
     } catch (e) {
+      hold?.release();
       this.refused++;
       if (e instanceof SponsorError) {
         this.d.log?.({ status: e.status, reason: e.message }, "refused");
@@ -232,7 +325,18 @@ export class Sponsor {
       const message = redact(String((e as Error)?.message ?? e));
       this.d.log?.({ status: 503, error: message.slice(0, 500), cause: redact(String((e as { cause?: unknown })?.cause ?? "")).slice(0, 300) || undefined }, "could not sponsor");
       throw new SponsorError(`could not sponsor: ${message.slice(0, 200)}`, 503);
+    } finally {
+      this.inFlight--;
     }
+  }
+
+  /**
+   * Holds `lamports` against the sponsor's hourly and daily budgets (all signers together) for a spend
+   * outside `sponsor`, such as an x402 settlement; refuses with 503 once those budgets are spent.
+   */
+  reserve(lamports: number): Hold {
+    this.checkBudget();
+    return this.hold(null, lamports);
   }
 
   /** The per-signer limits that apply to `signer`. */
@@ -241,14 +345,70 @@ export class Sponsor {
     return this.d.signerLimits?.get(signer) ?? { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay };
   }
 
-  /** What `signer` has used today and may still use. */
+  /** What `signer` has used today and may still use; refuses (400) anything but a Solana address. */
   usage(signer: string) {
+    if (!isAddress(signer)) throw new SponsorError("not a Solana address", 400);
     const own = this.limitsOf(signer);
     return { limits: own, lastHour: this.hour.sum(`tx:${signer}`), lastDay: this.day.sum(`tx:${signer}`), lamportsLastDay: this.day.sum(`lamports:${signer}`) };
   }
 
   budgets() {
-    return { spentLastHour: this.hour.sum("lamports"), spentLastDay: this.day.sum("lamports") };
+    return { spentLastHour: this.hour.sum("lamports"), spentLastDay: this.day.sum("lamports"), heldLamports: this.held.get("lamports") ?? 0 };
+  }
+
+  /** Keys the sponsor keeps in memory now (the windows' and the holds'). */
+  get trackedKeys(): number {
+    return this.hour.size + this.day.size + this.held.size;
+  }
+
+  /** Booked plus held by requests in flight. */
+  private used(w: Window, key: string): number {
+    return w.sum(key) + (this.held.get(key) ?? 0);
+  }
+
+  private checkBudget(): void {
+    const l = this.d.limits;
+    if (this.used(this.hour, "lamports") >= l.lamportsPerHour || this.used(this.day, "lamports") >= l.lamportsPerDay) throw new SponsorError("the sponsor reached its budget for now; try again in a little while", 503);
+  }
+
+  /** Holds `lamports` (and one transaction for `signer`) until committed or released, whichever comes first. */
+  private hold(signer: string | null, lamports: number): Hold {
+    const bump = (key: string, by: number) => {
+      const v = (this.held.get(key) ?? 0) + by;
+      if (v > 0) this.held.set(key, v);
+      else this.held.delete(key);
+    };
+    const lamportKeys = signer ? ["lamports", `lamports:${signer}`] : ["lamports"];
+    let amount = lamports;
+    let open = true;
+    const close = () => {
+      if (!open) return false;
+      open = false;
+      if (signer) bump(`tx:${signer}`, -1);
+      for (const k of lamportKeys) bump(k, -amount);
+      return true;
+    };
+    if (signer) bump(`tx:${signer}`, 1);
+    for (const k of lamportKeys) bump(k, amount);
+    return {
+      resize: (n) => {
+        if (!open) return;
+        for (const k of lamportKeys) bump(k, n - amount);
+        amount = n;
+      },
+      commit: (n) => {
+        if (!close()) return;
+        this.hour.add("lamports", n);
+        this.day.add("lamports", n);
+        if (signer) {
+          this.hour.add(`tx:${signer}`);
+          this.day.add(`tx:${signer}`);
+          this.day.add(`lamports:${signer}`, n);
+        }
+        this.spentLamports += n;
+      },
+      release: () => void close(),
+    };
   }
 }
 

@@ -18,8 +18,8 @@ import { join } from "node:path";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { type Address, createKeyPairSignerFromBytes, type Signature } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { createSender, payAndFetch, X402_NETWORK } from "@tredio/mcp";
-import { createRpc, faucet, keysFrom } from "@tredio/sdk";
+import { payAndFetch, X402_NETWORK } from "@tredio/mcp";
+import { createRpc, faucet, keysFrom, loadKeypair, send } from "@tredio/sdk";
 
 const ROOT = join(import.meta.dir, "..");
 const D = JSON.parse(readFileSync(join(ROOT, "deployments/devnet.json"), "utf8")) as { accounts: { usdcMint: Address }; roles: { treasury: Address } };
@@ -67,14 +67,15 @@ if (unpaid.status !== 402) fail(`expected 402, got ${unpaid.status}`);
 log(`1. GET ${url} -> 402 with ${unpaid.headers.get("payment-required") ? "PAYMENT-REQUIRED" : "no header"}`);
 log(`   payer ${payer.address} holds ${sol} SOL`);
 
-// 2. Test USDC into the payer's wallet, the sponsor paying the fee.
+// 2. Test USDC into the payer's wallet. The sponsor pays for a faucet draw only beside a deposit into a
+// Tredio account (a bare key could otherwise keep the rent of the token account it opens), so the
+// team's funding key pays this one draw; the payment itself is still sponsored, through x402.
 let have = await balanceOf(payerUsdc);
 if (have < USDC) {
-  const sender = await createSender({ rpc, session: payer, sponsorUrl: SPONSOR, computeUnits: 60_000 });
-  const drip = await sender.send([await faucet.getDripInstructionAsync({ wallet: payer, payer: sender.payer, amount: 10n * USDC })]);
-  if (!drip.ok) fail(`faucet: ${drip.error?.message ?? "refused"}`);
+  const funder = await loadKeypair(process.env.FUNDER_KEYPAIR ?? join(KEYS, "deployer.json"));
+  const drip = await send(rpc, funder, [await faucet.getDripInstructionAsync({ wallet: payer, payer: funder, amount: 10n * USDC })], { computeUnits: 60_000 });
   have = await balanceOf(payerUsdc);
-  log(`2. faucet: 10 test USDC to ${payerUsdc}, fee paid by the sponsor ${sender.payer.address}: ${tx(drip.signature)}`);
+  log(`2. faucet: 10 test USDC to ${payerUsdc}, fee paid by the team's funding key ${funder.address}: ${tx(drip.signature as Signature)}`);
 } else {
   log(`2. the payer holds ${Number(have) / 1e6} USDC`);
 }
