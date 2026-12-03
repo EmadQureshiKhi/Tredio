@@ -362,7 +362,7 @@ function SourcesCard({ detail, relisted }: { detail: TrendDetail; relisted: stri
                       </Badge>
                     ) : null}
                   </p>
-                  <p className="mt-0.5 truncate text-[12.5px] text-text-3">
+                  <p className="mt-0.5 text-[12.5px] leading-[18px] text-text-3">
                     {r ? (stale ? `${SOURCES[s].note}, ${ago(r.observedAt)}: past its ${window(SOURCE_MAX_AGE_SEC[s])} window, left out of the blend` : `${SOURCES[s].note}, ${ago(r.observedAt)}`) : "Not measured yet"}
                   </p>
                 </div>

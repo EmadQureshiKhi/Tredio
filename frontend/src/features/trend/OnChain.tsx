@@ -46,8 +46,8 @@ export default function OnChain({ trend }: { trend: Trend }) {
         {items.map((it) => (
           <li key={`${it.label}-${it.account}`} className="flex items-center gap-4 py-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate font-strong text-[13.5px] text-text">{it.label}</p>
-              <p className="truncate text-[12px] text-text-3">{it.note}</p>
+              <p className="font-strong text-[13.5px] text-text [overflow-wrap:anywhere]">{it.label}</p>
+              <p className="text-[12px] leading-[17px] text-text-3">{it.note}</p>
             </div>
             <ExplorerLink href={explorerAddress(it.account)} className="num shrink-0 font-mono text-[12.5px] text-text-2" testId="onchain-link">
               {shortAddress(it.account)}
