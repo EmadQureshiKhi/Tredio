@@ -67,7 +67,7 @@ fn usdc(o: &Oracle, acct: &Address) -> u64 {
 fn withdraw(o: &Oracle, acct: Address, signer: &Keypair, amount: u64, dest: Address, token: Address) -> solana_instruction::Instruction {
     ix(
         tredio_id(),
-        tredio::instruction::OwnerCall { action: OwnerAction::Withdraw { amount } },
+        tredio::instruction::OwnerCall { action: OwnerAction::Withdraw { amount, destination: pk(&dest) } },
         vec![r(o.s.config), w(acct), rs(signer.pubkey()), r(ix_sysvar()), w(o.s.vault), w(dest), r(token)],
     )
 }

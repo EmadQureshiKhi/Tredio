@@ -352,7 +352,7 @@ fn random_sequences_keep_the_invariants() {
                             &[&wallet],
                             vec![ix(
                                 tredio_id(),
-                                tredio::instruction::OwnerCall { action: tredio::state::OwnerAction::Withdraw { amount } },
+                                tredio::instruction::OwnerCall { action: tredio::state::OwnerAction::Withdraw { amount, destination: pk(&dest) } },
                                 vec![r(f.o.s.config), w(acct), rs(wallet.pubkey()), r(ix_sysvar()), w(f.o.s.vault), w(dest), r(token_program())],
                             )],
                         )

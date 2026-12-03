@@ -164,11 +164,13 @@ fn apply(ctx: Context<OwnerCall>, action: OwnerAction) -> Result<()> {
             emit!(SessionRevoked { account: key, session });
             Ok(())
         }
-        OwnerAction::Withdraw { amount } => {
+        OwnerAction::Withdraw { amount, destination: to } => {
             require!(amount > 0, TredioError::ZeroAmount);
             let (Some(vault), Some(destination), Some(token_program)) = (&ctx.accounts.vault, &ctx.accounts.destination, &ctx.accounts.token_program) else {
                 return err!(TredioError::WrongTokenAccount);
             };
+            // The token account the owner named, and no other.
+            require_keys_eq!(destination.key(), to, TredioError::WrongTokenAccount);
             let a = &mut ctx.accounts.account;
             a.debit(amount)?;
             let config = &ctx.accounts.config;

@@ -144,11 +144,11 @@ fn outcome_tokens_move_to_a_wallet_and_back() {
     );
     o.s.w.send(&[], vec![create]).ok();
     let mv = |amount: u64, out: bool, signer: &solana_keypair::Keypair| {
-        let metas = vec![r(o.s.config), r(series), w(up), r(acct), w(position_of(&acct, 1)), w(wallet_ata), rs(signer.pubkey()), r(token_program())];
         if out {
+            let metas = vec![r(o.s.config), r(series), w(up), r(acct), w(position_of(&acct, 1)), w(wallet_ata), rs(signer.pubkey()), r(token_program())];
             ix(tredio_id(), tredio::instruction::WithdrawOutcome { amount }, metas)
         } else {
-            ix(tredio_id(), tredio::instruction::DepositOutcome { amount }, metas)
+            deposit_outcome_ix(series, 1, up, acct, wallet_ata, &signer.pubkey(), &payer, amount)
         }
     };
     let m = mv(2 * USDC, true, &session);

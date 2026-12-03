@@ -158,10 +158,13 @@ pub struct SessionGrant {
     pub daily_cap: u64,
 }
 
-/// Requests an owner makes; a wallet signs the transaction, a passkey signs the request.
+/// Requests an owner makes; a wallet signs the transaction, a passkey signs the request. Every
+/// account a request moves value to is named in it, so a passkey's signature covers where the value
+/// goes and nobody who relays the request can point it elsewhere.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, PartialEq, Eq, Debug)]
 pub enum OwnerAction {
     GrantSession(SessionGrant),
     RevokeSession { session: Pubkey },
-    Withdraw { amount: u64 },
+    /// USDC to `destination`, a token account of the deployment's USDC.
+    Withdraw { amount: u64, destination: Pubkey },
 }

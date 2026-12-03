@@ -230,7 +230,7 @@ pub mod tredio {
         series::withdraw_outcome(ctx, amount)
     }
 
-    pub fn deposit_outcome(ctx: Context<MoveOutcome>, amount: u64) -> Result<()> {
+    pub fn deposit_outcome(ctx: Context<DepositOutcome>, amount: u64) -> Result<()> {
         series::deposit_outcome(ctx, amount)
     }
 

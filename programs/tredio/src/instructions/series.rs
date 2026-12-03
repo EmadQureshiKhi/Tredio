@@ -433,9 +433,33 @@ pub fn withdraw_outcome(ctx: Context<MoveOutcome>, amount: u64) -> Result<()> {
     Ok(())
 }
 
-/// Anyone holding Up or Down SPL tokens moves them into a trading account's position.
-pub fn deposit_outcome(ctx: Context<MoveOutcome>, amount: u64) -> Result<()> {
+#[derive(Accounts)]
+pub struct DepositOutcome<'info> {
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    /// The series' Up or Down mint.
+    #[account(mut, constraint = mint.key() == series.up_mint || mint.key() == series.down_mint @ TredioError::WrongMarket)]
+    pub mint: Box<Account<'info, Mint>>,
+    pub account: Box<Account<'info, TradingAccount>>,
+    /// Opened again when it was closed (an empty position of a settled series can be closed by
+    /// anyone), so tokens held in a wallet can always come back and redeem.
+    #[account(init_if_needed, payer = payer, space = 8 + Position::INIT_SPACE, seeds = [b"pos", account.key().as_ref(), series.id.to_le_bytes().as_ref()], bump)]
+    pub position: Box<Account<'info, Position>>,
+    #[account(mut, token::mint = mint)]
+    pub wallet_tokens: Box<Account<'info, anchor_spl::token::TokenAccount>>,
+    pub wallet: Signer<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Anyone holding Up or Down SPL tokens moves them into a trading account's position, before or
+/// after the series settles; the position is opened again if it was closed.
+pub fn deposit_outcome(ctx: Context<DepositOutcome>, amount: u64) -> Result<()> {
     require!(amount > 0, TredioError::ZeroAmount);
+    let (account_key, series_id) = (ctx.accounts.account.key(), ctx.accounts.series.id);
+    init_position(&mut ctx.accounts.position, account_key, series_id, ctx.bumps.position, ctx.accounts.payer.key());
     let up = ctx.accounts.mint.key() == ctx.accounts.series.up_mint;
     anchor_spl::token::burn(
         CpiContext::new(

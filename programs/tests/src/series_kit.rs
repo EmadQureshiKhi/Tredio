@@ -76,3 +76,13 @@ pub fn trader(o: &mut Oracle, usdc: u64, cap: u64) -> (Keypair, Keypair, Address
         .ok();
     (wallet, session, acct)
 }
+
+/// `deposit_outcome`: `wallet` moves `amount` Up or Down tokens (`mint`) from `tokens` into `acct`'s
+/// position in series `id`, which is opened again at `payer`'s cost if it was closed.
+pub fn deposit_outcome_ix(series: Address, id: u64, mint: Address, acct: Address, tokens: Address, wallet: &Address, payer: &Address, amount: u64) -> solana_instruction::Instruction {
+    ix(
+        tredio_id(),
+        tredio::instruction::DepositOutcome { amount },
+        vec![r(series), w(mint), r(acct), w(position_of(&acct, id)), w(tokens), rs(*wallet), ws(*payer), r(token_program()), r(system())],
+    )
+}
