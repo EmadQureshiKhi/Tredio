@@ -74,10 +74,10 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 ## Why Solana
 
 - **Signatures checked by the chain, cheaply.**
-  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report costs about 26,000 compute units in 1,066 bytes with three signatures, measured in LiteSVM (the live threshold of four adds one more signature of 64 bytes).
+  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report costs about 23,400 compute units in 1,066 bytes with three signatures, measured in LiteSVM (the live threshold of four adds one more signature of 64 bytes).
   The secp256r1 precompile verifies a passkey's WebAuthn assertion, so Face ID or a security key can own an account with no seed phrase.
 - **An order book that lives on chain.**
-  Each series' book is one zero-copy account with 128 maker seats and 128 orders a side; a session order that sweeps 40 makers costs about 63,500 compute units in 560 bytes.
+  Each series' book is one zero-copy account with 128 maker seats and 128 orders a side; a session order that sweeps 40 makers costs about 67,800 compute units in 560 bytes.
   Every resting order, fill and fee is in program state anyone can read.
 - **Someone else can pay.**
   A Solana transaction names its fee payer separately from its signers, so the sponsor pays fees and rent while the person's session key authorises the trade.
@@ -111,6 +111,7 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 Every address, the signer set and the build hashes are in [deployments/devnet.json](deployments/devnet.json).
 The oracle's six signer keys are all run by the Tredio team; the enclave's key exists only inside the enclave.
 The house market maker, the team's demo traders and every test account carry on-chain labels, so the app tags them as house or demo wherever they appear; `bun scripts/label-demo.ts list` shows every trading account and its label.
+Devnet activity so far comes mostly from these labelled demo accounts, which trade every market end to end so the protocol can be seen working at any hour; outside testers and the public launch campaign follow as mainnet approaches.
 
 ## Check it yourself
 
@@ -131,8 +132,8 @@ To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](
 ## Security
 
 The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 13 theorems rest only on Lean's standard axioms.
-No third party has audited them yet.
-[SECURITY.md](SECURITY.md) lists what each check covers, what it found and what is not covered, and how to report an issue.
+An independent audit of the `tredio` program comes before mainnet ([ROADMAP.md](ROADMAP.md)).
+[SECURITY.md](SECURITY.md) lists what each check covers, what it and an external review found, how each finding was fixed, and how to report an issue.
 
 ## Run it
 

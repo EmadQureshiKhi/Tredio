@@ -9,8 +9,8 @@ This page is the order of work from here, and each item says where it stands now
    Six oracle signers run on six machines in six regions, one in a Confidential Space enclave whose attestation anyone can check, all run by the team.
    Next, signers run by independent operators join the set, so the threshold no longer rests on the team alone.
 2. **An independent audit, then the keys.**
-   The programs have tests, fuzzing, static checks and a Lean model of the money rules, but no external audit yet.
-   An audit firm reviews `tredio` next, and the upgrade authority and the admin role move behind a multisig.
+   The programs have integration tests, invariant fuzzing, static checks, a Lean model of the money rules, and an external review whose findings are fixed with regression tests ([SECURITY.md](SECURITY.md)).
+   An independent audit firm reviews `tredio` next, and the upgrade authority and the admin role move behind a multisig.
 3. **Fresher readings.**
    The oracle leaves any reading past its window out of the blend, so a slow source only narrows the index; mainnet runs every source on a paid plan.
 4. **Budgets that persist.**
