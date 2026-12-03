@@ -48,7 +48,7 @@ solana-verify get-program-hash HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN --ur
 
 | Program | Executable sha256 |
 | --- | --- |
-| `tredio` | `97e701cc7fb4b2d63dd70fb12a21a38a3e52bd99ae20ca1732e3a32535d1c888` |
+| `tredio` | `fa355e55f7cbf34466a6d289b3b2c8a6b93e18caf1d2a5dbedeecc396904eeaf` |
 | `tredio_faucet` | `4713b25aa7fa1ee11ebfff0b1440df93d27a2f94ea67905a5798147d27d682cb` |
 
 Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/security](https://tredio.bid/security) and [tredio.bid/source](https://tredio.bid/source).
