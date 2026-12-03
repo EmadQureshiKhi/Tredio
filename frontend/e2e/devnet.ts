@@ -16,7 +16,7 @@ import {
 } from "@solana/kit";
 import { pdas, tredio } from "@tredio/sdk/browser";
 import { rpc } from "../src/lib/solana/rpc";
-import { activation } from "../src/lib/api";
+import { solvedTicket } from "../src/lib/account/puzzle";
 import { ticketInstruction } from "../src/lib/account/owner";
 import { execute } from "../src/lib/solana/tx";
 import { dripAndDeposit, mintSets, placeOrder } from "../src/lib/trade/builders";
@@ -201,7 +201,7 @@ async function makerAccount(makerSeed: Uint8Array, usdc: bigint): Promise<{ wall
   const wallet = await signerOf(makerSeed);
   const acct = await pdas.walletAccount(wallet.address);
   if (!(await readAccount(acct))) {
-    const ticket = await activation.ticket({ wallet: wallet.address });
+    const ticket = await solvedTicket({ wallet: wallet.address });
     if (!ticket) throw new Error("the API issues no activation tickets");
     const ownerSeed = Uint8Array.from(getAddressEncoder().encode(wallet.address));
     await execute({ computeUnits: 120_000, build: async (payer) => [ticketInstruction(ticket, ownerSeed), await tredio.getOpenWalletAccountInstructionAsync({ wallet, payer, ticketExpires: BigInt(ticket.expiresAt) })] });

@@ -1,9 +1,10 @@
 // The sponsor service: `GET /v1/sponsor` names the fee payer and the limits; `POST /v1/sponsor`
 // with `{ transaction }` (base64 wire transaction, fee payer the sponsor, every other signer
 // signed) checks, simulates, co-signs and sends it, answering `{ signature }`.
-import { createRpc, loadKeypair } from "@tredio/sdk";
+import { ALLOWANCE, createRpc, loadKeypair } from "@tredio/sdk";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { ApiAllowances } from "./allowance";
 import { loadConfig } from "./config";
 import { policyFor, TREDIO_SPONSORED } from "./policy";
 import { parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
@@ -24,7 +25,9 @@ const limits = {
   lamportsPerDay: Math.round(cfg.SOL_PER_DAY * 1e9),
   maxMicroLamportsPerCu: cfg.MAX_MICRO_LAMPORTS_PER_CU,
 };
-const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, log });
+// Each account's allowance grows with its real use (allowance.ts); without the API, every key gets the flat per-signer terms.
+const allowances = cfg.API_URL ? new ApiAllowances(cfg.API_URL.replace(/\/$/, ""), fetch, Date.now, log) : undefined;
+const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, allowances, log });
 
 const x402RpcUrl = cfg.heliusKeys[0] ? `https://${cfg.SOLANA_CLUSTER}.helius-rpc.com/?api-key=${cfg.heliusKeys[0]}` : cfg.SOLANA_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com";
 const x402 = x402Routes(
@@ -51,12 +54,14 @@ app.get("/v1/sponsor", (c) =>
     tokenAccountMint: policy.usdcMint ?? null,
     lookupTables: [...policy.lookupTables],
     limits: { ...limits, maxMicroLamportsPerCu: limits.maxMicroLamportsPerCu.toString() },
+    // With the API, each account's per-signer limits are its allowance: these terms, grown by its use.
+    allowance: allowances ? ALLOWANCE : null,
   }),
 );
 /** One signer's sponsored use today, for the admin console and for services that watch their budget (400 unless the signer is a Solana address). */
-app.get("/v1/sponsor/usage/:signer", (c) => {
+app.get("/v1/sponsor/usage/:signer", async (c) => {
   try {
-    return c.json(sponsor.usage(c.req.param("signer")));
+    return c.json(await sponsor.usage(c.req.param("signer")));
   } catch (e) {
     if (e instanceof SponsorError) return c.json({ error: e.message }, e.status);
     throw e;

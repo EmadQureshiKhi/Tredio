@@ -61,6 +61,11 @@ function Checklist({ ceremony }: { ceremony: Ceremony }) {
             <span className="min-w-0">
               <span className={cn("block font-strong text-[14px] leading-6 transition-colors duration-300", state === "waiting" ? "text-text-3" : "text-text")}>{s.title}</span>
               <span className={cn("block text-[12.5px] leading-[18px] transition-colors duration-300", state === "waiting" ? "text-text-3" : "text-text-2")}>{s.note}</span>
+              {state === "active" && ceremony.check !== undefined && ceremony.check < 1 ? (
+                <span className="mt-1 block text-[12.5px] leading-[18px] text-text-2" data-testid="signup-check" role="status">
+                  A quick check that keeps fake accounts out: <span className="num">{Math.round(ceremony.check * 100)}%</span>
+                </span>
+              ) : null}
             </span>
             <span className="sr-only">{state === "done" ? "done" : state === "active" ? "in progress" : "waiting"}</span>
           </li>

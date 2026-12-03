@@ -14,6 +14,7 @@ import { FollowSheet } from "@/features/copy/FollowSheet";
 import { PageHeader, StaleNote } from "@/features/autopilot/shared/kit";
 import { CallSheet } from "@/features/callers/CallSheet";
 import { useCallerIdentity } from "@/features/callers/identity";
+import { CALLER_BAR, recordNote, TRADER_BAR } from "./record";
 
 export type LeadersTab = "callers" | "traders" | "autopilot";
 
@@ -85,28 +86,41 @@ function CallerBoard({ rows, stale, onRetry, onCall }: { rows: CallerRow[]; stal
         {/* A new resolution that changes the ranks glides each caller to their new place. */}
         <ol className="relative" data-testid="caller-board">
           <AnimatePresence initial={false} mode="popLayout">
-            {rows.map((c, i) => (
-              <m.li key={c.address} {...listItem} className="border-b border-line last:border-b-0" data-testid="caller-line" data-caller={c.address}>
-                <CallerLine c={c} rank={i + 1} mine={me.known === c.address} />
-              </m.li>
-            ))}
+            {rows.flatMap((c, i) => {
+              const line = (
+                <m.li key={c.address} {...listItem} className="border-b border-line last:border-b-0" data-testid="caller-line" data-caller={c.address} data-ranked={c.ranked}>
+                  <CallerLine c={c} rank={c.ranked ? i + 1 : null} mine={me.known === c.address} />
+                </m.li>
+              );
+              return !c.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Not ranked yet" />, line] : [line];
+            })}
           </AnimatePresence>
         </ol>
       </div>
       {stale ? <StaleNote onRetry={onRetry} what="the leaderboard" /> : null}
       <p className="text-[12.5px] leading-5 text-text-3">
-        Ranked by Wilson score: the hit rate you can be 95% sure of given how many calls resolved, so 9 hits of 10 ranks above 1 of 1. Up calls hit when attention closes above where it opened; down calls when it closes at or below.
+        Ranked by Wilson score: the hit rate you can be 95% sure of given how many calls resolved, so 9 hits of 10 ranks above 1 of 1. {CALLER_BAR} Up calls hit when attention closes above where it opened; down calls when it closes at or below.
       </p>
     </div>
   );
 }
 
-function CallerLine({ c, rank, mine }: { c: CallerRow; rank: number; mine: boolean }) {
+/** A heading line inside a ranked list, before the rows below the bar. */
+function GroupLine({ title }: { title: string }) {
+  return (
+    <m.li {...listItem} className="border-b border-line bg-surface-2 px-4 py-2 text-[11.5px] uppercase tracking-[0.08em] text-text-3 md:px-5" data-testid="unranked-group">
+      {title}
+    </m.li>
+  );
+}
+
+function CallerLine({ c, rank, mine }: { c: CallerRow; rank: number | null; mine: boolean }) {
   const href = `/c/${c.handle ?? c.address}`;
   const resolved = c.resolved;
+  const note = c.ranked ? "" : recordNote(c);
   return (
     <Link href={href} className={cn("grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 transition-colors hover:bg-surface-2 md:min-h-[68px] md:grid-cols-[48px_minmax(0,1fr)_90px_90px_110px_70px] md:px-5", mine ? "bg-primary-soft" : "")}>
-      <span className={cn("num font-strong text-[14px]", rank <= 3 ? "text-primary" : "text-text-3")}>{rank}</span>
+      <span className={cn("num font-strong text-[14px]", rank !== null && rank <= 3 ? "text-primary" : "text-text-3")}>{rank ?? "-"}</span>
       <span className="flex min-w-0 items-center gap-3">
         <Avatar address={c.address} size={32} />
         <span className="min-w-0">
@@ -117,7 +131,13 @@ function CallerLine({ c, rank, mine }: { c: CallerRow; rank: number; mine: boole
           <span className="block truncate text-[12px] text-text-3 md:hidden">
             {resolved ? `${Math.round(c.hitRate * 100)}% of ${resolved} · score ${(c.score * 100).toFixed(1)}` : "No calls resolved yet"} · {c.open} open
           </span>
-          {c.linked_account ? <span className="hidden text-[12px] text-text-3 md:block">Trades on Autopilot</span> : null}
+          {note ? (
+            <span className="block truncate text-[12px] text-text-3" data-testid="caller-needs">
+              {note}
+            </span>
+          ) : c.linked_account ? (
+            <span className="hidden text-[12px] text-text-3 md:block">Trades on Autopilot</span>
+          ) : null}
         </span>
       </span>
       <span className="num text-right font-strong text-[14px] text-text md:hidden">{resolved ? `${Math.round(c.hitRate * 100)}%` : "-"}</span>
@@ -253,14 +273,15 @@ function AllTraders() {
         </div>
         <ol className="relative" data-testid="all-traders">
           <AnimatePresence initial={false} mode="popLayout">
-            {rows.map((t, i) => {
+            {rows.flatMap((t, i) => {
               const a = t.account;
               const self = a === me;
               const name = nameOf(a);
               const pnl = t.realizedPnlUsdc;
-              return (
-                <m.li key={a} {...listItem} className={cn("grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 md:grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] md:px-5", self ? "bg-primary-soft" : "")} data-testid="trader-row" data-account={a}>
-                  <span className={cn("num font-strong text-[14px]", i < 3 ? "text-primary" : "text-text-3")}>{i + 1}</span>
+              const note = t.ranked ? "" : recordNote(t);
+              const row = (
+                <m.li key={a} {...listItem} className={cn("grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 md:grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] md:px-5", self ? "bg-primary-soft" : "")} data-testid="trader-row" data-account={a} data-ranked={t.ranked}>
+                  <span className={cn("num font-strong text-[14px]", t.ranked && i < 3 ? "text-primary" : "text-text-3")}>{t.ranked ? i + 1 : "-"}</span>
                   <Link href={`/c/${a}`} className="flex min-w-0 items-center gap-3 rounded-lg hover:underline hover:underline-offset-4">
                     {isBot(a) ? (
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-on-primary">
@@ -278,6 +299,11 @@ function AllTraders() {
                       <span className="num block truncate text-[12px] text-text-3 md:hidden">
                         {compact(t.volumeUsdc)} USDC volume · {t.closedTrades} closed{t.closedTrades ? ` · ${Math.round(t.winRate * 100)}% wins` : ""}
                       </span>
+                      {note ? (
+                        <span className="block truncate text-[12px] text-text-3" data-testid="trader-needs">
+                          {note}
+                        </span>
+                      ) : null}
                     </span>
                   </Link>
                   <span className={cn("num text-right font-strong text-[14px]", Math.abs(pnl) < 0.005 ? "text-text" : pnl > 0 ? "text-up" : "text-down")}>{usdc(pnl, { sign: true })}</span>
@@ -293,12 +319,16 @@ function AllTraders() {
                   </span>
                 </m.li>
               );
+              // The first trader below the bar opens the "building a record" group.
+              return !t.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Building a record" />, row] : [row];
             })}
           </AnimatePresence>
         </ol>
       </div>
       {traders.isRefetchError ? <StaleNote onRetry={() => void traders.refetch()} what="the rankings" /> : null}
-      <p className="text-[12.5px] leading-5 text-text-3">Realized PnL on closed positions across outcome markets, attention perps and trend coins, after fees. Accounts marked House or Demo trader are run by the Tredio team and labelled on chain. Copying mirrors a trader inside your caps.</p>
+      <p className="text-[12.5px] leading-5 text-text-3">
+        Realized PnL on closed positions across outcome markets, attention perps and trend coins, after fees. {TRADER_BAR} Accounts marked House or Demo trader are run by the Tredio team and labelled on chain. Copying mirrors a trader inside your caps.
+      </p>
       <FollowSheet leader={follow?.leader ?? null} name={follow?.name} open={open} onOpenChange={setOpen} />
     </div>
   );

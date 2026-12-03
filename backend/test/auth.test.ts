@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { getAddressDecoder, getAddressEncoder } from "@solana/kit";
-import { approvalMessage, ownerApprovalDigest, ownerRequests, pdas, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
+import { approvalMessage, ownerApprovalDigest, ownerRequests, pdas, solvePuzzle, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
+import { SignupPuzzle } from "../src/activation/puzzle";
 import { ActivationTickets, TicketError } from "../src/activation/tickets";
 import { OwnerApprovals } from "../src/api/owner-approval";
 import type { AccountView } from "../src/api/solana-auth";
@@ -106,6 +107,50 @@ describe("database-backed", () => {
     const e = await tickets.issue({ wallet: WALLET.address }, "198.51.100.1").catch((x: unknown) => x);
     expect(e).toBeInstanceOf(TicketError);
     expect((e as TicketError).status).toBe(409);
+  });
+
+  test("with the sign-up puzzle, a new ticket needs a solved challenge for its account, sized for the caller's network", async () => {
+    const puzzle = (mode: "required" | "optional") => (seed: Uint8Array) => new SignupPuzzle(seed, { mode, bits: 4, count: 4, maxExtraBits: 3 }, () => NOW * 1000);
+    const tickets = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, { ...limits, perIpPerHour: 5 }, () => NOW * 1000, puzzle("required"));
+    const solved = async (owner: { wallet: string }, ip: string) => {
+      const c = await tickets.challenge(owner, ip);
+      return { challenge: c.challenge, nonces: solvePuzzle(Buffer.from(c.salt, "hex"), Uint8Array.from(getAddressEncoder().encode(c.account as never)), c.bits, c.count), bits: c.bits };
+    };
+    const status = (p: Promise<unknown>) => p.then(() => 200, (e: unknown) => (e as TicketError).status);
+    // No solution, another account's solution, or a wrong one: no ticket and nothing counted.
+    expect(await status(tickets.issue({ wallet: STRANGER.address }, "203.0.113.5"))).toBe(428);
+    const forWallet = await solved({ wallet: WALLET.address }, "203.0.113.5");
+    expect(await status(tickets.issue({ wallet: STRANGER.address }, "203.0.113.5", forWallet))).toBe(400);
+    expect(await status(tickets.issue({ wallet: WALLET.address }, "203.0.113.5", { ...forWallet, nonces: [0, 0, 0, 0] }))).toBe(400);
+    expect((await sql`SELECT count(*)::int AS n FROM activation_tickets`)[0]!.n).toBe(0);
+    // The first three accounts from a network cost the base work; the fourth twice that.
+    const a = await solved({ wallet: WALLET.address }, "203.0.113.5");
+    expect(a.bits).toBe(4);
+    await tickets.issue({ wallet: WALLET.address }, "203.0.113.5", a);
+    // The same solution again only renews that account's ticket.
+    await tickets.issue({ wallet: WALLET.address }, "203.0.113.5", a);
+    expect((await sql`SELECT count(*)::int AS n FROM activation_tickets`)[0]!.n).toBe(1);
+    await tickets.issue({ wallet: STRANGER.address }, "203.0.113.5", await solved({ wallet: STRANGER.address }, "203.0.113.5"));
+    const b = await solved({ wallet: EXECUTOR.address }, "203.0.113.5");
+    expect(b.bits).toBe(4);
+    const c = await solved({ wallet: SESSION.address }, "203.0.113.5");
+    await tickets.issue({ wallet: EXECUTOR.address }, "203.0.113.5", b);
+    // `c` was sized before the third account opened: it is refused with a fresh, harder challenge.
+    const stale = await tickets.issue({ wallet: SESSION.address }, "203.0.113.5", c).catch((e: unknown) => e as TicketError);
+    expect(stale).toBeInstanceOf(TicketError);
+    expect((stale as TicketError).status).toBe(428);
+    expect((stale as TicketError).challenge).toMatchObject({ account: await pdas.walletAccount(SESSION.address), bits: 5 });
+    expect((await solved({ wallet: SESSION.address }, "203.0.113.5")).bits).toBe(5);
+    // Another network still starts at the base work.
+    expect((await solved({ wallet: SESSION.address }, "198.51.100.1")).bits).toBe(4);
+    // A network at its cap is refused before it solves anything.
+    const capped = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, { ...limits, perIpPerHour: 3 }, () => NOW * 1000, puzzle("required"));
+    expect(await status(capped.challenge({ wallet: SESSION.address }, "203.0.113.5"))).toBe(429);
+    // Optional: a page without the puzzle still gets a ticket, and a sent solution is still checked.
+    const optional = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, limits, () => NOW * 1000, puzzle("optional"));
+    expect(await status(optional.issue({ wallet: SESSION.address }, "192.0.2.9"))).toBe(200);
+    const fresh = key(35);
+    expect(await status(optional.issue({ wallet: fresh.address }, "192.0.2.9", { ...forWallet }))).toBe(400);
   });
 
   test("an owner approval is the wallet's signature over the approval digest, spent once", async () => {

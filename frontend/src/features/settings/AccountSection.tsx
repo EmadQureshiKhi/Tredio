@@ -1,14 +1,16 @@
 "use client";
 import type { Address } from "@solana/kit";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ALLOWANCE } from "@tredio/sdk/browser";
 import { isAddress } from "@solana/kit";
 import { Check, Copy, LogIn, LogOut } from "lucide-react";
 import { useState } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, ErrorNote, ExplorerLink, Field, Skeleton, TxStatus } from "@/components/ui";
+import { Badge, Button, ErrorNote, ExplorerLink, Field, Num, Skeleton, TxStatus } from "@/components/ui";
 import { useAccount } from "@/lib/account/AccountProvider";
 import { ownerActions } from "@/lib/account/owner";
 import { explorerAddress, USDC_DECIMALS } from "@/lib/config";
+import { sponsorUsage } from "@/lib/solana/sponsor";
 import { countdown, shortAddress, tokenAmount, usdc } from "@/lib/format";
 import { useUsdcBalance } from "@/lib/hooks/queries";
 import { useCopy } from "@/lib/hooks/useCopy";
@@ -59,6 +61,7 @@ export function AccountSection() {
             </span>
           </SettingRow>
           <SessionRow />
+          <AllowanceRow />
           <SettingRow top label="Sessions" hint="Keys this account trusts to trade: this device, other devices you signed in on, and Autopilot. Each is limited on chain to trading actions, an expiry and a daily USDC cap, and can never withdraw.">
             <div className="w-full sm:w-[360px]">
               <SessionsList />
@@ -116,6 +119,36 @@ function SessionRow() {
       >
         Renew
       </Button>
+    </SettingRow>
+  );
+}
+
+/**
+ * What the sponsor pays for this account (apps/relayer, the SDK's standing.ts): a new account's
+ * allowance is small, and every day with trades and every 100 USDC traded add to it, up to a ceiling.
+ */
+function AllowanceRow() {
+  const s = useAccount().session!;
+  const usage = useQuery({ queryKey: ["sponsor-usage", s.sessionKey], queryFn: () => sponsorUsage(s.sessionKey), refetchInterval: 60_000, staleTime: 30_000 });
+  const a = ALLOWANCE;
+  const hint = `Tredio pays your fees and rent. A new account starts with ${a.start.perDay} transactions a day; each day you trade adds ${a.perActiveDay.perDay}, and every 100 USDC traded adds ${a.per100Usdc.perDay}, up to ${a.max.perDay.toLocaleString("en-US")} a day.`;
+  const u = usage.data;
+  return (
+    <SettingRow label="Free transactions" hint={hint}>
+      {usage.isPending ? (
+        <Skeleton className="h-6 w-40 rounded-full" />
+      ) : !u ? (
+        <span className="text-[13px] text-text-3">Not available right now</span>
+      ) : (
+        <span className="flex flex-col items-start gap-1 sm:items-end" data-testid="free-transactions">
+          <span className="flex items-center gap-1.5 text-[13.5px] text-text">
+            <Num value={Math.max(0, u.limits.perDay - u.lastDay)} format={{ maximumFractionDigits: 0 }} className="font-strong" testId="free-left" /> of <Num value={u.limits.perDay} format={{ maximumFractionDigits: 0 }} testId="free-limit" /> left today
+          </span>
+          <span className="text-[12.5px] text-text-3">
+            {u.standing ? `${u.standing.activeDays} ${u.standing.activeDays === 1 ? "day" : "days"} with trades, ${usdc(u.standing.volumeUsdc)} USDC traded` : "Grows as you trade"}
+          </span>
+        </span>
+      )}
     </SettingRow>
   );
 }

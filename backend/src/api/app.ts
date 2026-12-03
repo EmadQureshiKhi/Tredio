@@ -1,5 +1,5 @@
 import type { Address } from "@solana/kit";
-import { faucet as faucetProgram, pdas } from "@tredio/sdk";
+import { ALLOWANCE, allowanceOf, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, type Standing } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -209,6 +209,11 @@ export const MAX_BODY_BYTES = 72 * 1024;
 /** Pasted links stop once this share of the day's AI budget is spent, keeping the rest for the radar. */
 export const LINK_AI_SHARE = 0.5;
 export const LINKS_PER_ACCOUNT_PER_DAY = 20;
+
+/** An account's standing as the API answers it: the record, the sponsor's allowance, links a day and what ranking still needs. */
+export function standingView(account: string | null, s: Standing) {
+  return { account, standing: s, allowance: allowanceOf(s), allowanceTerms: ALLOWANCE, linksPerDay: linksPerDay(s), rankingNeeds: rankingNeeds(s) };
+}
 /**
  * Sign-ins per client IP per SIGN_IN_WINDOW_MS. Checking a sign-in costs database and chain reads
  * (a session key's permissions, an admin wallet's signature), so an anonymous caller cannot make
@@ -440,7 +445,25 @@ export function createApp(d: AppDeps): Hono {
     if (!isAccount(address)) return c.json({ error: "bad account" }, 400);
     return fromIndexer(c, async (ix) => ({ orders: (await ix.openOrders(address)).map((o) => ({ ...o, explorer: txUrl(d.cfg.cluster, o.tx) })) }));
   });
-  app.get("/v1/leaderboard/traders", (c) => fromIndexer(c, async (ix) => ({ traders: await ix.traders(50) })));
+  app.get("/v1/leaderboard/traders", (c) => fromIndexer(c, async (ix) => ({ traders: await ix.traders(50, (a) => d.store.signupNetworks(a)), ranked: RANKED })));
+  // Standing: what the account has done, the sponsor's allowance it earns (the SDK's standing.ts),
+  // its trend links a day, and what it still needs for the trader ranking.
+  app.get("/v1/accounts/:address/standing", async (c) => {
+    const address = c.req.param("address");
+    if (!isAccount(address)) return c.json({ error: "bad account" }, 400);
+    return fromIndexer(c, async (ix) => standingView(address, await ix.standing(address)));
+  });
+  // For the sponsor: the account a signing key acts for (its wallet's, or the one holding it as a
+  // live session) and that account's allowance; a key the indexer has not seen gets a new
+  // account's. Public like the chain it is read from.
+  app.get("/v1/sponsor/allowance/:signer", async (c) => {
+    const signer = c.req.param("signer");
+    if (!isAccount(signer)) return c.json({ error: "bad key" }, 400);
+    return fromIndexer(c, async (ix) => {
+      const account = await ix.accountOfSigner(signer);
+      return { signer, ...standingView(account, account ? await ix.standing(account) : NO_STANDING) };
+    });
+  });
   app.get("/v1/trends/:identifier/stats", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
     // A new listing has no trades yet: an empty answer, not an error (the app hides the strip).
@@ -530,7 +553,12 @@ export function createApp(d: AppDeps): Hono {
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "bad request" }, 400);
     const surfacer = c.get("user");
     if (parsed.data.surfacer && parsed.data.surfacer !== surfacer) return c.json({ error: "links are credited to the signed-in account" }, 403);
-    if ((await d.store.recentLinkRequests(surfacer, 86_400)) >= LINKS_PER_ACCOUNT_PER_DAY) return c.json({ error: "daily link limit reached for this account" }, 429);
+    // Each link makes its account a trend's surfacer, so new accounts propose a few a day and more
+    // as they trade on more days (the SDK's linksPerDay); without the indexer, the flat ceiling.
+    const perDay = d.indexer ? linksPerDay(await d.indexer.standing(surfacer)) : LINKS_PER_ACCOUNT_PER_DAY;
+    if ((await d.store.recentLinkRequests(surfacer, 86_400)) >= perDay) {
+      return c.json({ error: perDay < LINKS_PER_ACCOUNT_PER_DAY ? `${perDay} links a day for this account for now; every day you trade adds two more` : "daily link limit reached for this account" }, 429);
+    }
     if (d.rings.ai && (await d.rings.ai.leftToday()) <= Math.ceil(d.cfg.AI_DAILY_CALLS * (1 - LINK_AI_SHARE))) {
       return c.json({ error: "link proposals are paused for today; try again tomorrow" }, 429);
     }
@@ -923,6 +951,7 @@ export function createApp(d: AppDeps): Hono {
     approvals,
     sessionSecret: d.adminSessionSecret,
     botAccount: d.cfg.AUTOPILOT_BOT_TRADING_ACCOUNT,
+    signupNetworks: (a: string[]) => d.store.signupNetworks(a),
     indexer: d.indexer ?? null,
     log: d.log,
     now,
@@ -934,7 +963,7 @@ export function createApp(d: AppDeps): Hono {
   app.route("/v1", autopilotRoutes(autopilotDeps));
   // How USDC reaches an account (the faucet's test USDC on devnet).
   app.route("/v1", depositRoutes({ deployment: d.cfg.deployment }));
-  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), now }));
+  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, now }));
   // A signal's price is its attention perp's mark: the live trend's index.
   const signalMark = async (market: string) => (await d.chain.trends().catch(() => [])).find((t) => t.identifier === market && (t.status === "Active" || t.status === "Cooling"))?.index ?? null;
   app.route(

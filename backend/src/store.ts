@@ -487,6 +487,17 @@ export class Store {
     return rows[0]?.n ?? 0;
   }
 
+  /**
+   * The network (client address, IPv6 by its /64) that asked for each account's activation
+   * ticket, for telling apart trades between unrelated accounts and trades between one person's
+   * accounts. Used inside the API only; addresses are kept 30 days and never shown.
+   */
+  async signupNetworks(accounts: readonly string[]): Promise<Map<string, string>> {
+    if (accounts.length === 0) return new Map();
+    const rows = await this.sql<{ account: string; ip: string }[]>`SELECT account, ip FROM activation_tickets WHERE account = ANY(${this.sql.array([...accounts])})`;
+    return new Map(rows.filter((r) => r.ip !== "unknown").map((r) => [r.account, r.ip]));
+  }
+
   async isRevoked(tokenHash: string): Promise<boolean> {
     const rows = await this.sql`SELECT 1 FROM revoked_tokens WHERE token_hash = ${tokenHash}`;
     return rows.length > 0;

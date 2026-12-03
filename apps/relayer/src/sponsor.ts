@@ -4,6 +4,8 @@
 // is within its limits. What the sponsor would spend is measured by that simulation (its balance
 // before and after), and counts against hourly and daily budgets. While a request is in flight its
 // worst case is held against those budgets, so requests sent together cannot all pass one check.
+// With an allowance source (allowance.ts), the per-signer limits are the account's allowance, which
+// grows with its real use, and every key of one account counts against that one allowance.
 import {
   type Address,
   getBase64EncodedWireTransaction,
@@ -19,6 +21,7 @@ import {
   getAddressEncoder,
   getBase58Decoder,
 } from "@solana/kit";
+import type { Allowed, AllowanceSource } from "./allowance";
 
 export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111" as Address;
 export const ED25519 = "Ed25519SigVerify111111111111111111111111111" as Address;
@@ -247,6 +250,8 @@ export interface SponsorDeps {
   limits: Limits;
   /** Signers with their own limits (for example the Autopilot executor's key). */
   signerLimits?: ReadonlyMap<string, SignerLimits>;
+  /** Each signer's account and its allowance; without one, every signer gets `limits`' per-signer terms under its own key. */
+  allowances?: AllowanceSource;
   /** Requests handled at once before more are answered 429 (default `MAX_IN_FLIGHT`). */
   maxInFlight?: number;
   now?: () => number;
@@ -289,14 +294,17 @@ export class Sponsor {
     let hold: Hold | null = null;
     try {
       const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, this.d.limits);
+      const own = await this.limitsFor(c.signer);
       // No await from the limit checks to the hold: what requests in flight hold counts in every check,
       // so requests sent together cannot all pass the same one. The hold comes after the signatures are
       // checked, so nobody can tie up another key's limits with a transaction it did not sign.
-      const own = this.limitsOf(c.signer);
-      if (this.used(this.hour, `tx:${c.signer}`) >= own.perHour || this.used(this.day, `tx:${c.signer}`) >= own.perDay) throw new SponsorError("this key reached its sponsored transactions for now; try again later", 429);
-      if (this.used(this.day, `lamports:${c.signer}`) >= own.lamportsPerDay) throw new SponsorError("this key reached its sponsored budget for today", 429);
+      const grows = own.allowed ? " Your free allowance grows with every day you trade." : "";
+      if (this.used(this.hour, `tx:${own.bucket}`) >= own.perHour || this.used(this.day, `tx:${own.bucket}`) >= own.perDay) {
+        throw new SponsorError(`This account used its free transactions for now; try again later.${grows}`, 429);
+      }
+      if (this.used(this.day, `lamports:${own.bucket}`) >= own.lamportsPerDay) throw new SponsorError(`This account used its free SOL for today.${grows}`, 429);
       this.checkBudget();
-      hold = this.hold(c.signer, c.maxFee + RENT_HOLD_LAMPORTS);
+      hold = this.hold(own.bucket, c.maxFee + RENT_HOLD_LAMPORTS);
       const signed = await partiallySignTransaction([this.d.sponsor.keyPair], c.tx);
       const wire = getBase64EncodedWireTransaction(signed);
       // Simulate with every signature in place, reading the sponsor's balance before and after.
@@ -312,7 +320,7 @@ export class Sponsor {
       const signature = await this.d.rpc.sendTransaction(wire, { encoding: "base64", skipPreflight: true, maxRetries: 3n }).send();
       hold.commit(lamports);
       this.sponsored++;
-      this.d.log?.({ signer: c.signer, lamports, signature, instructions: c.instructions.join(",") }, "sponsored");
+      this.d.log?.({ signer: c.signer, bucket: own.bucket, lamports, signature, instructions: c.instructions.join(",") }, "sponsored");
       return { signature, lamports };
     } catch (e) {
       hold?.release();
@@ -339,17 +347,36 @@ export class Sponsor {
     return this.hold(null, lamports);
   }
 
-  /** The per-signer limits that apply to `signer`. */
-  limitsOf(signer: string): SignerLimits {
+  /**
+   * The limits that apply to `signer` and the key its use counts under: a service key's own limits
+   * (by the key), else its account's allowance (by the account), else the flat per-signer terms.
+   */
+  async limitsFor(signer: string): Promise<SignerLimits & { bucket: string; allowed: Allowed | null }> {
+    const fixed = this.d.signerLimits?.get(signer);
+    if (fixed) return { ...fixed, bucket: signer, allowed: null };
+    if (this.d.allowances) {
+      const a = await this.d.allowances.of(signer);
+      return { perHour: a.allowance.perHour, perDay: a.allowance.perDay, lamportsPerDay: Math.round(a.allowance.solPerDay * 1e9), bucket: a.bucket, allowed: a };
+    }
     const l = this.d.limits;
-    return this.d.signerLimits?.get(signer) ?? { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay };
+    return { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay, bucket: signer, allowed: null };
   }
 
-  /** What `signer` has used today and may still use; refuses (400) anything but a Solana address. */
-  usage(signer: string) {
+  /**
+   * What `signer` (or its account, with an allowance source) has used today and may still use, with
+   * the account and the standing its allowance comes from; refuses (400) anything but a Solana address.
+   */
+  async usage(signer: string) {
     if (!isAddress(signer)) throw new SponsorError("not a Solana address", 400);
-    const own = this.limitsOf(signer);
-    return { limits: own, lastHour: this.hour.sum(`tx:${signer}`), lastDay: this.day.sum(`tx:${signer}`), lamportsLastDay: this.day.sum(`lamports:${signer}`) };
+    const { bucket, allowed, ...limits } = await this.limitsFor(signer);
+    return {
+      limits,
+      account: allowed?.account ?? null,
+      standing: allowed?.standing ?? null,
+      lastHour: this.hour.sum(`tx:${bucket}`),
+      lastDay: this.day.sum(`tx:${bucket}`),
+      lamportsLastDay: this.day.sum(`lamports:${bucket}`),
+    };
   }
 
   budgets() {

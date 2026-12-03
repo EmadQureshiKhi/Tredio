@@ -1,0 +1,19 @@
+import { describe, expect, test } from "bun:test";
+import { allowanceOf, linksPerDay, NO_STANDING, rankingNeeds } from "../src/standing";
+
+describe("standing", () => {
+  test("a new account starts small; days with trades and volume raise the allowance, to a ceiling", () => {
+    expect(allowanceOf(NO_STANDING)).toEqual({ perHour: 30, perDay: 60, solPerDay: 0.015 });
+    expect(allowanceOf({ ...NO_STANDING, activeDays: 4, volumeUsdc: 1_000 })).toEqual({ perHour: 45, perDay: 180, solPerDay: 0.04 });
+    expect(allowanceOf({ ...NO_STANDING, activeDays: 200, volumeUsdc: 10_000_000 })).toEqual({ perHour: 240, perDay: 2_000, solPerDay: 0.25 });
+    expect(allowanceOf({ ...NO_STANDING, label: 1 })).toEqual({ perHour: 240, perDay: 2_000, solPerDay: 0.25 });
+    // A demo trader earns its allowance like anyone.
+    expect(allowanceOf({ ...NO_STANDING, label: 2 })).toEqual(allowanceOf(NO_STANDING));
+  });
+
+  test("ranking needs list what is missing, and links grow with days of trading", () => {
+    expect(rankingNeeds({ closedTrades: 12, activeDays: 1, volumeUsdc: 500 })).toEqual([{ what: "activeDays", have: 1, need: 3 }]);
+    expect(rankingNeeds({ closedTrades: 10, activeDays: 3, volumeUsdc: 100 })).toEqual([]);
+    expect([0, 1, 5, 50].map((d) => linksPerDay({ activeDays: d, label: 0 }))).toEqual([2, 4, 12, 20]);
+  });
+});

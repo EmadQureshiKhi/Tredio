@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/shell/AppShell";
 import { Badge, Button, cn, Skeleton, Sparkline } from "@/components/ui";
+import { recordNote } from "@/features/leaders/record";
 import type { DirectoryLeader } from "@/features/copy/leaders";
 import { compact, shortAddress, usdc } from "@/lib/format";
 import { BOT_ACCOUNT, usePerformance } from "./data";
@@ -113,6 +114,11 @@ function LeaderboardRecord({ leader }: { leader: DirectoryLeader | null }) {
         <Fig label="Volume" value={leader ? compact(leader.volumeUsdc) : "-"} />
         <Fig label="Followers" value={leader ? String(leader.followers) : "-"} />
       </dl>
+      {leader && !leader.ranked ? (
+        <p className="relative -mt-1 text-[12px] leading-4 text-text-3" data-testid="leader-building">
+          {`Building a record: ${leader.closedTrades} closed ${leader.closedTrades === 1 ? "trade" : "trades"} on ${leader.activeDays} ${leader.activeDays === 1 ? "day" : "days"}. ${recordNote(leader)}.`}
+        </p>
+      ) : null}
     </>
   );
 }

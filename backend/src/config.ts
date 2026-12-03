@@ -182,6 +182,17 @@ const schema = z.object({
   /** Requests to the ticket route per client address per hour, issued or not (test runs raise it with the caps above). */
   ACTIVATION_TICKET_REQUESTS_PER_HOUR: z.coerce.number().int().positive().default(20),
   /**
+   * The sign-up puzzle (src/activation/puzzle.ts): required (no new ticket without a solution),
+   * optional (checked when sent, for a rollout while old pages are open) or off. Each sub-puzzle
+   * needs SIGNUP_PUZZLE_BITS zero bits, plus one for each account the caller's network opened this
+   * hour after its first three, up to SIGNUP_PUZZLE_MAX_EXTRA_BITS more; a challenge holds
+   * SIGNUP_PUZZLE_COUNT of them. The defaults (about a million hashes) take a phone about a second.
+   */
+  SIGNUP_PUZZLE: z.enum(["required", "optional", "off"]).default("required"),
+  SIGNUP_PUZZLE_BITS: z.coerce.number().int().min(0).max(24).default(16),
+  SIGNUP_PUZZLE_COUNT: z.coerce.number().int().min(1).max(64).default(16),
+  SIGNUP_PUZZLE_MAX_EXTRA_BITS: z.coerce.number().int().min(0).max(8).default(3),
+  /**
    * Services the public status view checks: name=url pairs, comma-separated. Each may carry
    * |-separated flags for the admin system view: `optional` (its outage is a warning, not
    * critical) and `staleMin=<minutes>` (stalled after that long without work).

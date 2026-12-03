@@ -1,5 +1,6 @@
 import { type OwnerApproval, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerRequests } from "@tredio/sdk/browser";
 import type { ActivationTicket } from "@/lib/account/owner";
+import type { PuzzleChallenge } from "@/lib/account/puzzle";
 import { api, ApiError } from "./client";
 import type { BacktestResult, FollowSettings, RuleInput, Stats } from "./types";
 
@@ -274,7 +275,7 @@ export interface AttentionMarketRow {
 }
 
 /** A trader to copy, by realized PnL in USDC (backend TraderRow plus Autopilot followers). */
-export interface CopyLeaderRow {
+export interface CopyLeaderRow extends RecordFields {
   account: string;
   realizedPnlUsdc: number;
   volumeUsdc: number;
@@ -283,6 +284,19 @@ export interface CopyLeaderRow {
   losses: number;
   winRate: number;
   followers: number;
+}
+
+/**
+ * Whether a trader has the record the rankings ask for (the SDK's RANKED): enough closed trades on
+ * enough days, with enough volume, mostly with unrelated accounts. Below it they list after the
+ * ranked ones with what they still need.
+ */
+export interface RecordFields {
+  activeDays: number;
+  ranked: boolean;
+  needs: Array<{ what: "closedTrades" | "activeDays" | "volumeUsdc"; have: number; need: number }>;
+  /** Most of its book volume was with accounts opened from its own network. */
+  related: boolean;
 }
 
 export const autopilot = {
@@ -367,6 +381,11 @@ export interface CallerRow {
   resolved: number;
   hitRate: number;
   score: number;
+  /** Days the linked trading account traded on. */
+  activeDays: number;
+  /** Enough resolved calls and a linked account that traded on enough days (the SDK's RANKED_CALLER). */
+  ranked: boolean;
+  needs: Array<{ what: "resolvedCalls" | "linkedAccount" | "activeDays"; have: number; need: number }>;
 }
 
 export interface CallerProfileView {
@@ -591,7 +610,7 @@ export interface IndexedOutcomeHolding {
   downUpdatedAt: number;
 }
 
-export interface TraderRow {
+export interface TraderRow extends RecordFields {
   account: string;
   label: AccountLabel;
   realizedPnlUsdc: number;
@@ -691,14 +710,24 @@ export const faucet = {
 };
 
 /**
- * Sign-up: the sponsor pays for a new account only with the API's ticket for its owner. Null when
- * the API has no ticket key (a local setup), so the owner pays the account's rent itself; refusals
- * (sign-up caps, an account that exists) throw with the API's message.
+ * Sign-up: the sponsor pays for a new account only with the API's ticket for its owner, and the API
+ * signs one only for a solved sign-up puzzle (lib/account/puzzle.ts). `ticket` is null when the API
+ * has no ticket key (a local setup), so the owner pays the account's rent itself; `challenge` is
+ * null when the API asks for no puzzle. Refusals (sign-up caps, an account that exists) throw with
+ * the API's message; a 428 carries a fresh challenge in its body.
  */
 export const activation = {
-  ticket: async (owner: { wallet: string } | { passkey: string }): Promise<ActivationTicket | null> => {
+  challenge: async (owner: { wallet: string } | { passkey: string }): Promise<PuzzleChallenge | null> => {
     try {
-      return await api<ActivationTicket>("/v1/activation-ticket", { body: owner });
+      return await api<PuzzleChallenge>("/v1/activation-challenge", { body: owner });
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || (e.status === 503 && /not configured/.test(e.message)))) return null;
+      throw e;
+    }
+  },
+  ticket: async (owner: { wallet: string } | { passkey: string }, puzzle?: { challenge: string; nonces: number[] }): Promise<ActivationTicket | null> => {
+    try {
+      return await api<ActivationTicket>("/v1/activation-ticket", { body: puzzle ? { ...owner, puzzle } : owner });
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || (e.status === 503 && /not configured/.test(e.message)))) return null;
       throw e;

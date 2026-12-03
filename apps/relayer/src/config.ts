@@ -26,6 +26,12 @@ const schema = z.object({
   X402_MIN_AMOUNT: z.coerce.bigint().positive().default(1_000n),
   /** Signers with their own per-signer limits, `address:perHour:perDay:solPerDay` comma-separated (the Autopilot executor's session key signs for every account it trades). */
   SIGNER_LIMITS: optional(z.string()),
+  /**
+   * The Tredio API (backend), which says which account a key acts for and what that account has
+   * done: then each account's limits are its allowance, which grows with real use (the SDK's
+   * standing.ts), in place of the flat per-signer terms above. Without it, the flat terms apply.
+   */
+  API_URL: optional(z.string().url()),
 });
 
 export type Config = z.infer<typeof schema> & { programs: { tredio: string; faucet: string }; treasury: string; usdcMint: string; lookupTables: string[]; heliusKeys: string[]; rpcUrls: string[]; origins: string[] };

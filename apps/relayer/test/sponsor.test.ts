@@ -237,9 +237,9 @@ describe("budgets and failures", () => {
     expect(refused).toHaveLength(7);
     for (const e of refused) {
       expect(e.status).toBe(429);
-      expect(e.message).toContain("reached its sponsored transactions");
+      expect(e.message).toContain("used its free transactions");
     }
-    expect(s.usage(person.address).lastHour).toBe(3);
+    expect((await s.usage(person.address)).lastHour).toBe(3);
     // Each costs 10,000 lamports moved and two signatures.
     expect(s.budgets()).toEqual({ spentLastHour: 60_000, spentLastDay: 60_000, heldLamports: 0 });
   });
@@ -258,7 +258,7 @@ describe("budgets and failures", () => {
     const failing = new Sponsor({ rpc: fakeRpc(undefined, { simErr: { InstructionError: [0, "Custom"] } }), sponsor: sponsorKey, policy, limits: { ...own, lamportsPerHour: RENT_HOLD_LAMPORTS } });
     for (let i = 0; i < 3; i++) await refuses(failing.sponsor(wires[0]!), "the transaction fails");
     expect(failing.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
-    expect(failing.usage(people[0]!.address).lastHour).toBe(0);
+    expect((await failing.usage(people[0]!.address)).lastHour).toBe(0);
   });
 
   test("requests in flight are capped, and more are answered 429", async () => {
@@ -279,17 +279,13 @@ describe("budgets and failures", () => {
   test("a usage read takes only a Solana address and keeps nothing for keys it does not know", async () => {
     const s = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits });
     for (const bad of ["x", "not-an-address", "0".repeat(44), `${"1".repeat(31)}O`]) {
-      const e = (() => {
-        try {
-          s.usage(bad);
-          return null;
-        } catch (x) {
-          return x as SponsorError;
-        }
-      })();
+      const e = await s.usage(bad).then(
+        () => null,
+        (x: unknown) => x as SponsorError,
+      );
       expect(e?.status).toBe(400);
     }
-    for (let i = 0; i < 200; i++) expect(s.usage((await generateKeyPairSigner()).address).lastDay).toBe(0);
+    for (let i = 0; i < 200; i++) expect((await s.usage((await generateKeyPairSigner()).address)).lastDay).toBe(0);
     expect(s.trackedKeys).toBe(0);
   });
 
@@ -319,10 +315,10 @@ describe("budgets and failures", () => {
       return getBase64EncodedWireTransaction(await partiallySignTransaction([who.keyPair], compileTransaction(msg)));
     };
     for (let i = 0; i < 5; i++) await s.sponsor(await signed(executor));
-    expect(s.usage(executor.address).lastDay).toBe(5);
+    expect((await s.usage(executor.address)).lastDay).toBe(5);
     const person = await generateKeyPairSigner();
     await s.sponsor(await signed(person));
-    await refuses(s.sponsor(await signed(person)), "reached its sponsored transactions");
+    await refuses(s.sponsor(await signed(person)), "used its free transactions");
   });
 
   test("an RPC failure is logged with its keys redacted and answered as 503", async () => {

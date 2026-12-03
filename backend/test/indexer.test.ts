@@ -110,6 +110,60 @@ describe("IndexerReader", () => {
     expect(traders.every((t) => t.label === 0)).toBe(true);
   });
 
+  test("traders with a record rank first; a record built against one's own other accounts does not count", async () => {
+    // Below the bar: one closed trade on one day each.
+    expect((await ix.traders(10)).map((t) => [t.account, t.ranked, t.activeDays])).toEqual([
+      [PERSON, false, 1],
+      [RIVAL, false, 1],
+    ]);
+    expect((await ix.traders(10))[0]!.needs).toEqual([
+      { what: "closedTrades", have: 1, need: 10 },
+      { what: "activeDays", have: 1, need: 3 },
+      { what: "volumeUsdc", have: 4, need: 100 },
+    ]);
+    // ACE closes ten perps over three days for a small loss; TWIN does the same but its book trades
+    // were mostly with SIB, opened from the same network.
+    const ACE = "Ace11111111111111111111111111111111111111111";
+    const TWIN = "Twin1111111111111111111111111111111111111111";
+    const SIB = "Sib11111111111111111111111111111111111111111";
+    for (const [owner, base] of [[ACE, 0], [TWIN, 100]] as const) {
+      for (let i = 0; i < 10; i++) {
+        const opened = at(NOW - 86_400 * (i % 3) - 60);
+        await sql`INSERT INTO perp_positions (owner, seq, trend, is_long, status, requested_margin, qty, margin, fee_open, opened_at, open_signature, payout, closed_at, close_signature)
+                  VALUES (${owner}, ${base + i}, 3, true, 'closed', 20000000, 1, 20000000, 0, ${opened}, ${`o${owner}${i}`}, 19500000, ${opened}, ${`c${owner}${i}`})`;
+      }
+    }
+    await sql`INSERT INTO book_trades (signature, log_index, series, side, taker_dir, maker_seq, maker, taker, tick, size, usdc, fee, at, slot) VALUES
+      ('w1', 1, 99, 'up', 'buy', 1, ${SIB}, ${TWIN}, 400, 1, 90000000, 0, ${at(NOW - 100)}, 900),
+      ('w2', 1, 99, 'up', 'buy', 2, ${HOUSE}, ${TWIN}, 400, 1, 10000000, 0, ${at(NOW - 100)}, 901)`;
+    const networks = async () => new Map([[TWIN, "198.51.100.7"], [SIB, "198.51.100.7"], [ACE, "203.0.113.1"]]);
+    const t = await ix.traders(10, networks);
+    expect(t.map((x) => [x.account, x.ranked, x.related])).toEqual([
+      [ACE, true, false],
+      [PERSON, false, false],
+      [RIVAL, false, false],
+      [TWIN, false, true],
+    ]);
+    expect(t[0]).toMatchObject({ realizedPnlUsdc: -5, closedTrades: 10, activeDays: 3, volumeUsdc: 200, needs: [] });
+    // Without the networks, TWIN's record counts.
+    expect((await ix.traders(10)).find((x) => x.account === TWIN)!.ranked).toBe(true);
+  });
+
+  test("standing reads an account's days, volume and closed trades; a key maps to its wallet's account or the one holding it as a live session", async () => {
+    expect(await ix.standing(PERSON, (NOW + 2 * 86_400) * 1000)).toEqual({ activeDays: 1, volumeUsdc: 4, closedTrades: 1, ageDays: 2, label: 0 });
+    expect(await ix.standing(HOUSE, NOW * 1000)).toMatchObject({ label: 1 });
+    expect(await ix.standing("Nobd1111111111111111111111111111111111111111", NOW * 1000)).toEqual({ activeDays: 0, volumeUsdc: 0, closedTrades: 0, ageDays: 0, label: 0 });
+    const KEY = "Key11111111111111111111111111111111111111111";
+    const OLD = "Old11111111111111111111111111111111111111111";
+    await sql`INSERT INTO sessions (account, session, expires_at, allowed, daily_cap, granted_at, revoked_at, signature) VALUES
+      (${RIVAL}, ${KEY}, now() + interval '1 day', 1, 1, now(), NULL, 'g1'),
+      (${RIVAL}, ${OLD}, now() + interval '1 day', 1, 1, now(), now(), 'g2')`;
+    expect(await ix.accountOfSigner(PERSON)).toBe(PERSON);
+    expect(await ix.accountOfSigner(KEY)).toBe(RIVAL);
+    expect(await ix.accountOfSigner(OLD)).toBeNull();
+    expect(await ix.accountOfSigner(RIVAL)).toBeNull();
+  });
+
   test("activity carries each item's transaction signature and trend", async () => {
     const items = await ix.activity(RIVAL, 10);
     expect(items.map((i) => [i.kind, i.identifier, i.tx])).toEqual([

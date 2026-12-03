@@ -42,6 +42,8 @@ export interface AutopilotRouteDeps {
   botAccount: string | undefined;
   /** Leaders to copy, from the indexer; null when it is not configured. */
   indexer?: Pick<IndexerReader, "traders"> | null;
+  /** The network that asked for each account's activation ticket (Store.signupNetworks), so trades among one person's accounts make no record. */
+  signupNetworks?: (accounts: string[]) => Promise<Map<string, string>>;
   log: Log;
   now?: () => number;
 }
@@ -114,12 +116,13 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     const trades = await d.store.closedTrades({ owner });
     return c.json({ owner, stats: stats(trades), equity: equityCurve(trades), followers: await d.store.followerCount(owner) });
   });
-  // People to copy: the indexer's traders by realized PnL (the team's house and bot accounts are left out).
+  // People to copy: the indexer's traders by realized PnL, those with a record first (the team's
+  // house and bot accounts are left out; see IndexerReader.traders).
   let leadersCache: { at: number; body: unknown } | null = null;
   app.get("/autopilot/leaders", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
     if (!leadersCache || now() - leadersCache.at > 300_000) {
-      const traders = await d.indexer.traders(50);
+      const traders = await d.indexer.traders(50, d.signupNetworks);
       const followers = await Promise.all(traders.map((t) => d.store.followerCount(t.account)));
       leadersCache = { at: now(), body: { leaders: traders.map((t, i) => ({ ...t, followers: followers[i] ?? 0 })) } };
     }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ownerRequests } from "@tredio/sdk";
+import { ownerRequests, RANKED_CALLER } from "@tredio/sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import { issueSession, tokenHash, verifySession } from "../api/admin-auth";
@@ -51,6 +51,8 @@ export interface SocialDeps {
   approvals: Pick<OwnerApprovals, "check">;
   sessionSecret: string;
   isRevoked: (tokenHash: string) => Promise<boolean>;
+  /** Days each trading account traded on (the indexer's); without it no caller is ranked. */
+  activeDays?: (accounts: string[]) => Promise<Map<string, number>>;
   now?: () => number;
 }
 
@@ -203,8 +205,23 @@ export function socialRoutes(d: SocialDeps) {
       SELECT cl.address, cl.handle, cl.linked_account, ${tally(d.sql)}
         FROM callers cl JOIN calls c ON c.caller = cl.address AND c.hidden_at IS NULL
        GROUP BY cl.address`;
-    const ranked = rows.map((r) => ({ ...r, ...trackRecord(r) })).sort((a, b) => b.score - a.score || b.resolved - a.resolved);
-    return c.json({ callers: ranked.slice(0, 100) });
+    // Ranked: enough resolved calls, and a linked trading account that traded on enough days.
+    // Identities cost nothing to make, so a fresh one's lucky streak lists below the ranked callers
+    // instead of on top of them.
+    const linked = rows.flatMap((r) => (r.linked_account ? [r.linked_account] : []));
+    const days = d.activeDays && linked.length ? await d.activeDays(linked) : new Map<string, number>();
+    const scored = rows.map((r) => {
+      const t = trackRecord(r);
+      const activeDays = r.linked_account ? (days.get(r.linked_account) ?? 0) : 0;
+      const needs = [
+        ...(t.resolved < RANKED_CALLER.resolvedCalls ? [{ what: "resolvedCalls" as const, have: t.resolved, need: RANKED_CALLER.resolvedCalls }] : []),
+        ...(!r.linked_account ? [{ what: "linkedAccount" as const, have: 0, need: 1 }] : activeDays < RANKED_CALLER.activeDays ? [{ what: "activeDays" as const, have: activeDays, need: RANKED_CALLER.activeDays }] : []),
+      ];
+      return { ...r, ...t, activeDays, ranked: needs.length === 0, needs };
+    });
+    const order = (a: (typeof scored)[number], b: (typeof scored)[number]) => b.score - a.score || b.resolved - a.resolved;
+    const ranked = [...scored.filter((r) => r.ranked).sort(order), ...scored.filter((r) => !r.ranked).sort(order)];
+    return c.json({ callers: ranked.slice(0, 100), ranked: RANKED_CALLER });
   });
 
   // One call by its id (share pages and their link cards), with its caller's record.

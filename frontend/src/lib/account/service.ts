@@ -3,13 +3,14 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { AccountRole, type Address, getAddressDecoder, getAddressEncoder, type Instruction, type KeyPairSigner, type TransactionSigner } from "@solana/kit";
 import { type OwnerApproval, type OwnerApprovalRequest, ownerApprovalDigest, pdas, tredio } from "@tredio/sdk/browser";
 import type { WalletAccount } from "@wallet-standard/base";
-import { activation, ownerApprovals } from "@/lib/api";
+import { ownerApprovals } from "@/lib/api";
 import { CLUSTER, PASSKEY_RP_ID } from "@/lib/config";
 import { base64Decode, base64Encode, hexDecode, hexEncode, randomBytes, utf8 } from "@/lib/solana/encoding";
 import { budget, execute, FIRST_INSTRUCTION, lookupTables, MAX_TRANSACTION_BYTES, type Sent, SPONSOR, sponsorSigner, transactionSize } from "@/lib/solana/tx";
 import { fetchTradingAccounts, readAccount } from "@/lib/trade/reads";
 import { type ActivationTicket, type OwnerAction, ownerActions, ownerChallenge, passkeyOwnerCall, ticketInstruction, walletOwnerCall } from "./owner";
 import { passkeysAvailable } from "./passkeys";
+import { solvedTicket } from "./puzzle";
 import { ALL_ACTIONS, addressOf, newSessionKeyPair, SESSION_DAILY_CAP, SESSION_DAYS, signerOf, signText as sessionSignText } from "./session-key";
 import { clearPrivateKeys, clearSession, derivePrivateKeys, knownPasskey, loadPrivateKeys, loadSession, type Owner, type PrivateKeys, rememberPasskey, savePrivateKeys, saveSession, type StoredSession } from "./store";
 import { assert, candidatePasskeys, createPasskey, approvalOf } from "./webauthn";
@@ -34,11 +35,15 @@ const SIGN_UP_UNITS = 120_000;
  * for a new account.
  */
 
-export type Ceremony =
+export type Ceremony = (
   | { flow: "wallet"; step: "connect" | "approve" | "sync" | "done" }
   | { flow: "sign-up"; step: "passkey" | "confirm" | "account" | "sync" | "done" }
   | { flow: "sign-in"; step: "find" | "confirm" | "session" | "sync" | "done" }
-  | { flow: "renew"; step: "confirm" | "session" | "sync" | "done" };
+  | { flow: "renew"; step: "confirm" | "session" | "sync" | "done" }
+) & {
+  /** The share of the sign-up puzzle solved, while it runs long enough to mention (lib/account/puzzle.ts). */
+  check?: number;
+};
 
 export type CeremonyStep = Ceremony["step"];
 /** Hears each stage of a ceremony as it starts, for the account sheet's checklist. */
@@ -208,9 +213,10 @@ export class AccountService {
     const session = await addressOf(keyPair);
     const expires = nowSec() + SESSION_DAYS * 86_400;
     const grant = ownerActions.grant(session, expires, ALL_ACTIONS, SESSION_DAILY_CAP);
-    const ticket: ActivationTicket | null = existing ? null : await activation.ticket({ wallet: owner });
-    const signer = walletSigner(wallet, account);
     progress({ flow: "wallet", step: "approve" });
+    const ticket: ActivationTicket | null = existing ? null : await solvedTicket({ wallet: owner }, (check) => progress({ flow: "wallet", step: "approve", check }));
+    const signer = walletSigner(wallet, account);
+    if (ticket) progress({ flow: "wallet", step: "approve" });
     await execute({
       computeUnits: 120_000,
       selfPayer: signer,
@@ -262,15 +268,18 @@ export class AccountService {
     const passkeyHex = hexEncode(created.passkey);
     rememberPasskey(created.credentialId, passkeyHex);
     const acct = await pdas.passkeyAccount(created.passkey);
-    const ticketing = activation.ticket({ passkey: passkeyHex });
+    // The sign-up puzzle runs while the person answers the second prompt; a slow device shows its
+    // progress under whichever step is current.
+    let at: Ceremony = { flow: "sign-up", step: "passkey" };
+    const ticketing = solvedTicket({ passkey: passkeyHex }, (check) => progress({ ...at, check }));
     ticketing.catch(() => undefined);
     const keyPair = await newSessionKeyPair();
     const sessionSigner = await signerOf(keyPair);
     const expires = nowSec() + SESSION_DAYS * 86_400;
     const grant = ownerActions.grant(sessionSigner.address, expires, ALL_ACTIONS, SESSION_DAILY_CAP);
-    progress({ flow: "sign-up", step: "confirm" });
+    progress((at = { flow: "sign-up", step: "confirm" }));
     const assertion = await assert(PASSKEY_RP_ID, ownerChallenge(acct, 0n, grant), created.credentialId);
-    progress({ flow: "sign-up", step: "account" });
+    progress((at = { flow: "sign-up", step: "account" }));
     const ticket = await ticketing;
     if (!ticket) throw new Error("Tredio's API is not issuing activation tickets here, so a passkey account cannot be opened. Connect a wallet instead.");
     const seed = sha256(created.passkey);

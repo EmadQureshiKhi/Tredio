@@ -42,3 +42,21 @@ export async function sponsorTransaction(transaction: string): Promise<{ signatu
   if (!res.ok || !body?.signature) throw new SponsorError(body?.error ?? `The sponsor answered ${res.status}.`, res.status || 503, body?.logs ?? []);
   return { signature: body.signature };
 }
+
+/** What the sponsor pays for an account (the SDK's allowance) and what it used: in the last hour and day, and SOL today. */
+export interface SponsorUsage {
+  limits: { perHour: number; perDay: number; lamportsPerDay: number };
+  account: string | null;
+  standing: { activeDays: number; volumeUsdc: number; closedTrades: number; ageDays: number; label: 0 | 1 | 2 } | null;
+  lastHour: number;
+  lastDay: number;
+  lamportsLastDay: number;
+}
+
+/** The sponsor's allowance and use for the account a key acts for (the key's own while the indexer has not seen it). */
+export async function sponsorUsage(signer: string): Promise<SponsorUsage> {
+  const res = await fetch(`${SPONSOR_URL}/v1/sponsor/usage/${signer}`);
+  const body = (await res.json().catch(() => null)) as (SponsorUsage & { error?: string }) | null;
+  if (!res.ok || !body?.limits) throw new SponsorError(body?.error ?? `The sponsor answered ${res.status}.`, res.status || 503);
+  return body;
+}

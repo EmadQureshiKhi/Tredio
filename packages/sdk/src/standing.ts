@@ -1,0 +1,84 @@
+/**
+ * Standing: what an account has done on Tredio, and what that earns it. New accounts cost nothing
+ * to make, so what the sponsor pays for each one starts small and grows with real use, and the
+ * rankings only rank accounts with a record. The sponsor, the API and the app read these rules
+ * from here, so the allowance an account sees is the one the sponsor applies.
+ *
+ * Days with trades weigh the most: they take real time, which no number of fresh accounts buys.
+ * Volume counts too (on mainnet it costs trading fees; on devnet the faucet's test USDC makes it
+ * free, so it counts for less). #mainnet: revisit the weights against real fees.
+ */
+
+/** 0 a person, 1 the team's house liquidity, 2 the team's demo trader. */
+export type AccountLabel = 0 | 1 | 2;
+
+export interface Standing {
+  /** UTC days on which the account traded (an outcome take or fill, a perp opened, a coin trade). */
+  activeDays: number;
+  /** USDC traded: outcome takes and fills, perp margin, coin trades. */
+  volumeUsdc: number;
+  /** Trades closed with a realized result: perps closed, settled or liquidated, and settled outcome series. */
+  closedTrades: number;
+  /** Whole days since the account opened (or first acted, for one opened before the indexer). */
+  ageDays: number;
+  label: AccountLabel;
+}
+
+export const NO_STANDING: Standing = { activeDays: 0, volumeUsdc: 0, closedTrades: 0, ageDays: 0, label: 0 };
+
+/** What the sponsor pays for one account (all its keys together) per hour and per day. */
+export interface Allowance {
+  perHour: number;
+  perDay: number;
+  /** SOL a day, fees and rent. */
+  solPerDay: number;
+}
+
+/**
+ * The allowance's terms: a start, and what each day with trades and each 100 USDC traded add, up
+ * to a ceiling. A new account's start covers opening it, a faucet draw and a first day of trading
+ * (about 0.006 SOL of rent and fees on devnet, most of the rent returned as positions close).
+ */
+export const ALLOWANCE = {
+  start: { perDay: 60, solPerDay: 0.015 },
+  perActiveDay: { perDay: 25, solPerDay: 0.005 },
+  per100Usdc: { perDay: 2, solPerDay: 0.0005 },
+  max: { perDay: 2_000, solPerDay: 0.25 },
+  /** Transactions an hour: a quarter of the day's, within these bounds. */
+  hour: { min: 30, max: 240 },
+} as const;
+
+/** The sponsor's allowance for an account that stands as `s`; the team's house accounts get the ceiling. */
+export function allowanceOf(s: Standing): Allowance {
+  const a = ALLOWANCE;
+  const hundreds = Math.max(0, s.volumeUsdc) / 100;
+  const days = Math.max(0, s.activeDays);
+  const perDay = s.label === 1 ? a.max.perDay : Math.min(a.max.perDay, Math.floor(a.start.perDay + a.perActiveDay.perDay * days + a.per100Usdc.perDay * hundreds));
+  const sol = s.label === 1 ? a.max.solPerDay : Math.min(a.max.solPerDay, a.start.solPerDay + a.perActiveDay.solPerDay * days + a.per100Usdc.solPerDay * hundreds);
+  return { perHour: Math.min(a.hour.max, Math.max(a.hour.min, Math.ceil(perDay / 4))), perDay, solPerDay: Math.round(sol * 1e6) / 1e6 };
+}
+
+/**
+ * The bar a trader clears before the leaderboard and the copy-trading list rank them: enough
+ * closed trades on enough different days that one lucky streak (or the luckiest of many fresh
+ * accounts) does not top the list. Below it a trader is listed after the ranked ones, as building
+ * a record. #mainnet: raise toward 20 closed trades on 14 days of the last 30.
+ */
+export const RANKED = { closedTrades: 10, activeDays: 3, volumeUsdc: 100 } as const;
+
+/** What a trader still needs to be ranked; empty once they are. */
+export function rankingNeeds(s: Pick<Standing, "closedTrades" | "activeDays" | "volumeUsdc">): Array<{ what: "closedTrades" | "activeDays" | "volumeUsdc"; have: number; need: number }> {
+  return (["closedTrades", "activeDays", "volumeUsdc"] as const).filter((k) => s[k] < RANKED[k]).map((k) => ({ what: k, have: s[k], need: RANKED[k] }));
+}
+
+/**
+ * Callers: a leaderboard rank needs this many resolved calls and a linked trading account that
+ * has traded on this many days, so fresh identities (free to make) cannot fill the board.
+ */
+export const RANKED_CALLER = { resolvedCalls: 10, activeDays: 3 } as const;
+
+/** Trend links an account may propose a day (each makes it a trend's surfacer): a few to start, more with days of trading. */
+export function linksPerDay(s: Pick<Standing, "activeDays" | "label">): number {
+  if (s.label === 1) return 20;
+  return Math.min(20, 2 + 2 * Math.max(0, s.activeDays));
+}

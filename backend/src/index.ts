@@ -13,6 +13,7 @@ import { log } from "./log";
 import { AutopilotService } from "./autopilot/service";
 import { AutopilotStore } from "./autopilot/store";
 import { IndexHistory } from "./history";
+import { SignupPuzzle } from "./activation/puzzle";
 import { ActivationTickets, ed25519Seed } from "./activation/tickets";
 import { Jobs } from "./jobs";
 import { Alerts } from "./alerts";
@@ -213,7 +214,10 @@ const tickets = cfg.ACTIVATION_TICKET_KEY
       perIpPerDay: cfg.ACTIVATION_TICKETS_PER_IP_PER_DAY,
       perHour: cfg.ACTIVATION_TICKETS_PER_HOUR,
       perDay: cfg.ACTIVATION_TICKETS_PER_DAY,
-    })
+    },
+    Date.now,
+    (seed) => new SignupPuzzle(seed, { mode: cfg.SIGNUP_PUZZLE, bits: cfg.SIGNUP_PUZZLE_BITS, count: cfg.SIGNUP_PUZZLE_COUNT, maxExtraBits: cfg.SIGNUP_PUZZLE_MAX_EXTRA_BITS }),
+  )
   : null;
 if (tickets && tickets.address !== cfg.deployment.roles.ticketSigner) log.warn({ ticketSigner: tickets.address, configured: cfg.deployment.roles.ticketSigner }, "the ticket key is not the program's ticket signer: its tickets will be refused");
 // Paid signals are committed in memos the backend's own key sends.

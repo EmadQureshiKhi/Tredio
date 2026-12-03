@@ -1,3 +1,4 @@
+import { type AccountLabel, rankingNeeds, type Standing } from "@tredio/sdk";
 import type { Sql } from "./db";
 
 /**
@@ -20,8 +21,7 @@ const secs = (d: Date | string | null | undefined) => (d ? Math.floor(new Date(d
 export const CLOSED_PERP = ["closed", "settled", "liquidated"] as const;
 export const OPEN_PERP = ["open", "pending_close"] as const;
 
-/** 0 a person, 1 the team's house liquidity, 2 the team's bot. */
-export type AccountLabel = 0 | 1 | 2;
+export type { AccountLabel };
 
 export interface AccountSummary {
   account: string;
@@ -53,6 +53,8 @@ export interface AccountSummary {
     bestTradeUsdc: number | null;
     worstTradeUsdc: number | null;
     liquidations: number;
+    /** UTC days the account traded on. */
+    activeDays: number;
   };
 }
 
@@ -105,7 +107,18 @@ export interface TraderRow {
   wins: number;
   losses: number;
   winRate: number;
+  /** UTC days the account traded on. */
+  activeDays: number;
+  /** Clears the record the rankings ask for (the SDK's RANKED) and trades mostly with unrelated accounts. */
+  ranked: boolean;
+  /** What a trader below the bar still needs (empty once ranked on record). */
+  needs: ReturnType<typeof rankingNeeds>;
+  /** Most of its book volume was with accounts opened from its own network: not ranked, whatever its record. */
+  related: boolean;
 }
+
+/** A book trade share with related accounts above this keeps a trader off the ranking. */
+export const RELATED_SHARE = 0.5;
 
 export interface TrendStats {
   volumeUsdc: number;
@@ -239,7 +252,7 @@ export class IndexerReader {
            UNION ALL SELECT max(coalesce(closed_at, opened_at, requested_at)) FROM ${this.t("perp_positions")} WHERE owner = ${account}
            UNION ALL SELECT max(at) FROM ${this.t("coin_trades")} WHERE trader = ${account}
            UNION ALL SELECT max(at) FROM ${this.t("deposits")} WHERE account = ${account}) x) AS last`;
-    const trades = await this.closedTrades(account);
+    const [trades, days] = await Promise.all([this.closedTrades(account), this.activeDays([account])]);
     if (!a && trades.length === 0 && (counts?.outcomes ?? 0) === 0 && (counts?.perps ?? 0) === 0 && !counts?.last) return null;
     const [vol] = await this.sql<{ outcome: string | null; perp: string | null; coin: string | null; fees: string | null; n: number }[]>`
       SELECT
@@ -282,6 +295,7 @@ export class IndexerReader {
         bestTradeUsdc: pnl.length > 0 ? Math.max(...pnl) : null,
         worstTradeUsdc: pnl.length > 0 ? Math.min(...pnl) : null,
         liquidations: counts?.liquidations ?? 0,
+        activeDays: days.get(account) ?? 0,
       },
     };
   }
@@ -438,7 +452,14 @@ export class IndexerReader {
   }
 
   /** People by realized PnL (perps closed and outcome series settled); house and bot accounts are left out. */
-  async traders(limit: number): Promise<TraderRow[]> {
+  /**
+   * Traders by realized PnL, ranked ones first: those with the record the SDK's RANKED asks for
+   * (closed trades, days with trades, volume), whose book trades were not mostly with accounts
+   * opened from their own network (`networks` maps accounts to the network that asked for their
+   * activation ticket; without it nothing counts as related). Below the bar a trader is listed
+   * after the ranked ones, by PnL too, with what it still needs. The team's accounts are left out.
+   */
+  async traders(limit: number, networks?: (accounts: string[]) => Promise<Map<string, string>>): Promise<TraderRow[]> {
     const rows = await this.sql<{ account: string; pnl: string; volume: string; closed: number; wins: number; losses: number }[]>`
       WITH trades AS (
         SELECT owner AS account, coalesce(payout, 0) - coalesce(requested_margin, margin + coalesce(fee_open, 0)) AS pnl, coalesce(margin, 0) AS volume
@@ -449,17 +470,104 @@ export class IndexerReader {
       )
       SELECT account, sum(pnl) AS pnl, coalesce(sum(volume), 0) AS volume, count(*)::int AS closed,
              count(*) FILTER (WHERE pnl > 0)::int AS wins, count(*) FILTER (WHERE pnl < 0)::int AS losses
-        FROM trades WHERE ${this.person("trades.account")} GROUP BY account ORDER BY sum(pnl) DESC LIMIT ${limit}`;
-    return rows.map((r) => ({
-      account: r.account,
-      label: 0,
-      realizedPnlUsdc: usdc(r.pnl),
-      volumeUsdc: usdc(r.volume),
-      closedTrades: r.closed,
-      wins: r.wins,
-      losses: r.losses,
-      winRate: r.wins + r.losses > 0 ? r.wins / (r.wins + r.losses) : 0,
-    }));
+        FROM trades WHERE ${this.person("trades.account")} GROUP BY account ORDER BY sum(pnl) DESC LIMIT 500`;
+    const accounts = rows.map((r) => r.account);
+    const [days, related] = await Promise.all([this.activeDays(accounts), this.relatedShares(accounts, networks)]);
+    const out = rows.map((r): TraderRow => {
+      const record = { closedTrades: r.closed, activeDays: days.get(r.account) ?? 0, volumeUsdc: usdc(r.volume) };
+      const needs = rankingNeeds(record);
+      const isRelated = (related.get(r.account) ?? 0) > RELATED_SHARE;
+      return {
+        account: r.account,
+        label: 0,
+        realizedPnlUsdc: usdc(r.pnl),
+        volumeUsdc: record.volumeUsdc,
+        closedTrades: r.closed,
+        wins: r.wins,
+        losses: r.losses,
+        winRate: r.wins + r.losses > 0 ? r.wins / (r.wins + r.losses) : 0,
+        activeDays: record.activeDays,
+        ranked: needs.length === 0 && !isRelated,
+        needs,
+        related: isRelated,
+      };
+    });
+    // Stable: within each group the PnL order of the query stands.
+    return [...out.filter((t) => t.ranked), ...out.filter((t) => !t.ranked)].slice(0, limit);
+  }
+
+  /** UTC days each account traded on: outcome takes and fills, perps opened, coin trades. */
+  async activeDays(accounts: readonly string[]): Promise<Map<string, number>> {
+    if (accounts.length === 0) return new Map();
+    const list = this.sql.array([...accounts]);
+    const rows = await this.sql<{ account: string; days: number }[]>`
+      SELECT account, count(DISTINCT d)::int AS days FROM (
+        SELECT account, date_trunc('day', at AT TIME ZONE 'UTC') AS d FROM ${this.t("outcome_flows")} WHERE account = ANY(${list}) AND kind IN ('take', 'fill')
+        UNION ALL SELECT owner, date_trunc('day', opened_at AT TIME ZONE 'UTC') FROM ${this.t("perp_positions")} WHERE owner = ANY(${list}) AND opened_at IS NOT NULL
+        UNION ALL SELECT trader, date_trunc('day', at AT TIME ZONE 'UTC') FROM ${this.t("coin_trades")} WHERE trader = ANY(${list})
+      ) x GROUP BY account`;
+    return new Map(rows.map((r) => [r.account, r.days]));
+  }
+
+  /**
+   * The share of each account's book volume traded against accounts from its own sign-up network:
+   * a record built by trading with oneself through other accounts. Perps and coins trade against
+   * the pool and the curve, so only the book has a counterparty to check.
+   */
+  private async relatedShares(accounts: readonly string[], networks?: (accounts: string[]) => Promise<Map<string, string>>): Promise<Map<string, number>> {
+    if (!networks || accounts.length === 0) return new Map();
+    const list = this.sql.array([...accounts]);
+    const rows = await this.sql<{ me: string; other: string; usdc: string }[]>`
+      SELECT me, other, sum(usdc) AS usdc FROM (
+        SELECT taker AS me, maker AS other, usdc FROM ${this.t("book_trades")} WHERE taker = ANY(${list})
+        UNION ALL SELECT maker, taker, usdc FROM ${this.t("book_trades")} WHERE maker = ANY(${list})
+      ) x WHERE me <> other GROUP BY me, other`;
+    if (rows.length === 0) return new Map();
+    const net = await networks([...new Set(rows.flatMap((r) => [r.me, r.other]))]);
+    const total = new Map<string, number>();
+    const near = new Map<string, number>();
+    for (const r of rows) {
+      const v = Number(r.usdc);
+      total.set(r.me, (total.get(r.me) ?? 0) + v);
+      const mine = net.get(r.me);
+      if (mine !== undefined && mine === net.get(r.other)) near.set(r.me, (near.get(r.me) ?? 0) + v);
+    }
+    return new Map([...total].map(([a, t]) => [a, t > 0 ? (near.get(a) ?? 0) / t : 0]));
+  }
+
+  /** What an account has done, for the sponsor's allowance and the API's limits (the SDK's `Standing`). */
+  async standing(account: string, nowMs = Date.now()): Promise<Standing> {
+    const [r] = await this.sql<{ label: number | null; since: Date | null; volume: string | null; closed: number }[]>`
+      SELECT
+        (SELECT label FROM ${this.t("accounts")} WHERE account = ${account}) AS label,
+        (SELECT coalesce(opened_at, first_seen) FROM ${this.t("accounts")} WHERE account = ${account}) AS since,
+        (SELECT coalesce(sum(abs(usdc)), 0) FROM ${this.t("outcome_flows")} WHERE account = ${account} AND kind IN ('take', 'fill')) +
+        (SELECT coalesce(sum(margin), 0) FROM ${this.t("perp_positions")} WHERE owner = ${account} AND margin IS NOT NULL) +
+        (SELECT coalesce(sum(usdc), 0) FROM ${this.t("coin_trades")} WHERE trader = ${account}) AS volume,
+        ((SELECT count(*) FROM ${this.t("perp_positions")} WHERE owner = ${account} AND status IN ('closed', 'settled', 'liquidated')) +
+         (SELECT count(DISTINCT f.series) FROM ${this.t("outcome_flows")} f JOIN ${this.t("series")} s ON s.id = f.series WHERE f.account = ${account} AND s.outcome <> 'open'))::int AS closed`;
+    const days = (await this.activeDays([account])).get(account) ?? 0;
+    const since = r?.since ? r.since.getTime() : null;
+    return {
+      activeDays: days,
+      volumeUsdc: usdc(r?.volume ?? null),
+      closedTrades: r?.closed ?? 0,
+      ageDays: since === null ? 0 : Math.max(0, Math.floor((nowMs - since) / 86_400_000)),
+      label: ((r?.label ?? 0) as AccountLabel),
+    };
+  }
+
+  /**
+   * The trading account a key acts for: the account its wallet owns, else the account holding it as
+   * a live session (the most recently granted, should several). Null for a key the indexer has not
+   * seen in either role yet (a session granted seconds ago, or a bare key).
+   */
+  async accountOfSigner(signer: string): Promise<string | null> {
+    const rows = await this.sql<{ account: string }[]>`
+      (SELECT account FROM ${this.t("accounts")} WHERE kind = 'wallet' AND wallet = ${signer} LIMIT 1)
+      UNION ALL
+      (SELECT account FROM ${this.t("sessions")} WHERE session = ${signer} AND revoked_at IS NULL AND expires_at > now() ORDER BY granted_at DESC LIMIT 1)`;
+    return rows[0]?.account ?? null;
   }
 
   /** A person's open attention perps, for copy-trading: one per trend and side, sizes summed. */

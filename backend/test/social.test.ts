@@ -172,6 +172,31 @@ describe("leaderboard", () => {
     expect(body.callers[4]).toMatchObject({ hits: 0, misses: 0, open: 3, resolved: 0, hitRate: 0 });
   });
 
+  test("ranked callers come first: enough resolved calls and a linked account that traded on enough days", async () => {
+    const many = async (caller: string, outcome: "hit" | "miss", n: number) => {
+      for (let i = 0; i < n; i++) await insertCall({ caller, outcome });
+    };
+    // A fresh identity's perfect streak, against a linked trader's good long record.
+    await many(ALICE, "hit", 12);
+    await many(BOB, "hit", 9);
+    await many(BOB, "miss", 3);
+    await many(CAROL, "hit", 10);
+    const TRADER = addr(40);
+    const NEWCOMER = addr(41);
+    await sql`UPDATE callers SET linked_account = ${TRADER} WHERE address = ${BOB}`;
+    await sql`UPDATE callers SET linked_account = ${NEWCOMER} WHERE address = ${CAROL}`;
+    const days = async (accounts: string[]) => new Map(accounts.map((a) => [a, a === TRADER ? 5 : 1]));
+    const ranked = socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, activeDays: days, now: () => NOW * 1000 });
+    const { body } = await get<{ callers: Array<{ address: string; ranked: boolean; needs: unknown[] }> }>(ranked, "/callers/leaderboard");
+    expect(body.callers.map((c) => [c.address, c.ranked])).toEqual([
+      [BOB, true],
+      [ALICE, false],
+      [CAROL, false],
+    ]);
+    expect(body.callers[1]!.needs).toEqual([{ what: "linkedAccount", have: 0, need: 1 }]);
+    expect(body.callers[2]!.needs).toEqual([{ what: "activeDays", have: 1, need: 3 }]);
+  });
+
   test("a profile's record counts every call, as the leaderboard does, and lists the newest 100", async () => {
     for (let i = 0; i < 130; i++) await insertCall({ caller: ALICE, calledAt: NOW - 10 * DAY + i * 60, outcome: i < 30 ? "hit" : i < 110 ? "miss" : "open" });
     const { body } = await get<Profile>(app(), `/callers/${ALICE}`);
