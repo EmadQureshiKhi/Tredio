@@ -198,7 +198,7 @@ function SignersCard({ s }: { s: SystemStatus }) {
           <h2 className="font-strong text-[15px] text-text">
             Oracle signers <span className="num ml-1 rounded-full bg-surface-2 px-2 font-strong text-[12px] leading-5 text-text-2">{threshold} of {signers.length}</span>
           </h2>
-          <p className="mt-0.5 text-[13px] text-text-2">The keys the registry trusts, read from the chain. A report counts only with {threshold} of their signatures over its exact bytes, checked by Solana&rsquo;s Ed25519 precompile. Each signer holds its own key; the Tredio team runs all of them.</p>
+          <p className="mt-0.5 text-[13px] text-text-2">The keys the registry trusts, read from the chain. A report counts only with {threshold} of their signatures over its exact bytes, checked by Solana&rsquo;s Ed25519 precompile. Each signer holds its own key on its own machine, in a different region; the Tredio team runs all of them.</p>
         </div>
       </div>
       <ul className="grid divide-y divide-line border-t border-line sm:grid-cols-2 sm:divide-y-0">

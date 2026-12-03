@@ -1,6 +1,6 @@
 # Deploying Tredio
 
-The server side (Postgres, the API, the sponsor, the oracle coordinator and every service) runs on one machine with Docker Compose, behind Caddy for TLS.
+The server side (Postgres, the API, the sponsor, the oracle coordinator and every service) runs on one machine with Docker Compose, behind Caddy for TLS; the oracle's signers do not run there.
 Each oracle signer runs on a host of its own, from [signer/](signer).
 The three sites (app, console, website) run on Vercel.
 The programs are already on Solana devnet; their addresses come from `deployments/devnet.json`, which every image reads.

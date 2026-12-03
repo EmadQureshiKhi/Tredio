@@ -59,7 +59,7 @@ On devnet the program also allows 15-minute test series beside the 24-hour and 7
 
 ### Who runs what
 
-- The five oracle signer keys are all run by the Tredio team, today from one machine; separate hosts and an enclave signer come before mainnet ([ROADMAP.md](ROADMAP.md)).
+- The five oracle signer keys are all run by the Tredio team, each on its own Google Cloud machine in a different region (`signer-1` to `signer-5.tredio.bid`); a signer in a hardware enclave comes before mainnet ([ROADMAP.md](ROADMAP.md)).
 - The house market maker (label 1) and the team's demo traders (label 2) are labelled on chain, so the app tags their orders and `pnpm verify` counts accounts by label.
 - The upgrade authority and the admin are the deployer key on devnet.
 

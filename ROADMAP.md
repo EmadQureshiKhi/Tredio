@@ -5,9 +5,9 @@ This page is the order of work from here, and each item says where it stands now
 
 ## Before mainnet
 
-1. **Signers on their own hosts, and one in an enclave.**
-   The five oracle signer keys are run by the team from one machine on devnet today.
-   Each moves to its own host, and a signer in a hardware enclave, whose attestation anyone can check, joins the set, so the threshold rests on machines that fail independently.
+1. **A signer in an enclave.**
+   The five oracle signer keys run on five machines in five regions, all run by the team.
+   A signer in a hardware enclave, whose attestation anyone can check, joins the set, so trust in the threshold no longer rests on the team alone.
 2. **An independent audit, then the keys.**
    The programs have tests, fuzzing, static checks and a Lean model of the money rules, but no external audit yet.
    An audit firm reviews `tredio` next, and the upgrade authority and the admin role move behind a multisig.

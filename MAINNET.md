@@ -15,7 +15,7 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 | Area | Devnet | Mainnet |
 | --- | --- | --- |
 | Settlement asset | Tredio's test USDC from the `tredio_faucet` program. | Circle's USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`); the faucet program is not deployed. |
-| Oracle signers | Five keys, all run by the team, used from one machine. | Each signer on its own host, run by the team, and a signer in a hardware enclave whose attestation anyone can check; a report still needs 3 signatures. |
+| Oracle signers | Five keys, all run by the team, each on its own machine in a different region. | Each signer on its own host, run by the team, and a signer in a hardware enclave whose attestation anyone can check; a report still needs 3 signatures. |
 | Upgrade authority | One key, the deployer. | A multisig, so no single key can replace the program; the admin key that sets fees and pauses moves to the same multisig. |
 | Sponsor | 3 SOL a day, 0.5 SOL an hour, 0.05 SOL a day per signer. | Budgets sized from devnet's measured cost per sign-up and per trade, with alerts on the fee payer's balance; the per-instruction allowlist stays as it is. |
 | Series | 24-hour and 7-day series, plus 15-minute test series (`seriesTestWindow` 900). | 24-hour and 7-day series only (`seriesTestWindow` 0). |

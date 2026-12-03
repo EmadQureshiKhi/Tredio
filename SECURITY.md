@@ -145,7 +145,7 @@ Triage:
 ## Not covered yet
 
 - No third-party audit.
-- The five oracle signer keys are all run by the Tredio team, on devnet from one machine; separate hosts and a signer in a hardware enclave with an attestation are planned before mainnet ([ROADMAP.md](ROADMAP.md)).
+- The five oracle signer keys are all run by the Tredio team, each on its own machine in a different region; a signer in a hardware enclave with an attestation is planned before mainnet ([ROADMAP.md](ROADMAP.md)).
 - A threshold of colluding signers can move an index within the clamp; the public audit makes every signed value attributable, not wrong values impossible.
 - The upgrade authority is a single key on devnet.
 - The Lean model covers the money rules of series, the book, perps settlement and the clamp; it does not model coins or sessions.
