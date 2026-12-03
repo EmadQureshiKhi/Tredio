@@ -54,7 +54,7 @@
       "tests": [],
       "commands": [],
       "transactions": [],
-      "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count carry at most half of it; an index needs two live sources and no source carries more than half. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage; each signer's `/health` shows its counts."
+      "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count at that moment carry at most half of it; a reading that names nothing to count again is refused outright; an index needs two live sources and no source carries more than half. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage; each signer's `/health` shows its counts."
     },
     {
       "claim": "No signer can be asked by another",
@@ -68,7 +68,7 @@
       "check": "Each signer answers only requests the coordinator signed over the exact body; signer-auth.test.ts refuses unsigned, re-signed, stale, altered and token-only requests."
     },
     {
-      "claim": "Perps fill at the next report, not a known price",
+      "claim": "A perp request fills at the report after it, never at a price already on chain",
       "files": [
         "programs/tredio/src/instructions/perps.rs"
       ],
