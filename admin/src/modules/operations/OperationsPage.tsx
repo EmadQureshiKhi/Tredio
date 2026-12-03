@@ -236,7 +236,7 @@ function SystemCards({ health }: { health: Health }) {
         {chain ? (
           <Rows>
             <Row label="Live trends">
-              {formatNumber(chain.live)} <span className="text-subtle">of {formatNumber(chain.trends)}</span>
+              {formatNumber(chain.live)} <span className="text-subtle">of {formatNumber(chain.trends)} listed</span>
             </Row>
             <Row label="Last run">
               <span className="font-mono text-xs">{chain.lastRunId}</span>
