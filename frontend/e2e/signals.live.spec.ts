@@ -66,7 +66,16 @@ test("a leader sells signals and another account buys early access", async ({ br
   await buyerPage.goto(`/c/${identity}`);
   // After a navigation the session restores from this device first; acting before that opens the sign-in sheet.
   await expect(buyerPage.getByTestId("account-button")).toBeVisible({ timeout: 60_000 });
-  await buyerPage.getByTestId("signals-buy").click();
+  // Access lasts 30 days, so a buyer from an earlier run still holds it: the page says so and offers no purchase.
+  const buy = buyerPage.getByTestId("signals-buy");
+  const held = buyerPage.getByTestId("signals-access-active");
+  await expect(buy.or(held)).toBeVisible({ timeout: 60_000 });
+  if (await held.isVisible()) {
+    await expect(buy).toHaveCount(0);
+    console.log(`early access to ${identity} already held: ${await held.innerText()}`);
+    return;
+  }
+  await buy.click();
   const access = buyerPage.getByTestId("signal-access-sheet");
   await access.screenshot({ path: `${shots}/signal-access-sheet.png` });
   await access.getByTestId("signal-buy").click();

@@ -79,9 +79,14 @@ export function SignalsSection({ identity, linkedAccount, mine }: { identity: st
               </Button>
             </div>
           ) : until ? (
-            <Badge tone="up" icon={<KeyRound className="size-3" aria-hidden />}>
+            <Badge tone="up" icon={<KeyRound className="size-3" aria-hidden />} testId="signals-access-active">
               Early access until {until}
             </Badge>
+          ) : account.address && access.data === undefined && !access.isError ? (
+            // Signed in but access not known yet: never offer a purchase the account may already hold.
+            <Button size="sm" disabled loading data-testid="signals-access-checking">
+              Checking access
+            </Button>
           ) : (
             <Button size="sm" icon={<KeyRound className="size-4" aria-hidden />} onClick={() => (account.authenticated ? setSheet("access") : account.login())} data-testid="signals-buy">
               Get early access
