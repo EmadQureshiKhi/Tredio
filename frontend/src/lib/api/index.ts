@@ -132,7 +132,36 @@ export const trends = {
   watching: () => api<{ ids: number[] }>("/v1/candidates/watching", { auth: true }),
   watch: (id: number, on: boolean) => api<{ watching: boolean }>(`/v1/candidates/${id}/watch`, { method: on ? "POST" : "DELETE", auth: true }),
   thread: (identifier: string) => api<{ posts: Post[]; calls: Call[] }>(`/v1/trends/${encodeURIComponent(identifier)}/thread`),
+  market: (identifier: string) => api<{ market: MarketContext | null }>(`/v1/trends/${encodeURIComponent(identifier)}/market`),
 };
+
+/**
+ * The trend's matching market on Phoenix (perpetuals on Solana mainnet), read only: Tredio shows its
+ * price beside the attention index and never trades there.
+ */
+export interface MarketContext {
+  venue: "phoenix";
+  /** Phoenix's site, for the link out. */
+  site: string;
+  /** How the trend was matched: an admin chose it, or its ticker names it. */
+  linkedBy: "admin" | "ticker";
+  symbol: string;
+  name: string;
+  assetClass: string | null;
+  logo: string | null;
+  markPrice: number;
+  prevDayMarkPrice: number | null;
+  /** The change over the last day as a fraction (0.012 is 1.2%). */
+  change24h: number | null;
+  /** Funding paid by longs over eight hours, in percent, and annualized in percent. */
+  fundingRate8h: number | null;
+  fundingAnnualized: number | null;
+  openInterestUsd: number | null;
+  volume24hUsd: number | null;
+  at: number;
+  /** Hourly mark-price closes over the last week, oldest first. */
+  candles: Array<{ t: number; c: number }>;
+}
 
 /** The AI review a listing recorded, by its hash. */
 export interface Review {

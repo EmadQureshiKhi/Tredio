@@ -29,6 +29,7 @@ import type { Config } from "../config";
 import { ASSET_CLASSES, assetClassOf, baseOf, isNormalized, tickerOf } from "../identifiers";
 import { LinkError, resolveLink } from "../links";
 import type { Log } from "../log";
+import { autoSymbol, PHOENIX_SITE, type Phoenix, suggestSymbols } from "../markets/phoenix";
 import { type Radar, SOURCE_ATTRIBUTION } from "../radar";
 import { communityPicks, mentionsOf, type QueueOptions, rankQueue } from "../queue";
 import { readingsOf, signalOf, SPARK_HOURS, SPARK_SOURCES, sparkOf } from "../radar-view";
@@ -94,6 +95,8 @@ export interface AppDeps {
   system?: SystemMonitor | null;
   /** Asks Elfa for every key's status (one credit per key), for the system view's "check keys" action. */
   elfaCheck?: ((onResult?: (done: readonly KeyCheck[]) => void) => Promise<KeyCheck[]>) | null;
+  /** Read-only price context from Phoenix (markets/phoenix.ts); null leaves trend pages without it. */
+  phoenix?: Phoenix | null;
   /** The oracle's recent reports and listings for the admin console; by default read from the chain. */
   oracleLog?: Pick<OracleLog, "view"> | null;
   log: Log;
@@ -359,6 +362,27 @@ export function createApp(d: AppDeps): Hono {
       history,
       relistedAs: relisted?.identifier ?? null,
     });
+  });
+
+  // The trend's matching market on Phoenix (perpetuals on Solana mainnet, read only): its price,
+  // funding and open interest, and hourly prices over the last week, to set beside the attention index.
+  // An admin's link wins; crypto, equity, commodity and currency trends match by ticker without one.
+  const marketSymbol = async (base: string): Promise<{ symbol: string | null; linkedBy: "admin" | "ticker" | null }> => {
+    if (!d.phoenix) return { symbol: null, linkedBy: null };
+    const chosen = await d.store.trendMarket(base);
+    if (chosen !== undefined) return { symbol: chosen, linkedBy: chosen ? "admin" : null };
+    const auto = autoSymbol(base, await d.phoenix.markets());
+    return { symbol: auto, linkedBy: auto ? "ticker" : null };
+  };
+  app.get("/v1/trends/:identifier/market", async (c) => {
+    const id = c.req.param("identifier").toLowerCase();
+    if (!isNormalized(id)) return c.json({ error: "bad identifier" }, 400);
+    const { symbol, linkedBy } = await marketSymbol(baseOf(id));
+    if (!symbol || !d.phoenix) return c.json({ market: null });
+    const [quote, candles] = await Promise.all([d.phoenix.quote(symbol), d.phoenix.candles(symbol, Math.floor(now() / 1000) - 7 * 86_400)]);
+    if (!quote) return c.json({ market: null });
+    c.header("cache-control", "public, max-age=30");
+    return c.json({ market: { venue: "phoenix", site: PHOENIX_SITE, linkedBy, ...quote, candles } });
   });
 
   // History from Tredio's indexer: track records, trade history, the trader leaderboard and trend stats.
@@ -769,6 +793,8 @@ export function createApp(d: AppDeps): Hono {
       return !best || n > best.mentions ? { identifier: x.identifier, mentions: Math.round(n) } : best;
     }, null);
     const liveBases = new Set(live.map((t) => baseOf(t.identifier)));
+    // Each live trend's Phoenix market (read-only price context on its page), as the admin can change it.
+    const markets = new Map(await Promise.all([...liveBases].map(async (b) => [b, await marketSymbol(b).catch(() => ({ symbol: null, linkedBy: null }))] as const)));
     return c.json({
       strongest,
       // Kept topics not live now (retired, waiting to list again first in line).
@@ -791,6 +817,7 @@ export function createApp(d: AppDeps): Hono {
           ageSec: nowSec - t.createdAt,
           pinned: pins.has(baseOf(t.identifier)),
           rotatingOut: active?.identifier === t.identifier,
+          market: markets.get(baseOf(t.identifier)) ?? { symbol: null, linkedBy: null },
           mentions: Math.round(mentionsOf(latest.get(baseOf(t.identifier)), nowSec)),
           meets: {
             age: nowSec - t.createdAt >= d.cfg.ROTATION_MIN_AGE_SEC,
@@ -818,6 +845,43 @@ export function createApp(d: AppDeps): Hono {
     if (parsed.data.pinned && active?.base === base) await d.store.finishRotation(active.id, "cancelled", "kept by an admin");
     d.log.info({ identifier: base, pinned: parsed.data.pinned, by: c.get("admin") }, "trend pin changed");
     return c.json({ identifier: base, pinned: parsed.data.pinned });
+  });
+  // A trend's Phoenix market: the current link, the ticker match, markets its words name, and every market.
+  admin.get("/markets", async (c) => {
+    if (!d.phoenix) return c.json({ error: "Phoenix is not configured" }, 404);
+    const id = (c.req.query("identifier") ?? "").toLowerCase();
+    if (!isNormalized(id)) return c.json({ error: "bad identifier" }, 400);
+    const base = baseOf(id);
+    const [markets, chosen, meta] = await Promise.all([d.phoenix.markets(), d.store.trendMarket(base), d.store.trendMeta()]);
+    if (markets.size === 0) return c.json({ error: "Phoenix did not answer; try again" }, 503);
+    const m = meta.get(id) ?? meta.get(base);
+    const auto = autoSymbol(base, markets);
+    return c.json({
+      identifier: base,
+      symbol: chosen === undefined ? auto : chosen,
+      linkedBy: chosen === undefined ? (auto ? "ticker" : null) : "admin",
+      auto,
+      suggestions: suggestSymbols([m?.displayName ?? "", ...(m?.keywords ?? []), m?.summary ?? ""], markets),
+      markets: [...markets.values()].sort((a, b) => a.symbol.localeCompare(b.symbol)).map((x) => ({ symbol: x.symbol, name: x.name, assetClass: x.assetClass })),
+    });
+  });
+  // Links a trend to a Phoenix market (a symbol), to none (null), or back to the ticker match ("auto").
+  admin.post("/trends/market", async (c) => {
+    const parsed = z.object({ identifier: z.string().min(3).max(64), symbol: z.union([z.string().min(1).max(24), z.null()]) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "bad request" }, 400);
+    if (!d.phoenix) return c.json({ error: "Phoenix is not configured" }, 404);
+    const id = parsed.data.identifier.toLowerCase();
+    if (!isNormalized(id)) return c.json({ error: "bad identifier" }, 400);
+    const base = baseOf(id);
+    const { symbol } = parsed.data;
+    if (symbol !== null && symbol !== "auto") {
+      const markets = await d.phoenix.markets();
+      if (markets.size === 0) return c.json({ error: "Phoenix did not answer; try again" }, 503);
+      if (!markets.has(symbol)) return c.json({ error: `Phoenix lists no active market ${symbol}` }, 400);
+    }
+    await d.store.setTrendMarket(base, symbol === "auto" ? undefined : symbol, c.get("admin"));
+    d.log.info({ identifier: base, symbol, by: c.get("admin") }, "trend market changed");
+    return c.json({ identifier: base, ...(await marketSymbol(base)) });
   });
   // Retires a live trend now: a rotation with no replacement, so the oracle stops updating it and
   // the registry retires it as stale; its open rounds settle at its last index. Pinning it again

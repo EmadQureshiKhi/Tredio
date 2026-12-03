@@ -8,6 +8,7 @@ import { ChainReader } from "./chain";
 import { Collector } from "./collector";
 import { loadConfig } from "./config";
 import { applySchema, connect } from "./db";
+import { Phoenix } from "./markets/phoenix";
 import { log } from "./log";
 import { AutopilotService } from "./autopilot/service";
 import { AutopilotStore } from "./autopilot/store";
@@ -294,6 +295,8 @@ const app = createApp({
   system,
   elfaCheck,
   alerts,
+  // Read-only market context for trend pages, from Phoenix's public API (no key).
+  phoenix: new Phoenix(),
   log,
 });
 const server = Bun.serve({ port: cfg.PORT, fetch: app.fetch, idleTimeout: 60 });

@@ -19,6 +19,7 @@ import type {
   RotationRow,
   SocialCaller,
   SystemReport,
+  TrendMarketView,
   TrendsResponse,
   WaitlistPage,
 } from "@/src/types/admin";
@@ -143,6 +144,13 @@ export const api = {
 
   /** Retires a live trend: the oracle stops updating it and the registry retires it as stale. */
   retire: (identifier: string) => admin<{ rotation: RotationRow }>("POST", "/v1/admin/trends/retire", { identifier }).then((r) => r.rotation),
+
+  /** A trend's Phoenix market: the current link, its ticker's match, suggestions and every market. */
+  market: (identifier: string) => admin<TrendMarketView>("GET", `/v1/admin/markets?identifier=${encodeURIComponent(identifier)}`),
+
+  /** Links a trend to a Phoenix market, to none (null), or back to its ticker's match ("auto"). */
+  setMarket: (identifier: string, symbol: string | null) =>
+    admin<{ identifier: string; symbol: string | null; linkedBy: "admin" | "ticker" | null }>("POST", "/v1/admin/trends/market", { identifier, symbol }),
 
   /** The oracle's newest reports and listings on chain, each signature checked over the exact bytes. */
   oracle: () => admin<OracleLogView>("GET", "/v1/admin/oracle"),

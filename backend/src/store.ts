@@ -325,6 +325,24 @@ export class Store {
     else await this.sql`DELETE FROM trend_pins WHERE identifier = ${base}`;
   }
 
+  /**
+   * A trend's Phoenix market as an admin set it: a symbol, null for "no market", or undefined when
+   * no admin chose (the ticker match applies).
+   */
+  async trendMarket(base: string): Promise<string | null | undefined> {
+    const [row] = await this.sql<{ symbol: string | null }[]>`SELECT symbol FROM trend_markets WHERE identifier = ${base}`;
+    return row ? row.symbol : undefined;
+  }
+
+  /** Sets a trend's Phoenix market (null for none), or with `symbol` undefined goes back to the ticker match. */
+  async setTrendMarket(base: string, symbol: string | null | undefined, by: string): Promise<void> {
+    if (symbol === undefined) await this.sql`DELETE FROM trend_markets WHERE identifier = ${base}`;
+    else
+      await this.sql`
+        INSERT INTO trend_markets (identifier, symbol, set_by) VALUES (${base}, ${symbol}, ${by})
+        ON CONFLICT (identifier) DO UPDATE SET symbol = EXCLUDED.symbol, set_by = EXCLUDED.set_by, updated_at = now()`;
+  }
+
   /** "Notify me when it lists": only approved candidates can be watched. */
   async watch(candidateId: number, account: string): Promise<boolean> {
     const rows = await this.sql`

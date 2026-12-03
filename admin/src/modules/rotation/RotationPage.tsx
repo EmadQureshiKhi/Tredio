@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Check, Pin, RefreshCw, RotateCcw, X } from "lucide-react";
+import { Archive, Check, LineChart, Pin, RefreshCw, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/src/components/ui/Badge";
 import { Button } from "@/src/components/ui/Button";
@@ -11,6 +11,7 @@ import { api, ApiError } from "@/src/lib/api";
 import { formatAge, formatNumber, useNow } from "@/src/lib/format";
 import { type Column, SortableTable } from "@/src/modules/system/Table";
 import type { BoardTrend, RotationRow } from "@/src/types/admin";
+import { MarketDialog } from "./MarketDialog";
 
 const boardKey = ["admin", "rotation"] as const;
 
@@ -95,7 +96,14 @@ export default function RotationPage() {
     onError: fail("Could not retire the trend"),
   });
 
+  const [marketRow, setMarketRow] = useState<BoardTrend | null>(null);
   const d = board.data;
+  // The Phoenix market whose price the trend's page shows beside its index (read only).
+  const marketButton = (r: BoardTrend) => (
+    <Button size="sm" variant="ghost" icon={<LineChart size={14} aria-hidden />} onClick={() => setMarketRow(r)} title="Price context from Phoenix" data-testid="market-button">
+      {r.market?.symbol ?? "None"}
+    </Button>
+  );
   const retireButton = (r: BoardTrend) => (
     <Button size="sm" variant="ghost" icon={<Archive size={14} aria-hidden />} disabled={r.rotatingOut || Boolean(d?.active)} title={d?.active ? "A rotation is running; one at a time" : undefined} onClick={() => setRetiring(r)} data-testid="retire-button">
       Retire
@@ -144,6 +152,7 @@ export default function RotationPage() {
           </span>
         ),
     },
+    { key: "market", label: "Market", align: "right", className: "w-24", render: marketButton, sort: (r) => r.market?.symbol ?? null },
     { key: "keep", label: "Keep", align: "right", className: "w-16", render: (r) => <KeepSwitch row={r} busy={pin.isPending} onChange={(row, pinned) => pin.mutate({ row, pinned })} /> },
     { key: "retire", label: "", align: "right", className: "w-24", render: retireButton },
   ];
@@ -231,11 +240,22 @@ export default function RotationPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                  {marketButton(r)}
                   {retireButton(r)}
                   <KeepSwitch row={r} busy={pin.isPending} onChange={(row, pinned) => pin.mutate({ row, pinned })} />
                 </div>
               </div>
             )}
+          />
+
+          <MarketDialog
+            key={marketRow?.base ?? "closed"}
+            row={marketRow}
+            onClose={() => setMarketRow(null)}
+            onSaved={(title) => {
+              notify({ tone: "ok", title, description: "Its page shows the change within a minute." });
+              void qc.invalidateQueries({ queryKey: boardKey });
+            }}
           />
 
           <Dialog

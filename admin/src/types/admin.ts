@@ -408,6 +408,8 @@ export interface BoardTrend {
   ageSec: number;
   pinned: boolean;
   rotatingOut: boolean;
+  /** Its market on Phoenix for read-only price context: an admin's link, its ticker's match, or none. */
+  market: { symbol: string | null; linkedBy: "admin" | "ticker" | null };
   /** Its mentions over the last day, as the queue counts them. */
   mentions: number;
   /** Which rotation rules it meets now; `weaker` is fewer mentions than the strongest candidate waiting. */
@@ -515,4 +517,16 @@ export interface ModerationLogEntry {
   /** The row as it stood before the action. */
   before: Record<string, unknown>;
   createdAt: string;
+}
+
+/** A trend's Phoenix market as the admin console edits it (GET /v1/admin/markets). */
+export interface TrendMarketView {
+  identifier: string;
+  symbol: string | null;
+  linkedBy: "admin" | "ticker" | null;
+  /** The market its ticker matches on its own, if any. */
+  auto: string | null;
+  /** Markets the trend's name, keywords or summary name. */
+  suggestions: string[];
+  markets: Array<{ symbol: string; name: string; assetClass: string | null }>;
 }

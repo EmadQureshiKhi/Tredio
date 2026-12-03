@@ -18,6 +18,7 @@ import { atCap, baseIdentifier, CAP_NOTE, listingNumber, SOURCE_MAX_AGE_SEC, sta
 import { AlertButton } from "@/features/alerts/AlertSheet";
 import { ReviewChip } from "./ReviewChip";
 import { indexState, useSeries } from "./data";
+import MarketCard from "./MarketCard";
 import OnChain from "./OnChain";
 import Thread from "./Thread";
 import TradeBar from "./TradeBar";
@@ -75,6 +76,7 @@ function Loaded({ detail }: { detail: TrendDetail }) {
         <div className="flex min-w-0 flex-col gap-4 [grid-area:chart]">
           <IndexCard detail={detail} />
           <StatsStrip identifier={trend.identifier} />
+          <MarketCard detail={detail} />
         </div>
         <div className="min-w-0 [grid-area:trade] lg:sticky lg:top-[88px] lg:self-start" data-trade-anchor>
           <TradePanel trend={trend} className="lg:max-h-[calc(100dvh-112px)]" />
