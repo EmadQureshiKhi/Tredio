@@ -1,4 +1,4 @@
-import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
+import { ATTENTION_SOURCES, METHOD, SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
 import { CRYPTO } from "./identifiers";
 import type { Candidate, Reading, SourceName } from "./store";
 
@@ -13,10 +13,11 @@ import type { Candidate, Reading, SourceName } from "./store";
 export const READING_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = SOURCE_MAX_AGE_SEC;
 
 /**
- * Sources that measure attention on their own. Smart money only shapes an index alongside them,
- * and Hacker News only lifts one (it counts for tech topics and is silent on the rest).
+ * Sources that measure attention on their own (the SDK's index method). Smart money only shapes an
+ * index alongside them, and Hacker News only lifts one (it counts for tech topics and is silent on
+ * the rest). The method measures a trend only with `METHOD.minSources` of them live.
  */
-const ATTENTION: readonly SourceName[] = ["elfa", "gdelt", "wikipedia", "bluesky"];
+const ATTENTION: readonly SourceName[] = ATTENTION_SOURCES;
 
 /** Bluesky carries about a tenth of X's posts: a Bluesky count times this ranks with Elfa's. */
 export const BLUESKY_TO_X = 10;
@@ -64,7 +65,9 @@ export function rankQueue(approved: readonly Candidate[], latest: ReadonlyMap<st
     .map((c) => {
       const r = latest.get(c.identifier) ?? {};
       const read = (s: SourceName) => usable(r[s], s, opts.nowSec);
-      const measurable = ATTENTION.some((s) => (read(s) ?? 0) > 0);
+      // The oracle lists a candidate only with enough live attention sources, and only one with some attention.
+      const live = ATTENTION.filter((s) => read(s) !== null);
+      const measurable = live.length >= METHOD.minSources && live.some((s) => (read(s) ?? 0) > 0);
       const kept = opts.pinned?.has(c.identifier) ? 1 : 0;
       const confirmed = c.assetClass !== CRYPTO || kept === 1 || (read("nansen") ?? 0) >= Math.max(opts.confirmNetflowUsd, 1e-9);
       const assetPerp = c.assetClass === CRYPTO && c.ticker !== null && opts.tradable.has(c.ticker.toUpperCase()) ? 1 : 0;

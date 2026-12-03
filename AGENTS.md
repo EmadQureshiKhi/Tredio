@@ -59,7 +59,8 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Never hardcode a program id or account: read `deployments/<cluster>.json` (through `@tredio/sdk` or each app's config).
 - One switch: `SOLANA_CLUSTER` in every service and `NEXT_PUBLIC_SOLANA_CLUSTER` in the console; the app imports the deployment file in `frontend/src/lib/config.ts`; code that differs on mainnet carries a `#mainnet` comment.
 - Units: USDC, outcome tokens and coins have 6 decimals; the index has 6 decimals (1,000,000 is one point).
-- Each source's reading window lives in one table, `SOURCE_MAX_AGE_SEC` in `packages/sdk/src/sources.ts`; changing it changes what every signer computes, so the coordinator, all five signer hosts and the enclave (a new image, so a new key and `set-signers`) update together.
+- Each source's reading window lives in one table, `SOURCE_MAX_AGE_SEC` in `packages/sdk/src/sources.ts`, and the index method in `packages/sdk/src/method.ts` (with the source requests in `readings.ts` and the terms a listing binds in `terms.ts`); changing any of them changes what every signer computes, so the backend's collector, the coordinator, all five signer hosts and the enclave (a new image, so a new key and `set-signers`) update together.
+- Signers count every reading again over its recorded window (`apps/oracle/src/verify.ts`) and refuse terms the trend's listing does not bind: never measure a trend with keywords other than the collector's bound ones.
 - Signer hosts and the enclave authenticate the coordinator by its signature (`COORDINATOR_KEY`); `SIGNER_TOKEN` is only for a local stack.
 - Accounts the team runs (house, bots, test accounts) carry an on-chain label; label new ones with `bun scripts/label-demo.ts set`, and live test runs label theirs when `E2E_LABEL_KEYPAIR` is set.
 - RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, the public endpoint last.

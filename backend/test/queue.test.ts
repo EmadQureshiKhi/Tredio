@@ -28,20 +28,22 @@ const at = (value: number, ageSec: number): Reading => ({ value, windowSec: 86_4
 const opts = { nowSec: NOW, confirmNetflowUsd: 100_000, tradable: new Set(["BTC"]) };
 
 describe("oracle queue", () => {
-  test("offers only candidates with a reading the oracle still accepts", () => {
+  test("offers only candidates with the readings the oracle still accepts: two live attention sources", () => {
     const latest = new Map<string, Partial<Record<SourceName, Reading>>>([
-      // Only an Elfa count from 13 hours ago: the oracle would measure nothing.
-      ["equity:stale", { elfa: at(70, 46_800) }],
+      // An Elfa count from 13 hours ago and a fresh Bluesky one: one source left, so no index.
+      ["equity:stale", { elfa: at(70, 46_800), bluesky: at(30, 600) }],
       // A day-old Wikipedia count is still within its two days.
-      ["topic:wiki", { elfa: at(5, 46_800), wikipedia: at(90_000, 86_400) }],
-      ["topic:loud", { elfa: at(900, 600) }],
+      ["topic:wiki", { elfa: at(5, 46_800), wikipedia: at(90_000, 86_400), bluesky: at(50, 600) }],
+      ["topic:loud", { elfa: at(900, 600), bluesky: at(80, 600) }],
+      // One busy source alone never lists.
+      ["topic:one-source", { elfa: at(9_000, 600) }],
       // Fresh, but zero everywhere: an index of 0 never lists.
       ["topic:silent", { elfa: at(0, 600), wikipedia: at(0, 600) }],
       // Smart money confirmed, but only by an expired reading.
-      ["crypto:old-flow", { elfa: at(800, 600), nansen: at(500_000, 50_000) }],
-      ["crypto:eth", { elfa: at(3_000, 600), nansen: at(1_200_000, 600) }],
-      ["crypto:btc", { elfa: at(10, 600), nansen: at(150_000, 600) }],
-      ["crypto:near", { elfa: at(5_000, 600), nansen: at(20_000, 600) }],
+      ["crypto:old-flow", { elfa: at(800, 600), bluesky: at(80, 600), nansen: at(500_000, 50_000) }],
+      ["crypto:eth", { elfa: at(3_000, 600), bluesky: at(80, 600), nansen: at(1_200_000, 600) }],
+      ["crypto:btc", { elfa: at(10, 600), bluesky: at(80, 600), nansen: at(150_000, 600) }],
+      ["crypto:near", { elfa: at(5_000, 600), bluesky: at(80, 600), nansen: at(20_000, 600) }],
     ]);
     const approved = [...latest.keys(), "topic:unmeasured"].map((id) => candidate(id, id.startsWith("crypto:") ? 0 : 6, id.startsWith("crypto:") ? id.slice(7).toUpperCase() : null));
     // assets with asset perps first, then the most-mentioned.
@@ -50,13 +52,13 @@ describe("oracle queue", () => {
 
   test("a kept (pinned) topic goes first, and a pinned crypto one needs no smart-money inflow", () => {
     const latest = new Map<string, Partial<Record<SourceName, Reading>>>([
-      ["crypto:btc", { elfa: at(10, 600), nansen: at(150_000, 600) }],
+      ["crypto:btc", { elfa: at(10, 600), bluesky: at(80, 600), nansen: at(150_000, 600) }],
       // Smart money is selling both.
-      ["crypto:eth", { elfa: at(3_000, 600), nansen: at(-281_000, 600) }],
-      ["crypto:sol", { elfa: at(9_000, 600), nansen: at(-281_000, 600) }],
-      ["topic:loud", { elfa: at(900, 600) }],
+      ["crypto:eth", { elfa: at(3_000, 600), bluesky: at(80, 600), nansen: at(-281_000, 600) }],
+      ["crypto:sol", { elfa: at(9_000, 600), bluesky: at(80, 600), nansen: at(-281_000, 600) }],
+      ["topic:loud", { elfa: at(900, 600), wikipedia: at(4_000, 600) }],
       // A pin never makes an unmeasured topic listable.
-      ["topic:kept-silent", { elfa: at(0, 600) }],
+      ["topic:kept-silent", { elfa: at(0, 600), bluesky: at(0, 600) }],
     ]);
     const approved = [...latest.keys()].map((id) => candidate(id, id.startsWith("crypto:") ? 0 : 6, id.startsWith("crypto:") ? id.slice(7).toUpperCase() : null));
     const pinned = new Set(["crypto:eth", "topic:kept-silent"]);
@@ -64,13 +66,14 @@ describe("oracle queue", () => {
     expect(rankQueue(approved, latest, opts).map((c) => c.identifier)).toEqual(["crypto:btc", "topic:loud"]);
   });
 
-  test("Bluesky measures a candidate, and ranks it while Elfa is silent; Hacker News alone does not", () => {
+  test("Bluesky measures a candidate beside another source, and ranks it while Elfa is silent; Hacker News never counts as one", () => {
     const latest = new Map<string, Partial<Record<SourceName, Reading>>>([
-      ["topic:bsky-small", { bluesky: at(20, 600) }],
-      ["topic:bsky-big", { bluesky: at(400, 600) }],
+      ["topic:bsky-small", { bluesky: at(20, 600), wikipedia: at(1_000, 600) }],
+      ["topic:bsky-big", { bluesky: at(400, 600), wikipedia: at(1_000, 600) }],
       // 3,000 X mentions rank between 400 and 20 Bluesky posts (a tenth of X's volume).
-      ["topic:x", { elfa: at(3_000, 600) }],
+      ["topic:x", { elfa: at(3_000, 600), wikipedia: at(1_000, 600) }],
       ["topic:hn-only", { hn: at(80, 600) }],
+      ["topic:bsky-and-hn", { bluesky: at(999, 600), hn: at(80, 600) }],
     ]);
     const approved = [...latest.keys()].map((id) => candidate(id));
     expect(rankQueue(approved, latest, opts).map((c) => c.identifier)).toEqual(["topic:bsky-big", "topic:x", "topic:bsky-small"]);

@@ -1,4 +1,9 @@
-import { type Fetch, HttpError, query } from "./http";
+import { GdeltEmpty, gdeltQuery, gdeltTimelineUrl, MENTIONS_WINDOW_SEC, parseTimeline } from "@tredio/sdk";
+import { type Fetch, HttpError } from "./http";
+
+// The request and the reading of its answer are the SDK's, so the oracle's signers send the same
+// request for a reading's window and read the answer the same way.
+export { GDELT_STALE_SEC, GdeltEmpty, gdeltDate, gdeltQuery, parseTimeline } from "@tredio/sdk";
 
 /**
  * GDELT DOC 2.0 (https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/), keyless: how many news
@@ -46,13 +51,6 @@ export interface GdeltOptions {
   lanes?: GdeltLane[];
   /** A number in [0, 1) for the jitter. */
   random?: () => number;
-}
-
-/** GDELT answered, but with nothing a reading can come from (see parseTimeline). */
-export class GdeltEmpty extends Error {
-  constructor(readonly reason: string) {
-    super(`gdelt: ${reason}`);
-  }
 }
 
 interface LaneState {
@@ -107,11 +105,12 @@ export class Gdelt {
   }
 
   /**
-   * News articles matching any keyword over the last day. Null when GDELT answered without a
+   * News articles matching any keyword over the day that ends at `toSec` (now by default), asked
+   * for that exact window so it can be asked again later. Null when GDELT answered without a
    * usable timeline (nothing matched, or its index showed no recent articles at all); throws when
    * every lane is resting or GDELT refused.
    */
-  articles(keywords: readonly string[]): Promise<number | null> {
+  articles(keywords: readonly string[], toSec: number = Math.floor(this.now() / 1000)): Promise<number | null> {
     const q = gdeltQuery(keywords);
     if (q === null) return Promise.reject(new Error("gdelt: no keyword is long enough to search"));
     return this.serial(async () => {
@@ -121,7 +120,7 @@ export class Gdelt {
       const state = this.pick();
       if (!state) throw new Error("gdelt: resting after rate limiting");
       this.counts.requests++;
-      const url = `https://api.gdeltproject.org/api/v2/doc/doc?${query({ query: q, mode: "timelinevolraw", timespan: "1d", format: "json" })}`;
+      const url = gdeltTimelineUrl(q, toSec - MENTIONS_WINDOW_SEC, toSec);
       let res: Response;
       let body: string;
       try {
@@ -147,7 +146,7 @@ export class Gdelt {
       }
       let count: number | null;
       try {
-        count = parseTimeline(body, this.now() / 1000);
+        count = parseTimeline(body, toSec);
       } catch (e) {
         if (!(e instanceof GdeltEmpty)) throw e;
         // GDELT answers some throttled requests with an empty or stale timeline: a lane that keeps
@@ -217,56 +216,4 @@ export class Gdelt {
     this.queue = run.catch(() => undefined);
     return run;
   }
-}
-
-/**
- * A GDELT query from keywords: phrases quoted, ORed in parentheses. GDELT rejects words under
- * three letters, and cashtags are not news vocabulary, so both are dropped.
- */
-export function gdeltQuery(keywords: readonly string[]): string | null {
-  const terms = keywords
-    .map((k) => k.trim().replace(/["()]/g, ""))
-    .filter((k) => !k.startsWith("$") && k.replace(/\s/g, "").length >= 3);
-  if (terms.length === 0) return null;
-  const quoted = [...new Set(terms)].slice(0, 5).map((t) => (/\s/.test(t) ? `"${t}"` : t));
-  return quoted.length === 1 ? quoted[0]! : `(${quoted.join(" OR ")})`;
-}
-
-/** How far behind now (or its own window) GDELT's newest data may be before the timeline is stale. */
-export const GDELT_STALE_SEC = 6 * 3600;
-
-/**
- * Sum of the article counts in a `timelinevolraw` response. Throws GdeltEmpty when there is no
- * reading to take: an empty object (GDELT answers both "nothing matched" and some throttled
- * requests with `{}`), a timeline that ends hours before now (GDELT cuts a timeline off where its
- * index stops), or one whose `norm` (every article GDELT monitored in each interval) is zero across
- * the day or stops hours before the window ends. Each means GDELT's index was not keeping up, and
- * recorded as zero it would drag the index of a trend that is all over the news.
- */
-export function parseTimeline(body: string, nowSec: number = Date.now() / 1000): number {
-  let json: { timeline?: Array<{ data?: Array<{ date?: unknown; value?: unknown; norm?: unknown }> }> };
-  try {
-    json = JSON.parse(body);
-  } catch {
-    throw new Error(`gdelt: ${body.slice(0, 120)}`);
-  }
-  const series = json.timeline?.[0]?.data;
-  if (!series || series.length === 0) throw new GdeltEmpty("no timeline");
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const lastAt = gdeltDate(series.at(-1)!.date);
-  if (lastAt !== null && nowSec - lastAt > GDELT_STALE_SEC) throw new GdeltEmpty("index is behind");
-  if (series.some((p) => p.norm !== undefined)) {
-    const monitored = series.filter((p) => num(p.norm) > 0);
-    if (monitored.length === 0) throw new GdeltEmpty("index shows no articles monitored today");
-    const newestAt = gdeltDate(monitored.at(-1)!.date);
-    if (lastAt !== null && newestAt !== null && lastAt - newestAt > GDELT_STALE_SEC) throw new GdeltEmpty("index is behind");
-  }
-  return series.reduce((a, p) => a + num(p.value), 0);
-}
-
-/** Seconds since the epoch from GDELT's "20261013T041500Z". */
-export function gdeltDate(v: unknown): number | null {
-  if (typeof v !== "string") return null;
-  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(v);
-  return m ? Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) / 1000 : null;
 }

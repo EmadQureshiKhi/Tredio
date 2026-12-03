@@ -1,5 +1,8 @@
-import { query } from "./http";
+import { HN_API, hnSearchUrl, hnTerms, parseHnHits } from "@tredio/sdk";
 import { Polite, type PoliteOptions } from "./polite";
+
+// The search itself is the SDK's, so the oracle's signers send the same request for a reading.
+export { HN_API, HN_MAX_KEYWORDS, hnTerms } from "@tredio/sdk";
 
 /**
  * Hacker News through Algolia's search API (https://hn.algolia.com/api), keyless (10,000 requests
@@ -8,10 +11,6 @@ import { Polite, type PoliteOptions } from "./polite";
  * phrases, so each keyword is one call (at most three) and the counts are summed. Typo tolerance
  * is off: with it, "Starlink" also matches "Starling" and inflates counts tenfold.
  */
-
-export const HN_API = "https://hn.algolia.com/api/v1";
-export const HN_MAX_KEYWORDS = 3;
-
 export class HackerNews {
   readonly http: Polite;
 
@@ -26,35 +25,15 @@ export class HackerNews {
     return this.http.available;
   }
 
-  /** Stories and comments mentioning any keyword since `fromSec`, summed over the keywords. */
-  async mentions(keywords: readonly string[], fromSec: number): Promise<number> {
+  /**
+   * Stories and comments mentioning any keyword after `fromSec` (and at or before `toSec` when
+   * given, so the same window can be counted again later), summed over the keywords.
+   */
+  async mentions(keywords: readonly string[], fromSec: number, toSec?: number): Promise<number> {
     const terms = hnTerms(keywords);
     if (terms.length === 0) throw new Error("hn: no keyword to search");
     let total = 0;
-    for (const term of terms) {
-      const json = await this.http.json<{ nbHits?: unknown }>(
-        `${this.baseUrl}/search_by_date?${query({ query: term, numericFilters: `created_at_i>${Math.floor(fromSec)}`, hitsPerPage: 1, typoTolerance: "false" })}`,
-      );
-      if (typeof json.nbHits !== "number" || !Number.isFinite(json.nbHits) || json.nbHits < 0) throw new Error("hn: malformed search response");
-      total += json.nbHits;
-    }
+    for (const term of terms) total += parseHnHits(await this.http.json(hnSearchUrl(term, fromSec, toSec, this.baseUrl)));
     return total;
   }
-}
-
-/**
- * Distinct search terms, at most three. Cashtags are dropped: Algolia finds nothing for `$PLTR`,
- * and the bare ticker (`ONE`, `DOT`) is often an everyday word.
- */
-export function hnTerms(keywords: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const k of keywords) {
-    if (k.trim().startsWith("$")) continue;
-    const t = k.trim().replace(/"/g, "").trim();
-    if (t.length < 2 || seen.has(t.toLowerCase())) continue;
-    seen.add(t.toLowerCase());
-    out.push(t);
-  }
-  return out.slice(0, HN_MAX_KEYWORDS);
 }

@@ -1,3 +1,4 @@
+import { parseWikipediaViews, wikipediaViewsUrlFor } from "@tredio/sdk";
 import { type Fetch, fetchJson, HttpError } from "./http";
 
 /**
@@ -70,11 +71,10 @@ export class Wikipedia {
    * does not exist, or the day is not published yet.
    */
   async pageviews(article: string, day: Date): Promise<number | null> {
-    const d = `${day.getUTCFullYear()}${pad(day.getUTCMonth() + 1)}${pad(day.getUTCDate())}00`;
-    const url = `https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/${this.project}/all-access/user/${encodeURIComponent(article)}/daily/${d}/${d}`;
+    // The SDK's request, so the oracle's signers ask for the same day's views.
+    const url = wikipediaViewsUrlFor(article, day, this.project);
     try {
-      const json = await fetchJson<{ items?: Array<{ views?: unknown }> }>(this.fetchPaced, "wikipedia", url, { headers: this.headers() });
-      return (json.items ?? []).reduce((a, i) => a + (typeof i.views === "number" ? i.views : 0), 0);
+      return parseWikipediaViews(await fetchJson<unknown>(this.fetchPaced, "wikipedia", url, { headers: this.headers() }));
     } catch (e) {
       if (e instanceof HttpError && e.status === 404) return null;
       throw e;

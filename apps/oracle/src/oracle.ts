@@ -3,10 +3,9 @@
 // It holds no key the registry trusts; it only pays the transaction fees.
 import { type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
+import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, measure, type Method, type Readings, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
 import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
 import { waitingPerpRequests } from "./perp-requests";
-import { measure, type Method, type Readings } from "./method";
 import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } from "./plan";
 import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
 import { assetClassCode, type NewTrend, type Update } from "./types";
@@ -21,13 +20,10 @@ export function updatesPerReport(threshold: number): number {
 }
 export const UPDATES_PER_REPORT = updatesPerReport(4);
 
-/** The item positions signers' refusals name ("update 3: ...", "item 0 does not match ..."). */
+/** The item positions signers' refusals name ("update 3: ...; update 7: ...", "item 0 does not match ..."). */
 export function refusedItemsOf(reasons: readonly string[]): Set<number> {
   const out = new Set<number>();
-  for (const r of reasons) {
-    const m = /^(?:update|item) (\d+)\b/.exec(r);
-    if (m) out.add(Number(m[1]));
-  }
+  for (const r of reasons) for (const m of r.matchAll(/(?:^|; )(?:update|item) (\d+)\b/g)) out.add(Number(m[1]));
   return out;
 }
 /** The program reads "no surfacer" as the all-zero address. */
