@@ -521,7 +521,7 @@ export interface SystemStatus {
   /** `issue`: why a down service is down, in a few words; `startedAt`: when its process started (unix seconds). */
   services: Array<{ name: string; ok: boolean; latencyMs: number | null; issue?: string | null; startedAt?: number | null }>;
   /** The oracle: freshness, the registry's signer set and the threshold of signatures a report needs. */
-  oracle: { ok: boolean; lastUpdateAgeSec: number | null; lastRunId: string | null; staleTrends: number; signers: string[]; threshold: number | null };
+  oracle: { ok: boolean; lastUpdateAgeSec: number | null; lastRunId: string | null; staleTrends: number; /** Live trends held for want of a second live source (older APIs omit it). */ heldTrends?: number; signers: string[]; threshold: number | null };
   chain: { ok: boolean; ageSec: number | null; slot: number | null };
   programs: Array<{ name: string; address: string; explorer: string }>;
   usdcMint: string;

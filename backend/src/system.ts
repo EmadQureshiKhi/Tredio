@@ -205,6 +205,8 @@ export interface SystemReport {
     liveTrends: number | null;
     totalTrends: number | null;
     staleTrends: number | null;
+    /** Live trends held for want of live sources: their index waits, which is the method working. */
+    heldTrends: number | null;
     oldestUpdateAgeSec: number | null;
     retireWindowSec: number | null;
     lastIndexedRun: IndexedOracle["lastRun"];
@@ -458,6 +460,10 @@ export function findProblems(r: Omit<SystemReport, "problems" | "status">): Prob
     add("critical", "oracle", `The oracle last reported ${ageText(o.lastUpdateAgeSec)} ago`, toRetire !== null ? `Live trends retire for good in about ${ageText(Math.max(0, toRetire))} without a report.` : undefined);
   }
   if ((o.staleTrends ?? 0) > 0) add("critical", "oracle", `${o.staleTrends} live ${o.staleTrends === 1 ? "trend has" : "trends have"} a stale index`, o.oldestUpdateAgeSec !== null ? `The oldest update is ${ageText(o.oldestUpdateAgeSec)} old.` : undefined);
+  if ((o.heldTrends ?? 0) > 0) {
+    const n = o.heldTrends ?? 0;
+    add("warning", "oracle", `${n} live ${n === 1 ? "trend waits" : "trends wait"} for a second live source`, `The index holds and trading on ${n === 1 ? "it" : "them"} pauses until two attention sources read it again${o.retireWindowSec ? `; with no report for ${ageText(o.retireWindowSec)} ${n === 1 ? "it retires" : "they retire"}` : ""}.`);
+  }
 
   const ix = r.indexer;
   if (ix.configured) {
@@ -595,6 +601,8 @@ export interface SystemDeps {
   rpcReport?: () => RpcEndpointStat[];
   /** On-chain identifiers being rotated out: their index goes stale on purpose, so they are not counted stale. */
   rotating?: () => Promise<ReadonlySet<string>>;
+  /** Which live trends the method holds for want of live sources (status.ts `heldTrends`): held, not stale. */
+  held?: (identifiers: string[], nowSec: number) => Promise<ReadonlySet<string>>;
   indexer: { progress(): Promise<IndexerProgress | null>; oracle(nowSec?: number): Promise<IndexedOracle> } | null;
   elfa: (() => Promise<ElfaInputs>) | null;
   elfaLimits: { dailyPerKey: number; monthlyPerKey: number };
@@ -705,8 +713,9 @@ export class SystemMonitor {
     };
     const live = trends.ok ? trends.value.filter((t) => t.status === "Active" || t.status === "Cooling") : null;
     const rotatingOut = d.rotating ? await d.rotating().catch(() => new Set<string>()) : new Set<string>();
-    const measured = live ? live.filter((t) => !rotatingOut.has(t.identifier)) : null;
-    const oracleState = trends.ok && registry.ok ? oracleFreshness(trends.value, registry.value.lastRunId, rotatingOut, d.oracleStaleSec, nowSec) : null;
+    const held = live && d.held ? await d.held(live.map((t) => t.identifier), nowSec).catch(() => new Set<string>()) : new Set<string>();
+    const measured = live ? live.filter((t) => !rotatingOut.has(t.identifier) && !held.has(t.identifier)) : null;
+    const oracleState = trends.ok && registry.ok ? oracleFreshness(trends.value, registry.value.lastRunId, rotatingOut, d.oracleStaleSec, nowSec, held) : null;
     const lastUpdateAt = oracleState?.lastUpdateAt != null ? oracleState.lastUpdateAt * 1000 : null;
     const oldest = measured && measured.length > 0 ? Math.min(...measured.map((t) => t.updatedAt)) : null;
 
@@ -773,6 +782,7 @@ export class SystemMonitor {
 
     const lastUpdateAgeSec = oracleState?.lastUpdateAgeSec ?? null;
     const staleTrends = oracleState?.staleTrends ?? null;
+    const heldTrends = oracleState?.heldTrends ?? null;
     const oracle: SystemReport["oracle"] = {
       ok: lastUpdateAgeSec !== null && lastUpdateAgeSec <= d.oracleStaleSec && (staleTrends ?? 0) === 0,
       lastUpdateAt,
@@ -784,6 +794,7 @@ export class SystemMonitor {
       liveTrends: live?.length ?? null,
       totalTrends: trends.ok ? trends.value.length : null,
       staleTrends,
+      heldTrends,
       oldestUpdateAgeSec: oldest !== null ? Math.max(0, nowSec - oldest) : null,
       retireWindowSec: registry.ok ? registry.value.params.staleRetireWindow : null,
       lastIndexedRun: indexed?.ok ? indexed.value.lastRun : null,

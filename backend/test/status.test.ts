@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeHealth, oracleFreshness, publicIssue } from "../src/status";
+import { describeHealth, heldTrends, oracleFreshness, publicIssue } from "../src/status";
 
 const SPONSOR = "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU";
 const KEEPER = "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5";
@@ -35,9 +35,24 @@ describe("public status", () => {
       { identifier: "topic:c", status: "Active", updatedAt: now - 5_000 },
       { identifier: "topic:d", status: "Retired", updatedAt: now - 9_000 },
     ];
-    expect(oracleFreshness(trends, 9_000n, new Set(["topic:c"]), 900, now)).toEqual({ live: 3, lastUpdateAt: now - 120, lastUpdateAgeSec: 120, staleTrends: 1 });
+    expect(oracleFreshness(trends, 9_000n, new Set(["topic:c"]), 900, now)).toEqual({ live: 3, lastUpdateAt: now - 120, lastUpdateAgeSec: 120, staleTrends: 1, heldTrends: 0 });
+    // A trend the method holds for want of live sources is held, not stale; a measurable one with an old update is still stale.
+    expect(oracleFreshness(trends, 9_000n, new Set(["topic:c"]), 900, now, new Set(["topic:b"]))).toEqual({ live: 3, lastUpdateAt: now - 120, lastUpdateAgeSec: 120, staleTrends: 0, heldTrends: 1 });
     // Nothing live: the last run id (at least the report's time) stands in, and a small id is no time at all.
     expect(oracleFreshness([], 1_794_000_000n, new Set(), 900, 1_794_000_100).lastUpdateAgeSec).toBe(100);
     expect(oracleFreshness([], 7n, new Set(), 900, now).lastUpdateAgeSec).toBeNull();
+  });
+
+  test("a trend is held when fewer than two attention sources have a live reading, whatever else it has", () => {
+    const now = 1_796_000_000;
+    const r = (value: number, ageSec: number) => ({ value, windowSec: 86_400, observedAt: now - ageSec });
+    const latest = new Map([
+      // Two live attention sources: measured.
+      ["topic:two", { bluesky: r(500, 600), wikipedia: r(80_000, 3_600) }],
+      // One live source, a second past its window, and Hacker News (a boost, not a source): held.
+      ["topic:one", { bluesky: r(500, 600), gdelt: r(900, 13 * 3_600), hn: r(50, 600) }],
+      // Nothing read at all: held.
+    ]);
+    expect([...heldTrends(latest, ["topic:two", "topic:one", "topic:none"], now)].sort()).toEqual(["topic:none", "topic:one"]);
   });
 });

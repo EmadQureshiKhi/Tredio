@@ -70,6 +70,32 @@ describe("the admin system view", () => {
     // No AI key is information, not a fault.
     expect(r.problems.find((p) => p.area === "ai")?.severity).toBe("info");
   });
+
+  test("a trend held for want of live sources is a warning, not a stale index, and the oracle stays up", async () => {
+    const monitor = new SystemMonitor({
+      services: [],
+      oracleStaleSec: 900,
+      jobIntervals: {},
+      refreshSec: {},
+      store: { ping: async () => {}, jobs: async () => [], readingFreshness: async () => [] },
+      chain: { cluster: "devnet", trends: async () => [trend("topic:a", NOW - 120), trend("topic:b", NOW - 2_000)], registryState: async () => registry, head: async () => ({ slot: 5_000, time: NOW - 1 }) },
+      held: async (ids) => new Set(ids.filter((id) => id === "topic:b")),
+      indexer: null,
+      elfa: null,
+      elfaLimits: { dailyPerKey: 100, monthlyPerKey: 950 },
+      fallback: null,
+      sources: { stats: () => [], resting: {}, configured: {} },
+      ai: { report: () => [], leftToday: null, dailyCalls: 400 },
+      errors: new ErrorLog(),
+      secrets: [],
+      now: () => NOW * 1000,
+    });
+    const r = await monitor.build();
+    expect(r.oracle).toMatchObject({ ok: true, staleTrends: 0, heldTrends: 1, lastUpdateAgeSec: 120 });
+    const held = r.problems.find((p) => p.area === "oracle");
+    expect(held).toMatchObject({ severity: "warning", title: "1 live trend waits for a second live source" });
+    expect(r.problems.some((p) => /stale index/.test(p.title))).toBe(false);
+  });
 });
 
 describe("the keyless fallback in the system view", () => {

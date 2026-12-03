@@ -21,7 +21,7 @@ import { moderationRoutes } from "../social/moderation";
 import { openStoredSignal, signalAccessActive, signalsRoutes } from "../signals/routes";
 import { type MemoSender, readTransaction } from "../signals/chain";
 import { socialRoutes } from "../social/routes";
-import { parseServices, serviceDetails, status } from "../status";
+import { heldTrends, parseServices, serviceDetails, status } from "../status";
 import { AccountKeys, ChainUnavailableError, issueUserToken, SIGNER_CHECK_TTL_MS, SignInError, userAuth } from "./user-auth";
 import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
@@ -1123,7 +1123,17 @@ export function createApp(d: AppDeps): Hono {
       const rotating = await d.store.activeRotation().catch(() => null);
       statusCache = {
         at: now(),
-        body: await status(d.chain, parseServices(d.cfg.STATUS_SERVICES), { oracleStaleSec: d.cfg.ORACLE_STALE_SEC, rotating: new Set(rotating ? [rotating.identifier] : []), aiReviews: d.ai.enabled }, Math.floor(now() / 1000)),
+        body: await status(
+          d.chain,
+          parseServices(d.cfg.STATUS_SERVICES),
+          {
+            oracleStaleSec: d.cfg.ORACLE_STALE_SEC,
+            rotating: new Set(rotating ? [rotating.identifier] : []),
+            held: async (ids, nowSec) => heldTrends(await d.store.latest(ids), ids, nowSec),
+            aiReviews: d.ai.enabled,
+          },
+          Math.floor(now() / 1000),
+        ),
       };
     }
     return c.json(statusCache.body, statusCache.body.ok || c.req.query("soft") === "1" ? 200 : 503);

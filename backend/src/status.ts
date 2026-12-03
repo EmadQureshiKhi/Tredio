@@ -1,3 +1,4 @@
+import { measure, type Readings } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { addressUrl } from "./deployment";
 
@@ -133,16 +134,36 @@ export async function serviceDetails(services: readonly ServiceProbe[], fetchImp
 /** The chain head is stale past this age. */
 export const HEAD_STALE_SEC = 60;
 
-/** When the oracle last moved a live trend (unix seconds), and how many live trends are stale. */
-export function oracleFreshness(trends: ReadonlyArray<{ identifier: string; status: string; updatedAt: number }>, lastRunId: bigint, rotating: ReadonlySet<string>, staleSec: number, nowSec: number) {
+/**
+ * Live trends the method cannot measure now: fewer than `METHOD.minSources` attention sources have a
+ * live reading (the SDK's `measure` gives no points). The oracle holds their index rather than report
+ * one source alone, and trading on them pauses; that is the method working, not the oracle down.
+ */
+export function heldTrends(latest: ReadonlyMap<string, Readings>, identifiers: readonly string[], nowSec: number): Set<string> {
+  return new Set(identifiers.filter((id) => measure(latest.get(id) ?? {}, false, nowSec).points === null));
+}
+
+/**
+ * When the oracle last moved a live trend (unix seconds), how many live trends are stale, and how many
+ * it holds for want of live sources (not stale: see `heldTrends`).
+ */
+export function oracleFreshness(
+  trends: ReadonlyArray<{ identifier: string; status: string; updatedAt: number }>,
+  lastRunId: bigint,
+  rotating: ReadonlySet<string>,
+  staleSec: number,
+  nowSec: number,
+  held: ReadonlySet<string> = new Set(),
+) {
   const live = trends.filter((t) => t.status === "Active" || t.status === "Cooling");
-  const measured = live.filter((t) => !rotating.has(t.identifier));
+  const measured = live.filter((t) => !rotating.has(t.identifier) && !held.has(t.identifier));
   // Run ids are at least the report's observation time, so the newest update is the better clock;
   // with nothing live, the last run id stands in.
   const newest = measured.length > 0 ? Math.max(...measured.map((t) => t.updatedAt)) : Number(lastRunId) > 1_000_000_000 ? Number(lastRunId) : null;
   const lastUpdateAgeSec = newest !== null ? Math.max(0, nowSec - newest) : null;
   const staleTrends = measured.filter((t) => nowSec - t.updatedAt > staleSec).length;
-  return { live: live.length, lastUpdateAt: newest, lastUpdateAgeSec, staleTrends };
+  const heldCount = live.filter((t) => !rotating.has(t.identifier) && held.has(t.identifier)).length;
+  return { live: live.length, lastUpdateAt: newest, lastUpdateAgeSec, staleTrends, heldTrends: heldCount };
 }
 
 /**
@@ -153,16 +174,25 @@ export function oracleFreshness(trends: ReadonlyArray<{ identifier: string; stat
 export async function status(
   chain: ChainReader,
   services: readonly ServiceProbe[],
-  opts: { oracleStaleSec: number; fetchImpl?: typeof fetch; /** Trends rotating out: stale on purpose. */ rotating?: ReadonlySet<string>; aiReviews: boolean },
+  opts: {
+    oracleStaleSec: number;
+    fetchImpl?: typeof fetch;
+    /** Trends rotating out: stale on purpose. */
+    rotating?: ReadonlySet<string>;
+    /** Which of these live trends the method holds for want of live sources (see `heldTrends`). */
+    held?: (identifiers: string[], nowSec: number) => Promise<ReadonlySet<string>>;
+    aiReviews: boolean;
+  },
   nowSec = Math.floor(Date.now() / 1000),
 ) {
   const details = await serviceDetails(services, opts.fetchImpl);
   const cluster = chain.cluster;
-  let oracle: { ok: boolean; lastUpdateAgeSec: number | null; lastRunId: string | null; staleTrends: number; signers: string[]; threshold: number | null } = {
+  let oracle: { ok: boolean; lastUpdateAgeSec: number | null; lastRunId: string | null; staleTrends: number; heldTrends: number; signers: string[]; threshold: number | null } = {
     ok: false,
     lastUpdateAgeSec: null,
     lastRunId: null,
     staleTrends: 0,
+    heldTrends: 0,
     signers: [],
     threshold: null,
   };
@@ -170,12 +200,15 @@ export async function status(
   const [registry, block] = await Promise.allSettled([Promise.all([chain.trends(), chain.registryState()]), chain.head()]);
   if (registry.status === "fulfilled") {
     const [trends, state] = registry.value;
-    const f = oracleFreshness(trends, state.lastRunId, opts.rotating ?? new Set(), opts.oracleStaleSec, nowSec);
+    const liveIds = trends.filter((t) => t.status === "Active" || t.status === "Cooling").map((t) => t.identifier);
+    const held = opts.held ? await opts.held(liveIds, nowSec).catch(() => new Set<string>()) : new Set<string>();
+    const f = oracleFreshness(trends, state.lastRunId, opts.rotating ?? new Set(), opts.oracleStaleSec, nowSec, held);
     oracle = {
       ok: f.lastUpdateAgeSec !== null && f.lastUpdateAgeSec < opts.oracleStaleSec && f.staleTrends === 0,
       lastUpdateAgeSec: f.lastUpdateAgeSec,
       lastRunId: state.lastRunId.toString(),
       staleTrends: f.staleTrends,
+      heldTrends: f.heldTrends,
       signers: state.signers,
       threshold: state.threshold,
     };

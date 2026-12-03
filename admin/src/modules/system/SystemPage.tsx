@@ -171,6 +171,12 @@ function OracleCard({ r, now }: { r: SystemReport; now: number }) {
           <span className={(o.staleTrends ?? 0) > 0 ? "text-bad" : ""}>{o.staleTrends ?? "?"}</span>
           {o.oldestUpdateAgeSec !== null ? <span className="block text-xs text-subtle">oldest update {duration(o.oldestUpdateAgeSec)} ago{o.retireWindowSec ? `, retires after ${duration(o.retireWindowSec)}` : ""}</span> : null}
         </Row>
+        {(o.heldTrends ?? 0) > 0 ? (
+          <Row label="Waiting for a source">
+            <span className="text-warn">{o.heldTrends}</span>
+            <span className="block text-xs text-subtle">fewer than two live sources: index held, trading paused</span>
+          </Row>
+        ) : null}
         <Row label="Last settlement">
           <Age at={o.lastSettlementAt} now={now} />
           {o.settlements24h !== null ? <span className="block text-xs text-subtle">{o.settlements24h} in 24h</span> : null}

@@ -330,6 +330,8 @@ export interface SystemReport {
     liveTrends: number | null;
     totalTrends: number | null;
     staleTrends: number | null;
+    /** Live trends held for want of a second live source (older APIs omit it). */
+    heldTrends?: number | null;
     oldestUpdateAgeSec: number | null;
     retireWindowSec: number | null;
     lastIndexedRun: { runId: number; updated: number; rejected: number; signers: number; at: number; signature: string } | null;

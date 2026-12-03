@@ -140,9 +140,10 @@ function OracleCard({ s, since }: { s: SystemStatus; since: number }) {
       <div className="flex flex-col gap-2 border-t border-line pt-4">
         <Fact label="Live trends" value={live === undefined ? "..." : integer(live)} testId="live-trends" />
         <Fact label="Trends behind on reports" value={integer(s.oracle.staleTrends)} tone={s.oracle.staleTrends > 0 ? "warn" : undefined} testId="stale-trends" />
+        {(s.oracle.heldTrends ?? 0) > 0 ? <Fact label="Waiting for a second live source" value={integer(s.oracle.heldTrends ?? 0)} tone="warn" testId="held-trends" /> : null}
         <Fact label="Signatures a report needs" value={s.oracle.threshold === null ? "-" : `${s.oracle.threshold} of ${s.oracle.signers.length}`} testId="oracle-threshold" />
       </div>
-      <p className="text-[13px] leading-5 text-text-2">The oracle measures attention on X, Telegram, Bluesky, news, Wikipedia, Hacker News and smart-money flows. Each signer counts every reading again from the public sources, with the search terms the trend&apos;s listing fixed, and recomputes the index before signing; an index needs at least two live sources, and the registry accepts a report only with enough of their signatures. Perps fill at it, and every Up/Down series settles on it.</p>
+      <p className="text-[13px] leading-5 text-text-2">The oracle&apos;s sources are Bluesky, news (GDELT), Wikipedia, X and Telegram (through Elfa), with Hacker News as a boost and smart-money flows for crypto; each trend&apos;s page shows which of them read it now. Each signer counts every reading again from the public sources, with the search terms the trend&apos;s listing fixed, and recomputes the index before signing; an index needs at least two live sources (a trend with fewer holds its index and pauses trading until a second returns), and the registry accepts a report only with enough of their signatures. Perps fill at it, and every Up/Down series settles on it.</p>
     </Card>
   );
 }
@@ -333,7 +334,7 @@ function ProgramsCard({ s }: { s: SystemStatus }) {
           <li key={r.address} className="flex items-center justify-between gap-3 px-5 py-3.5 sm:px-6" data-testid="status-program" data-name={r.name}>
             <span className="flex min-w-0 flex-col">
               <span className="font-strong text-[14px] text-text">{r.name}</span>
-              <span className="truncate text-[12px] text-text-3">{r.note}</span>
+              <span className="text-[12px] leading-[17px] text-text-3">{r.note}</span>
             </span>
             <Explorers address={r.address} testId="program-link" />
           </li>
