@@ -25,7 +25,8 @@ The API answers index values in points (51.86 is 51.86 points); on chain they ha
 - `GET /v1/trends/{identifier}/stats`: trading activity for one trend.
 - `GET /v1/candidates`: approved candidates waiting to list, with recent readings.
 - `GET /v1/reviews/{hash}`: a stored AI review, whose hash the trend's account carries on chain.
-- `GET /v1/leaderboard/traders`: traders ranked by results.
+- `GET /v1/leaderboard/traders`: traders by realized results; only those with a record (10 closed trades on 3 different days, 100 USDC traded, mostly with unrelated accounts) are ranked, the rest listed after them with what they still need.
+- `GET /v1/accounts/{account}/standing`: what an account has done, and the free transactions the sponsor pays for it, which grow with each day it trades.
 
 ## For agents
 
@@ -42,9 +43,10 @@ The API answers index values in points (51.86 is 51.86 points); on chain they ha
 
 ## How it works
 
-1. Radar: Elfa, Bluesky, Nansen, CoinGecko, GeckoTerminal, Wikipedia and other public sources propose trends, and a language model helps review them.
-2. Oracle: each signer recomputes every index from the readings and reads the chain itself before signing; the coordinator submits a report once three of five have signed, and the registry checks every signature.
+1. Radar: Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News, Nansen, CoinGecko and GeckoTerminal propose trends and feed their indexes, and a language model helps review them.
+2. Oracle: each signer recomputes every index from the readings and reads the chain itself before signing; the coordinator submits a report once four of the six signers have signed (one signs inside a hardware enclave whose attestation anyone can check), and the registry checks every signature.
 3. Audit: an hourly public job fetches every report and listing from the chain and checks each signature again over the exact bytes.
 4. Markets: each trend gets 24-hour and 7-day Up/Down series on Tredio's own order book, an attention perp and a trend coin, all in one Solana program.
 5. Accounts: a trading account is owned by a wallet or a passkey; one approval grants a week-long session key whose limits the program enforces, and Tredio's sponsor pays the fees and rent.
+   A new sponsored account needs a short proof of work bound to it (about a second, solved in the browser) within per-network sign-up caps, and its free transactions start small and grow with each day it trades.
 6. Labels: the house market maker and the team's demo traders carry on-chain labels, so every quote shows who placed it.

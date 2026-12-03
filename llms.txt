@@ -13,10 +13,27 @@
 - [SECURITY.md](SECURITY.md): the threat model, what the programs enforce, the tests, static analysis and its triage, and what is not covered yet.
 - [MAINNET.md](MAINNET.md): what changes on mainnet and the release steps.
 
+## Live (Solana devnet)
+
+- App: https://app.tredio.bid (a passkey or Solflare; no SOL needed, test USDC from the deposit page).
+- Website: https://tredio.bid, with https://tredio.bid/llms.txt for the hosted product and its API.
+- API: https://api.tredio.bid (JSON; `GET /v1/status`, `/v1/trends`, `/v1/leaderboard/traders`, `/v1/x402`).
+- The `tredio` program: https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet
+
+## Run and test
+
+- Needs Node 22, pnpm, Bun; for the programs Rust with the Agave 4.1.2 CLI and Anchor 1.2.2 (platform tools v1.57); Postgres for the database tests (`TEST_DATABASE_URL`, skipped with a notice without it); Lean through elan for `proofs/`.
+- `pnpm install`, then `pnpm test` (every TypeScript package), `pnpm typecheck`, `pnpm lint`.
+- `pnpm build:programs && pnpm test:programs`: both programs, then the LiteSVM flows, the fuzzer and the model's differential test.
+- `pnpm security`: the programs' static rules, Clippy security lints, Solana Fender, cargo-deny and cargo-audit.
+- `cd proofs && lake build`: the Lean model of the money rules.
+
 ## Check it
 
 - `pnpm install && pnpm verify` reads devnet and checks the deployed programs against their reproducible build hashes, the oracle's signer set and the newest report's signatures, the vault's solvency and settled series, then runs every test.
+- `pnpm verify --chain-only` runs the devnet checks alone, with no key and no build.
 - `pnpm audit:index` verifies every report and listing in a window from chain data alone; it also runs hourly in CI.
+- `pnpm verify:enclave` checks the enclave signer's attestation against Google's keys.
 - [deployments/devnet.json](deployments/devnet.json): every program id, account, role, signer and build hash.
 
 ## Code
@@ -27,6 +44,11 @@
 - [backend/](backend): the API (Hono on Postgres): radar, AI review, sign-in, Autopilot, social, paid signals, x402.
 - [frontend/](frontend), [admin/](admin), [landing-page/](landing-page): the app, the operator console and the website (Next.js).
 - [packages/](packages): `sdk` (generated client, PDAs, RPC pool, audit helpers), `autopilot` (rules, copy-trading, signals), `mcp`.
+
+## Abuse without identity checks
+
+- A sponsored sign-up needs a short proof of work bound to the new account ([backend/src/activation/puzzle.ts](backend/src/activation/puzzle.ts)), within per-network caps.
+- The sponsor's free transactions per account grow with days traded and volume ([packages/sdk/src/standing.ts](packages/sdk/src/standing.ts)); rankings list only accounts with a record.
 
 ## For agents
 

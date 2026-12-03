@@ -13,7 +13,7 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://tredio.bid"
 export const SITE_NAME = "Tredio";
 export const SITE_TITLE = "Tredio | Trade the World's Attention";
 export const SITE_DESCRIPTION =
-  "Attention markets on Solana. A radar finds trends, five oracle signers score each one from 0 to 100 and three must sign before Solana records it, and you trade the index from Solflare or a passkey with no SOL: attention perps, Up/Down series on an on-chain order book, and trend coins.";
+  "Attention markets on Solana. A radar finds trends, six oracle signers score each one from 0 to 100 and four must sign before Solana records it, and you trade the index from Solflare or a passkey with no SOL: attention perps, Up/Down series on an on-chain order book, and trend coins.";
 
 // The one address for every question (support, partners, press, security).
 export const CONTACT_EMAIL = "contact@tredio.bid";

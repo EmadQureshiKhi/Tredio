@@ -24,8 +24,8 @@
   },
   "oracle": {
     "signers": [],
-    "threshold": 3,
-    "plan": "5 signer keys, each on its own host, run by the team; 3 signatures for every report and listing."
+    "threshold": 4,
+    "plan": "6 signer keys run by the team: five on hosts of their own and one generated inside a Confidential Space enclave; 4 signatures for every report and listing."
   },
   "params": {
     "registry": {

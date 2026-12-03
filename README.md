@@ -25,7 +25,7 @@
 **Tredio lets you trade the world's attention.**
 
 When something starts trending, Tredio lists it, and six oracle signers score its attention from 0 to 100; one signs from inside a hardware enclave whose attestation anyone can check.
-Solana records a score only when three of the five signed its exact bytes, and the program checks every signature itself.
+Solana records a score only when four of the six signed its exact bytes, and the program checks every signature itself.
 You trade that score with attention perps and with Up/Down series on Tredio's own on-chain order book, from Solflare or a passkey, without holding any SOL.
 
 Tredio runs on Solana devnet with test USDC.
@@ -47,13 +47,13 @@ A trend that matches a market on [Phoenix](https://phoenix.trade), the perpetual
 Tredio only reads Phoenix's public market data; an attention perp here is a position on attention alone, which can sit beside a position on the price itself.
 
 <p align="center">
-  <img src="assets/readme/site.png" alt="The Tredio website: the headline Trade the World's Attention beside a still of the markets: a 3x attention perp, a Solana Up/Down series, an oracle report signed by 3 of 5 signers, and the order book" width="960">
+  <img src="assets/readme/site.png" alt="The Tredio website: the headline Trade the World's Attention beside a still of the markets: a 3x attention perp, a Solana Up/Down series, an oracle report signed by 4 of 6 signers, and the order book" width="960">
 </p>
 
 ## How it works
 
 <p align="center">
-  <img src="assets/readme/pipeline.png" alt="How a trade works: trading accounts and the five oracle signers send session trades and signed reports to the tredio program, which emits events the keeper acts on; pnpm audit:index and pnpm verify check it from chain data" width="960">
+  <img src="assets/readme/pipeline.png" alt="How a trade works: trading accounts and the six oracle signers send session trades and signed reports to the tredio program, which emits events the keeper acts on; pnpm audit:index and pnpm verify check it from chain data" width="960">
 </p>
 
 1. **Radar.** The backend reads Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
@@ -74,7 +74,7 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 ## Why Solana
 
 - **Signatures checked by the chain, cheaply.**
-  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report with three signatures costs about 26,000 compute units in 1,066 bytes, measured in LiteSVM.
+  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report costs about 26,000 compute units in 1,066 bytes with three signatures, measured in LiteSVM (the live threshold of four adds one more signature of 64 bytes).
   The secp256r1 precompile verifies a passkey's WebAuthn assertion, so Face ID or a security key can own an account with no seed phrase.
 - **An order book that lives on chain.**
   Each series' book is one zero-copy account with 128 maker seats and 128 orders a side; a session order that sweeps 40 makers costs about 63,500 compute units in 560 bytes.

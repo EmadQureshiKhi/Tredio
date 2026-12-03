@@ -40,7 +40,7 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 4. **Deploy** `tredio` with the deployer key, compare `solana-verify get-program-hash` with the build, then transfer the upgrade authority to the multisig.
    [programs/scripts/deploy.sh](programs/scripts/deploy.sh) refuses mainnet on purpose: these steps are run by hand and checked at each one.
 5. **Publish the IDL** through the program metadata program, as on devnet.
-6. **Initialise** the config (Circle's USDC, the treasury, the sponsor and ticket-signer keys) and the registry with the five signer keys and a threshold of 3.
+6. **Initialise** the config (Circle's USDC, the treasury, the sponsor and ticket-signer keys) and the registry with the six signer keys (five hosts and the enclave) and a threshold of 4.
 7. **Start the signers** on their hosts, then the coordinator, keeper, indexer, sponsor and backend with `SOLANA_CLUSTER=mainnet`.
 8. **Write the live deployment file** (`deployments/mainnet.json`, `status: "live"`) with every address and the build hash, and run `pnpm verify` and `pnpm audit:index` with `SOLANA_CLUSTER=mainnet`.
 9. **Open the app** on the mainnet deployment (the `#mainnet` import in `frontend/src/lib/config.ts`), list a small set of trends, fund the house, and raise limits only after a week of clean audits.

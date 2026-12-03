@@ -228,7 +228,7 @@ function oracleCard({ w = 420, s = 1 }) {
     <div class="col" style="gap:${12 * s}px;margin-top:${18 * s}px">
       <div class="row" style="justify-content:space-between"><span class="t3">Trend</span><span class="m">Heatwave</span></div>
       <div class="row" style="justify-content:space-between"><span class="t3">Index</span><span class="m num">51.7</span></div>
-      <div class="row" style="justify-content:space-between"><span class="t3">Signed by</span><span class="row" style="gap:${6 * s}px">${sig(1, true)}${sig(2, true)}${sig(3, true)}${sig(4, false)}${sig(5, false)}</span></div>
+      <div class="row" style="justify-content:space-between"><span class="t3">Signed by</span><span class="row" style="gap:${6 * s}px">${sig(1, true)}${sig(2, true)}${sig(3, true)}${sig(4, true)}${sig(5, false)}${sig(6, false)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="t3">Recorded on</span><span class="m">Solana devnet</span></div>
     </div>
   </div>`;
@@ -264,7 +264,7 @@ const scenes = {
     backdrop({ glowX: "82%", glowY: "10%", glowSize: 900, strength: 0.26 });
     place(lockup(34), "left:64px;top:56px");
     place(`<div class="serif" style="font-size:84px;line-height:1;letter-spacing:-.02em;width:640px">Trade the world&rsquo;s attention.</div>`, "left:64px;top:160px");
-    place(`<div class="t2" style="font-size:25px;line-height:1.45;width:580px">Five oracle signers score each trend 0&nbsp;to&nbsp;100, and Solana records it once three agree. Trade&nbsp;it&nbsp;with&nbsp;no&nbsp;SOL.</div>`, "left:64px;top:368px");
+    place(`<div class="t2" style="font-size:25px;line-height:1.45;width:580px">Six oracle signers score each trend 0&nbsp;to&nbsp;100, and Solana records it once four agree. Trade&nbsp;it&nbsp;with&nbsp;no&nbsp;SOL.</div>`, "left:64px;top:368px");
     place(upDownCard({ values: SOL_DAY, open: 63.2, s: 0.66, chartH: 140 }), "right:64px;top:118px");
     place(`<div class="hr" style="width:1072px"></div>`, "left:64px;top:548px");
     place(`<div class="row t3" style="width:1072px;justify-content:space-between;font-size:20px"><span>Attention perps · Up/Down series · Trend coins · On Solana</span><span class="t2">tredio.bid</span></div>`, "left:64px;top:568px");

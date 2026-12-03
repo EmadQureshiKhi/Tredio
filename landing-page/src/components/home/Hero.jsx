@@ -356,7 +356,7 @@ const Hero = () => {
           ) : (
             <Image
               src={HERO_STILL}
-              alt="Tredio's markets: a 3x long attention perp, a Solana Up/Down series with its index chart, an oracle report signed by 3 of 5 signers, and the on-chain order book"
+              alt="Tredio's markets: a 3x long attention perp, a Solana Up/Down series with its index chart, an oracle report signed by 4 of 6 signers, and the on-chain order book"
               fill
               priority
               sizes="100vw"

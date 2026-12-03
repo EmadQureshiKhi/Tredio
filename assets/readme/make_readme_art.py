@@ -516,10 +516,10 @@ def hero(palette: Palette) -> Image.Image:
 # ---------- content ----------
 
 def pipeline() -> PanelFigure:
-    signers = Panel("Five oracle signers", "apps/oracle, fed by the radar in backend/", [
+    signers = Panel("Six oracle signers", "apps/oracle, fed by the radar in backend/", [
         Item("Readings from six sources", "Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News, Nansen flows"),
         Item("Each signer recomputes", "every index from the readings and reads the chain itself before it signs"),
-        Item("The coordinator submits", "once 3 of 5 signed the exact report bytes"),
+        Item("The coordinator submits", "once 4 of 6 signed the exact report bytes; one signs inside a hardware enclave"),
     ])
     people = Panel("Trading accounts", "frontend/, packages/mcp", [
         Item("Owned by a wallet or a passkey", "Solflare first; a passkey through the secp256r1 precompile"),
@@ -547,9 +547,9 @@ def pipeline() -> PanelFigure:
     ])
     return PanelFigure(
         "How a trade works",
-        "The index is signed by three of five oracle signers before Solana records it; people trade it through session keys the program caps; the keeper fills and settles at the next report.",
+        "The index is signed by four of six oracle signers before Solana records it; people trade it through session keys the program caps; the keeper fills and settles at the next report.",
         [[people, signers], [program], [keeper, proof, never]],
-        [("Five oracle signers", "The tredio program", "signed report"), ("Trading accounts", "The tredio program", "session trade"),
+        [("Six oracle signers", "The tredio program", "signed report"), ("Trading accounts", "The tredio program", "session trade"),
          ("The tredio program", "Keeper", "events")],
         weights=[1.0, 1.15, 1.0],
     )
@@ -564,7 +564,7 @@ def repository() -> PanelFigure:
         Item("proofs/ (Lean 4)", "12 theorems about the money rules, no sorry", accent=True),
     ], emphasis=True)
     services = Panel("apps/ and backend/", "Bun services, each with /health and /live", [
-        Item("oracle/", "coordinator and signer servers, 3 of 5", mono=True),
+        Item("oracle/", "coordinator and signer servers, 4 of 6", mono=True),
         Item("relayer/", "the sponsor, and the x402 facilitator", mono=True),
         Item("keeper/", "fills, settlements, liquidations, rent back", mono=True),
         Item("indexer/", "follows the programs' events into Postgres", mono=True),

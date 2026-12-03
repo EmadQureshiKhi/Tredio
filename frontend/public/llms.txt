@@ -30,7 +30,7 @@
 
 - Tredio program `HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN`: trading accounts and sessions, the attention index registry, Up/Down series, the order book, perps and coins.
 - Faucet program `8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx`: test USDC.
-- Registry `DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc`: each trend's attention index, written only by reports that 3 of the 5 oracle signers signed (checked by the Ed25519 precompile).
+- Registry `DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc`: each trend's attention index, written only by reports that 4 of the 6 oracle signers signed (checked by the Ed25519 precompile).
 - USDC vault `7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e` and test USDC mint `3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF` (6 decimals).
 - Accounts the team runs carry a label on chain: 1 is the house market maker, 2 the demo traders.
 

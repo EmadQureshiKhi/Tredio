@@ -114,7 +114,7 @@ export const EXAMPLES = [
     quote:
       "A heatwave takes over the timeline. Back it early with its own coin on a bonding curve, and watch the floor rise with its peak attention.",
     image: "/assets/img/example-heatwave.webp",
-    alt: "A heatwave trend coin on its bonding curve with its rising floor, beside an oracle report signed by 3 of 5 signers",
+    alt: "A heatwave trend coin on its bonding curve with its rising floor, beside an oracle report signed by 4 of 6 signers",
   },
 ];
 
