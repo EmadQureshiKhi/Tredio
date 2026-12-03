@@ -203,11 +203,11 @@ function SignersCard({ s }: { s: SystemStatus }) {
           <p className="mt-0.5 text-[13px] text-text-2">The keys the registry trusts, read from the chain. A report counts only with {threshold} of their signatures over its exact bytes, checked by Solana&rsquo;s Ed25519 precompile. Each signer holds its own key on its own machine, in a different region; the Tredio team runs all of them, and one runs in a hardware enclave whose attestation anyone can check.</p>
         </div>
       </div>
-      <ul className="grid divide-y divide-line border-t border-line sm:grid-cols-2 sm:divide-y-0">
+      <ul className="grid grid-cols-1 divide-y divide-line border-t border-line sm:grid-cols-2 sm:divide-y-0">
         {signers.map((k, i) => (
-          <li key={k} className={cn("flex items-center justify-between gap-3 px-5 py-3 sm:px-6", i >= 2 && "sm:border-t sm:border-line", i % 2 === 1 && "sm:border-l sm:border-line")} data-testid="oracle-signer">
-            <span className="flex items-center gap-2 font-strong text-[13.5px] text-text">
-              Signer {i + 1}
+          <li key={k} className={cn("flex min-w-0 items-center justify-between gap-3 px-5 py-3 sm:px-6", i >= 2 && "sm:border-t sm:border-line", i % 2 === 1 && "sm:border-l sm:border-line")} data-testid="oracle-signer">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-strong text-[13.5px] text-text">
+              <span className="whitespace-nowrap">Signer {i + 1}</span>
               {enclave?.signer === k ? (
                 <Badge tone={enclave.verified ? "up" : "warn"} data-testid="signer-enclave-badge">
                   {enclave.verified ? "Enclave, attested" : "Enclave"}
@@ -237,17 +237,17 @@ function EnclaveCard() {
   ];
   return (
     <Card className="overflow-hidden" data-testid="status-enclave" data-verified={e.verified}>
-      <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-5 sm:px-6">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <Cpu className="mt-0.5 size-[18px] shrink-0 text-primary" aria-hidden />
-          <div className="min-w-0">
+      <div className="px-5 pb-4 pt-5 sm:px-6">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Cpu className="size-[18px] shrink-0 text-primary" aria-hidden />
             <h2 className="font-strong text-[15px] text-text">Enclave signer</h2>
-            <p className="mt-0.5 text-[13px] text-text-2">
-              One signer runs inside Google Cloud Confidential Space. Its key is made in memory and never leaves; no one, Tredio included, can log in. Google&rsquo;s attestation service signs a token naming the exact image it runs and its key, checked here from a fresh nonce. Check it yourself with <span className="num text-text">pnpm verify:enclave</span>.
-            </p>
           </div>
+          <Badge tone={e.verified ? "up" : "warn"} data-testid="enclave-verdict">{e.verified ? "Attested" : "Not verified"}</Badge>
         </div>
-        <Badge tone={e.verified ? "up" : "warn"} data-testid="enclave-verdict">{e.verified ? "Attested" : "Not verified"}</Badge>
+        <p className="mt-0.5 pl-7 text-[13px] text-text-2 sm:pr-24">
+          One signer runs inside Google Cloud Confidential Space. Its key is made in memory and never leaves; no one, Tredio included, can log in. Google&rsquo;s attestation service signs a token naming the exact image it runs and its key, checked here from a fresh nonce. Check it yourself with <span className="num whitespace-nowrap text-text">pnpm verify:enclave</span>.
+        </p>
       </div>
       <dl className="grid border-t border-line sm:grid-cols-2">
         {rows.map(([label, value, ok], i) => (
