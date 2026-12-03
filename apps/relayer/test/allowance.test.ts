@@ -13,7 +13,7 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   type Address,
 } from "@solana/kit";
-import { allowanceOf, NO_STANDING, tredio } from "@tredio/sdk";
+import { allowanceOf, NO_STANDING, tredio, UNKNOWN_KEY_ALLOWANCE } from "@tredio/sdk";
 import { type AllowanceSource, ApiAllowances } from "../src/allowance";
 import { policyFor } from "../src/policy";
 import { Sponsor, SponsorError } from "../src/sponsor";
@@ -61,8 +61,20 @@ describe("account allowances", () => {
     expect(await a.of("KeyA")).toEqual({ bucket: "key:KeyA", account: null, standing: NO_STANDING, allowance: allowanceOf(NO_STANDING), source: "default" });
     const bad = new ApiAllowances("http://api", answer({ account: ACCOUNT, standing: { activeDays: "lots" } }) as unknown as typeof fetch);
     expect((await bad.of("KeyC")).source).toBe("default");
-    const unknown = new ApiAllowances("http://api", answer({ account: null, standing: NO_STANDING }) as unknown as typeof fetch);
-    expect(await unknown.of("KeyD")).toMatchObject({ bucket: "key:KeyD", account: null, source: "api" });
+    let asked = 0;
+    let u = 1_000_000;
+    const unknown = new ApiAllowances("http://api", (async () => {
+      asked++;
+      return answer({ account: null, standing: NO_STANDING })();
+    }) as unknown as typeof fetch, () => u);
+    expect(await unknown.of("KeyD")).toEqual({ bucket: "key:KeyD", account: null, standing: NO_STANDING, allowance: UNKNOWN_KEY_ALLOWANCE, source: "api" });
+    // A key with no account is asked about again after 10 seconds, not a minute.
+    u += 9_000;
+    await unknown.of("KeyD");
+    expect(asked).toBe(1);
+    u += 2_000;
+    await unknown.of("KeyD");
+    expect(asked).toBe(2);
   });
 
   test("the sponsor counts two session keys of one account against that account's allowance", async () => {

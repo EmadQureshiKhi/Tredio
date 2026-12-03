@@ -24,6 +24,22 @@ describe("sign-up puzzle in the app", () => {
     }
   });
 
+  test("workers that fail to start fall back to this thread", async () => {
+    const saved = globalThis.Worker;
+    try {
+      globalThis.Worker = class {
+        constructor() {
+          throw new Error("workers are blocked here");
+        }
+      } as unknown as typeof Worker;
+      const seen: number[] = [];
+      expect(accepted(await solvePuzzle(c, (s) => seen.push(s)))).toBe(true);
+      expect(seen.at(-1)).toBe(1);
+    } finally {
+      globalThis.Worker = saved;
+    }
+  });
+
   test("an aborted solve stops", async () => {
     const stop = new AbortController();
     stop.abort(new Error("closed"));

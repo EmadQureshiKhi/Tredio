@@ -2,8 +2,9 @@
 // (the SDK's standing.ts). The API knows which account a key acts for (its wallet's account, or the
 // account holding it as a live session) and what that account has done; the sponsor asks it once a
 // minute per key and counts every key of one account against one allowance, so granting fresh
-// session keys does not add fresh allowances.
-import { type Allowance, allowanceOf, NO_STANDING, type Standing } from "@tredio/sdk";
+// session keys does not add fresh allowances. A key it cannot place yet (a sign-up, a session
+// granted seconds ago) gets a smaller allowance of its own, asked about again after 10 seconds.
+import { type Allowance, allowanceOf, NO_STANDING, type Standing, UNKNOWN_KEY_ALLOWANCE } from "@tredio/sdk";
 
 export interface Allowed {
   /** What the sponsor's counters are kept under: the account, or the key while no account is known. */
@@ -23,6 +24,8 @@ export interface AllowanceSource {
 export const ALLOWANCE_TTL_MS = 60_000;
 export const ALLOWANCE_STALE_MS = 3_600_000;
 const RETRY_MS = 15_000;
+/** A key with no account is asked about again after this long. */
+const UNKNOWN_RETRY_MS = 10_000;
 const TIMEOUT_MS = 1_500;
 const MAX_KEYS = 20_000;
 
@@ -60,12 +63,20 @@ export class ApiAllowances implements AllowanceSource {
       const b = (await r.json()) as { account?: unknown; standing?: unknown };
       if (!isStanding(b.standing) || (b.account !== null && typeof b.account !== "string")) throw new Error("the API's allowance answer is malformed");
       const account = b.account as string | null;
-      const value: Allowed = { bucket: account ? `acct:${account}` : `key:${signer}`, account, standing: b.standing, allowance: allowanceOf(b.standing), source: "api" };
+      if (!account) {
+        // A key with no account yet (a sign-up, or a session the indexer has not seen): the smaller
+        // allowance under the key, asked again soon so a new session joins its account's allowance.
+        const value: Allowed = { bucket: `key:${signer}`, account: null, standing: NO_STANDING, allowance: UNKNOWN_KEY_ALLOWANCE, source: "api" };
+        this.keep(signer, this.now() - ALLOWANCE_TTL_MS + UNKNOWN_RETRY_MS, value);
+        return value;
+      }
+      const value: Allowed = { bucket: `acct:${account}`, account, standing: b.standing, allowance: allowanceOf(b.standing), source: "api" };
       this.keep(signer, this.now(), value);
       return value;
     } catch (e) {
       if (hit && this.now() - hit.at < ALLOWANCE_STALE_MS) return { ...hit.value, source: "cached" };
       this.log?.({ signer, error: String((e as Error)?.message ?? e).slice(0, 200) }, "allowance: the API did not answer; a new account's allowance applies");
+      // Nothing known: a new account's allowance, so an outage never stops people who just signed up.
       const value: Allowed = { bucket: `key:${signer}`, account: null, standing: NO_STANDING, allowance: allowanceOf(NO_STANDING), source: "default" };
       this.keep(signer, this.now() - ALLOWANCE_TTL_MS + RETRY_MS, value);
       return value;

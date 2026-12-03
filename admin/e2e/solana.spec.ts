@@ -63,7 +63,8 @@ test("the fleet page lists every service key with its SOL and the sponsor's budg
   await expect(page.getByRole("heading", { name: "Fleet", level: 1 })).toBeVisible();
   const card = page.getByTestId("sponsor-card");
   await expect(card).toContainText("Spent today");
-  await expect(card).toContainText("Per signer");
+  // With the API, the sponsor pays per account, an allowance that grows with use; without it, per signer.
+  await expect(card).toContainText(/Per account|Per signer/);
   await expect(card).toContainText(`${sponsor!.wallets[0]!.address.slice(0, 4)}…`);
   await expect(page.getByTestId("wallet-row")).toHaveCount(r.wallets.rows.length);
   await expect(page.getByTestId("fleet-tiles")).toContainText(String(r.wallets.rows.length));

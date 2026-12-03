@@ -48,6 +48,14 @@ export const ALLOWANCE = {
   hour: { min: 30, max: 240 },
 } as const;
 
+/**
+ * What a key gets before the API knows which account it acts for: its account's opening (a
+ * sign-up) and the first moments of a new session, until the indexer sees the grant (seconds).
+ * Less than a new account's allowance, so a fresh key is never worth more than the account it
+ * belongs to.
+ */
+export const UNKNOWN_KEY_ALLOWANCE: Allowance = { perHour: 20, perDay: 20, solPerDay: 0.008 };
+
 /** The sponsor's allowance for an account that stands as `s`; the team's house accounts get the ceiling. */
 export function allowanceOf(s: Standing): Allowance {
   const a = ALLOWANCE;

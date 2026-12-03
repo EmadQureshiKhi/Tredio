@@ -22,7 +22,8 @@ const hexBytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (b) =>
 /**
  * Solves a sign-up puzzle: its sub-puzzles go to a few Web Workers (one core is left for the page),
  * each taking the next one as it finishes, and `onProgress` hears the share solved. Without
- * workers (scripts, tests) it solves on this thread, yielding between sub-puzzles.
+ * workers (scripts, tests), or when they fail to start, it solves on this thread, yielding between
+ * sub-puzzles.
  */
 export async function solvePuzzle(c: PuzzleChallenge, onProgress?: (share: number) => void, signal?: AbortSignal): Promise<number[]> {
   const salt = hexBytes(c.salt);
@@ -37,16 +38,23 @@ export async function solvePuzzle(c: PuzzleChallenge, onProgress?: (share: numbe
   if (signal?.aborted) throw signal.reason;
   const cores = typeof navigator !== "undefined" ? (navigator.hardwareConcurrency ?? 4) : 1;
   const size = Math.min(c.count, 8, Math.max(1, cores - 1));
-  if (typeof Worker === "undefined") {
-    for (let i = 0; i < c.count; i++) {
-      if (signal?.aborted) throw signal.reason;
-      done(i, new PuzzleHasher(salt, account, i).solve(c.bits));
-      await new Promise((r) => setTimeout(r, 0));
+  if (typeof Worker !== "undefined" && typeof Blob !== "undefined" && typeof URL.createObjectURL === "function") {
+    try {
+      const { solveWithWorkers } = await import("./puzzle-pool");
+      await solveWithWorkers({ salt, account, bits: c.bits, count: c.count, size, signal }, done);
+      return nonces;
+    } catch (e) {
+      // A browser that will not start the workers (a strict in-app browser, say) still signs up:
+      // what is left is solved on this thread.
+      if (signal?.aborted) throw e;
     }
-    return nonces;
   }
-  const { solveWithWorkers } = await import("./puzzle-pool");
-  await solveWithWorkers({ salt, account, bits: c.bits, count: c.count, size, signal }, done);
+  for (let i = 0; i < c.count; i++) {
+    if (signal?.aborted) throw signal.reason;
+    if (nonces[i] !== undefined) continue;
+    done(i, new PuzzleHasher(salt, account, i).solve(c.bits));
+    await new Promise((r) => setTimeout(r, 0));
+  }
   return nonces;
 }
 
