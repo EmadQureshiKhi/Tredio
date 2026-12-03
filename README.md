@@ -58,7 +58,7 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 
 1. **Radar.** The backend reads Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
    Each source's reading stays in the index for a window that fits what it counts (a GDELT count of a day's articles for 12 hours), from one table every part of the system reads.
-2. **Oracle.** Six signers each recompute every index from the readings and read the chain before signing: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check.
+2. **Oracle.** Six signers each recompute every index, count every reading again from the public sources over the same window with the terms the trend's listing binds, and read the chain before signing: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check.
    Signers answer only requests the coordinator signed over the exact body, so no signer holds a secret that opens another.
    The coordinator submits a report once four have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
 3. **Registry.** The program counts distinct members of its signer set whose signatures cover exactly the report it received, clamps each move, and keeps a 96-point history for every live trend.

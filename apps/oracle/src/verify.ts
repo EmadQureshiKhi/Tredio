@@ -51,8 +51,8 @@ import { parseListing, parseReport, type Proposal } from "./proposal";
 /**
  * How far a signer's own index may be from the proposed one, in points. A reading counted again
  * over its exact window comes back the same, up to posts indexed late or deleted since (on the
- * live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 minutes and
- * one by one post in 625; Hacker News windows came back identical). A 1% difference in every source
+ * live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and 47
+ * minutes and one by one post in 625; Hacker News windows came back identical). A 1% difference in every source
  * moves the index by under 0.2 points; one post either way moves a source with ten or more posts
  * by at most 1.3 points of its component, so 0.65 of the index at the half cap. Only single-digit
  * counts can differ by more than a point, and then the item waits for the collector's next reading.

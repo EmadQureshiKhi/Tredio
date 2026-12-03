@@ -138,7 +138,7 @@ Triage:
 
 - **The sponsor** ([apps/relayer](apps/relayer)) pays only for an allowlist of person-facing Tredio instructions and the faucet's drip; admin, oracle and keeper instructions are refused before simulation, a trend coin opens only together with its first buy, and every transaction is simulated first.
   Budgets apply per hour, per day and per signer, and every refusal and RPC error is logged with keys redacted.
-- **Oracle signers** ([apps/oracle](apps/oracle)) recompute every index from the readings and read the chain before signing, so a lying coordinator is refused; in a devnet trial all five refused a proposal with a false index.
+- **Oracle signers** ([apps/oracle](apps/oracle)) recompute every index from the readings, count each reading again themselves over its window with the terms the trend's listing binds (refusing an index more than a point from their own, or one that rests more than half on readings they could not count), and read the chain before signing, so a lying coordinator or collector is refused ([index method](apps/oracle/docs/index-method.md)); in a devnet trial all five refused a proposal with a false index.
 - **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
 - Secrets live only in gitignored `.env` files; every service ships an `.env.example`.
 

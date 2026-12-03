@@ -87,7 +87,7 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 4. **Coverage:** the readings it could not count itself may carry at most half of the index.
    That is the method's cap on one source, so any one source a signer cannot check (Elfa for the keyless enclave, GDELT while it refuses a host, Nansen) is acceptable alone, and unchecked sources carrying more than half are not signed.
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
-   A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 minutes and one by a single post in 625, and every Hacker News window came back identical.
+   A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.
 
 A signer names every item it refuses (`update 3: ...; update 7: ...`), and the coordinator drops those and asks again for the rest.
