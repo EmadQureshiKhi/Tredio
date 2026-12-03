@@ -447,7 +447,10 @@ export class Sponsor {
       }
       if (this.used(this.day, `lamports:${own.bucket}`) >= own.lamportsPerDay) throw new SponsorError(`This account used its free SOL for today.${grows}`, 429);
       this.checkBudget();
-      hold = this.hold(own.bucket, c.maxFee + RENT_HOLD_LAMPORTS);
+      // A request the program has not accepted yet (an opening, a passkey request) is held under the key
+      // that sent it, and booked to its account only once its simulation passes: forged requests naming
+      // someone's account, however many are in flight, never use up that account's allowance.
+      hold = this.hold(own.heldAs, c.maxFee + RENT_HOLD_LAMPORTS, own.bucket);
       const signed = await partiallySignTransaction([this.d.sponsor.keyPair], c.tx);
       const wire = getBase64EncodedWireTransaction(signed);
       // Simulate with every signature in place, reading the sponsor's balance before and after.
@@ -498,43 +501,53 @@ export class Sponsor {
    * to the account it acts for, never to another that granted it a session, and a key that acts for
    * no account is not sponsored at all.
    */
-  async actingFor(c: Pick<Checked, "acts" | "signers">): Promise<Address | null> {
+  async actingFor(c: Pick<Checked, "acts" | "signers">): Promise<{ account: Address; proven: boolean } | null> {
     const reader = this.d.accounts;
     if (!reader) return null;
     const nowSec = BigInt(Math.floor((this.d.now ?? Date.now)() / 1000));
     const mayAct = (view: AccountView | null) => !!view && ((view.kind === KIND_WALLET && c.signers.includes(view.wallet)) || view.sessions.some((s) => s.expires > nowSec && c.signers.includes(s.key)));
     const named: Address[] = [];
     for (const act of c.acts) {
-      if (act.kind === "open" || act.kind === "passkey") return act.account;
+      // Not proven here: the program checks the activation ticket or the passkey's assertion, which the simulation runs.
+      if (act.kind === "open" || act.kind === "passkey") return { account: act.account, proven: false };
       const account = act.kind === "position" ? await reader.positionAccount(act.position) : act.account;
       if (!account) continue;
-      if (mayAct(await reader.account(account))) return account;
+      if (mayAct(await reader.account(account))) return { account, proven: true };
       named.push(account);
     }
     // A session granted a moment ago (often by the transaction just before this one, whose read is
     // cached) is not in that view: read each named account again, then once more after the RPC catches up.
     for (const wait of [0, this.d.rereadMs ?? REREAD_MS]) {
       if (wait) await new Promise((r) => setTimeout(r, wait));
-      for (const account of named) if (mayAct(await reader.account(account, true))) return account;
+      for (const account of named) if (mayAct(await reader.account(account, true))) return { account, proven: true };
     }
     return null;
   }
 
-  /** The limits a checked transaction counts against, and the key they are kept under. */
-  async limitsForTransaction(c: Checked): Promise<SignerLimits & { bucket: string; allowed: Allowed | null }> {
+  /**
+   * The limits a checked transaction counts against and the key its use is booked under (`bucket`),
+   * and the key it is held under while in flight (`heldAs`): the same, except for a request the
+   * program has yet to accept, held under the key that sent it until its simulation passes.
+   */
+  async limitsForTransaction(c: Checked): Promise<SignerLimits & { bucket: string; heldAs: string; allowed: Allowed | null }> {
     for (const s of c.signers) {
       const fixed = this.d.signerLimits?.get(s);
-      if (fixed) return { ...fixed, bucket: s, allowed: null };
+      if (fixed) return { ...fixed, bucket: s, heldAs: s, allowed: null };
     }
-    if (!this.d.accounts) return this.limitsFor(c.signer);
-    const account = await this.actingFor(c);
-    if (!account) throw new SponsorError("The sponsor pays only for a key acting for its own Tredio account: its wallet or one of its sessions.", 400);
+    if (!this.d.accounts) {
+      const flat = await this.limitsFor(c.signer);
+      return { ...flat, heldAs: flat.bucket };
+    }
+    const acting = await this.actingFor(c);
+    if (!acting) throw new SponsorError("The sponsor pays only for a key acting for its own Tredio account: its wallet or one of its sessions.", 400);
+    const heldAs = (bucket: string) => (acting.proven ? bucket : `key:${c.signer}`);
     if (this.d.allowances) {
-      const a = await this.d.allowances.ofAccount(account);
-      return { perHour: a.allowance.perHour, perDay: a.allowance.perDay, lamportsPerDay: Math.round(a.allowance.solPerDay * 1e9), bucket: a.bucket, allowed: a };
+      const a = await this.d.allowances.ofAccount(acting.account);
+      return { perHour: a.allowance.perHour, perDay: a.allowance.perDay, lamportsPerDay: Math.round(a.allowance.solPerDay * 1e9), bucket: a.bucket, heldAs: heldAs(a.bucket), allowed: a };
     }
     const l = this.d.limits;
-    return { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay, bucket: `acct:${account}`, allowed: null };
+    const bucket = `acct:${acting.account}`;
+    return { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay, bucket, heldAs: heldAs(bucket), allowed: null };
   }
 
   /**
@@ -588,8 +601,11 @@ export class Sponsor {
     if (this.used(this.hour, "lamports") >= l.lamportsPerHour || this.used(this.day, "lamports") >= l.lamportsPerDay) throw new SponsorError("the sponsor reached its budget for now; try again in a little while", 503);
   }
 
-  /** Holds `lamports` (and one transaction for `signer`) until committed or released, whichever comes first. */
-  private hold(signer: string | null, lamports: number): Hold {
+  /**
+   * Holds `lamports` (and one transaction for `signer`) until committed or released, whichever comes
+   * first; a commit books the spend under `bookAs` (default `signer`).
+   */
+  private hold(signer: string | null, lamports: number, bookAs: string | null = signer): Hold {
     const bump = (key: string, by: number) => {
       const v = (this.held.get(key) ?? 0) + by;
       if (v > 0) this.held.set(key, v);
@@ -617,10 +633,10 @@ export class Sponsor {
         if (!close()) return;
         this.hour.add("lamports", n);
         this.day.add("lamports", n);
-        if (signer) {
-          this.hour.add(`tx:${signer}`);
-          this.day.add(`tx:${signer}`);
-          this.day.add(`lamports:${signer}`, n);
+        if (bookAs) {
+          this.hour.add(`tx:${bookAs}`);
+          this.day.add(`tx:${bookAs}`);
+          this.day.add(`lamports:${bookAs}`, n);
         }
         this.spentLamports += n;
       },

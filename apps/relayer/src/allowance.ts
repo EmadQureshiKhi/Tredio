@@ -1,9 +1,9 @@
 // What the sponsor pays for each account: an allowance that starts small and grows with real use
-// (the SDK's standing.ts). The API knows which account a key acts for (its wallet's account, or the
-// account holding it as a live session) and what that account has done; the sponsor asks it once a
-// minute per key and counts every key of one account against one allowance, so granting fresh
-// session keys does not add fresh allowances. A key it cannot place yet (a sign-up, a session
-// granted seconds ago) gets a smaller allowance of its own, asked about again after 10 seconds.
+// (the SDK's standing.ts). The sponsor places a transaction's account on chain itself (sponsor.ts
+// `actingFor`) and asks the API what that account has done (`ofAccount`, once a minute per account),
+// so every key of one account counts against one allowance and granting fresh session keys adds none.
+// `of` places a key through the API's indexer instead, for the usage view (a key it cannot place yet
+// gets a smaller allowance of its own there, asked about again after 10 seconds).
 import { type Allowance, allowanceOf, NO_STANDING, type Standing, UNKNOWN_KEY_ALLOWANCE } from "@tredio/sdk";
 
 export interface Allowed {

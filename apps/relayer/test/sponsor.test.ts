@@ -12,6 +12,7 @@ import {
   getBase64EncodedWireTransaction,
   getCompiledTransactionMessageDecoder,
   getCompiledTransactionMessageEncoder,
+  getTransactionDecoder,
   type Instruction,
   partiallySignTransaction,
   pipe,
@@ -580,6 +581,44 @@ describe("whose allowance a transaction counts against", () => {
     const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits, accounts: lagging, rereadMs: 5, now: () => NOW_MS });
     expect((await s.sponsor(await wire(sponsorKey.address, [session], [await deposit(A, session)]))).signature).toBe("sig");
     expect(reads).toBe(3);
+  });
+
+  test("requests the program has not yet accepted cannot use up another account's allowance while they are in flight", async () => {
+    const [owner, session] = await keys(2);
+    const V = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    // Simulations that take a while, and fail for a forged passkey request (the program checks the assertion).
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slowRpc = {
+      getBalance: () => ({ send: async () => ({ value: 10_000_000_000n }) }),
+      simulateTransaction: (wire: string) => ({
+        send: async () => {
+          // The account's own session signs the real deposit; every other request here is forged.
+          const keysOf = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(Buffer.from(wire, "base64")).messageBytes).staticAccounts;
+          const forged = !keysOf.includes(session.address);
+          if (forged) await gate;
+          return { value: { err: forged ? { InstructionError: [0, { Custom: 6000 }] } : null, logs: [], accounts: [{ lamports: 9_999_990_000 }] } };
+        },
+      }),
+      sendTransaction: () => ({ send: async () => "sig" }),
+    } as never;
+    const sponsorKey = await generateKeyPairSigner();
+    // A new account's terms: a few transactions and little SOL a day, so two held requests would use it up.
+    const tight = { ...limits, perSignerPerHour: 3, perSignerPerDay: 3, lamportsPerSignerPerDay: 15_000_000 };
+    const s = new Sponsor({ rpc: slowRpc, sponsor: sponsorKey, policy, limits: tight, accounts: reader({ [V]: wallet(owner.address, [[session.address, LIVE]]) }), rereadMs: 5, now: () => NOW_MS });
+    const forged = async () => {
+      const [carrier] = await keys(1);
+      const ix = await tredio.getOwnerCallPasskeyInstructionAsync({ account: V, signer: carrier, auth: new Uint8Array(37), clientJson: new Uint8Array(8), action: { __kind: "RevokeSession", session: session.address } });
+      return wire(sponsorKey.address, [carrier], [ix]);
+    };
+    const validWire = await wire(sponsorKey.address, [session], [await deposit(V, session)]);
+    const flood = await Promise.all(Array.from({ length: 4 }, () => forged()));
+    const pending = flood.map((w) => s.sponsor(w).catch((e: unknown) => e));
+    await new Promise((r) => setTimeout(r, 20));
+    // While those are in flight, the account's own session still trades.
+    expect((await s.sponsor(validWire)).signature).toBe("sig");
+    release();
+    for (const e of await Promise.all(pending)) expect((e as SponsorError).message).toContain("the transaction fails");
   });
 
   test("closing a position counts against the account the position belongs to", async () => {

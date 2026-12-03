@@ -81,10 +81,11 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 
 1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along (`src/proposal.ts`).
 2. Each reading's window is the method's (24 hours ending at the reading, or one whole UTC day for Wikipedia), and its terms are the ones the trend's listing binds; otherwise the item is refused.
+   A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one; the five hosts enforce this, and the enclave takes it with its next image.
 3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, Elfa only on a host given its own `ELFA_API_KEYS`.
    Nansen cannot be counted again (its endpoint has no window and the free plan allows two calls a day), so its readings stay unverified everywhere.
    Each source has its own polite lane (Bluesky a second apart, Hacker News half a second, Wikimedia 0.6 s with a contact User-Agent, GDELT 6 to 10 s, resting after a refusal), each reading is counted once and kept, and a proposal waits at most `VERIFY_WAIT_MS` (6 s) for the counts; a count that is not back by then, or a source that refused, only leaves that reading unverified, and the count goes on for the next proposal.
-4. **Coverage:** the readings it could not count itself may carry at most half of the index.
+4. **Coverage:** the readings it could not count itself at that moment may carry at most half of the index.
    That is the method's cap on one source, so any one source a signer cannot check (Elfa for the keyless enclave, GDELT while it refuses a host, Nansen) is acceptable alone, and unchecked sources carrying more than half are not signed.
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
