@@ -293,12 +293,12 @@ describe("a signer counts the readings again", () => {
     expect(a.calls.length).toBe(asked);
   });
 
-  test("a reading without a ref (stored before refs) is unverified; a review it cannot read leaves keyword readings unverified", async () => {
+  test("a reading that names nothing to count again is refused, so no invented source rides beside a true one; a review it cannot read leaves keyword readings unverified", async () => {
     const v = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000 }).impl, spacingMs: quick });
-    const legacy = { ...gtaReadings(400, 30_000), bluesky: at(400) };
-    const verdict = await v.check(item(legacy), METHOD, soon(), NOW);
-    expect(verdict.unverified.bluesky).toBe("the reading names no window or terms");
-    expect(verdict.reason).toBeNull();
+    // A true Wikipedia count beside a Bluesky number with no window or terms: half the index the signers could not check.
+    const invented = { ...gtaReadings(400, 30_000), bluesky: at(400) };
+    const verdict = await v.check(item(invented), METHOD, soon(), NOW);
+    expect(verdict.reason).toBe("bluesky reading names no window or terms to count it again");
     const r = review(anthropic([DUNE]));
     const unread = boundTerms(record("topic:dune-part-three", r), "unavailable");
     const dune = { bluesky: kw(454, DUNE.keywords), wikipedia: wiki(20_907, "Dune:_Part_Three") };

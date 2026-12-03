@@ -408,8 +408,13 @@ export class Verifier {
       if (fadeFactor(item.observedAt - r.observedAt, method[source].maxAgeSec, method.fadeShare) <= 0) continue;
       const ref = readRef(r.ref);
       if (!ref) {
-        verdict.unverified[source] = "the reading names no window or terms";
-        continue;
+        // Nansen's flows cannot be counted again anyway; any other reading must say what it counted,
+        // or the coordinator could pair one true source with an invented one the signers never check.
+        if (source === "nansen") {
+          verdict.unverified[source] = "Nansen readings cannot be counted again";
+          continue;
+        }
+        return { ...verdict, reason: `${source} reading names no window or terms to count it again` };
       }
       const window = windowProblem(source, r, ref, nowSec);
       if (window) return { ...verdict, reason: `${source} reading: ${window}` };
