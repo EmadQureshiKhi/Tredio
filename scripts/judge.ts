@@ -1,0 +1,292 @@
+/**
+ * Every read-only check in one command, for a reviewer or a judging agent: no key, no database, no
+ * transaction. Each check prints a pass or fail line with its time, a summary table closes the run,
+ * and the working tree is left exactly as it was.
+ *
+ *   pnpm judge            devnet chain checks, the enclave's attestation, a one-hour index audit,
+ *                         then every TypeScript package's tests, typecheck and lint
+ *   pnpm judge --quick    the three network checks only (no tests, typecheck or lint)
+ *
+ * Network: the chain checks, the enclave check and the audit read Solana devnet through its public
+ * endpoint (HELIUS_API_KEYS and SOLANA_RPC_URLS, comma-separated, only add providers ahead of it and
+ * make these minutes into seconds); the chain and enclave checks also ask the enclave signer for a
+ * fresh attestation and fetch Google's published signing keys. Tests, typecheck and lint need no
+ * network once `pnpm install` has run. Database tests run only when TEST_DATABASE_URL is set and are
+ * skipped with a notice otherwise (CI is unset for that step, so a sandbox that sets it still runs
+ * the rest).
+ *
+ * The tree: `git status --porcelain --ignored` and the fingerprints of the compilers' caches are
+ * recorded before the first check and compared after the last; any difference fails the run and is
+ * listed. Typecheck writes no build info (`--incremental false`) and generates the app's route types
+ * into `.next-check` (which the app's tsconfig includes), removed afterwards with `next-env.d.ts`
+ * put back as it was. Full logs go to a temporary directory outside the repository.
+ * Exits 1 when any check fails or the tree changed.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dir, "..");
+const QUICK = process.argv.includes("--quick");
+const STEP_TIMEOUT_MS = 20 * 60_000;
+const LOGS = mkdtempSync(join(tmpdir(), "tredio-judge-"));
+
+interface Step {
+  name: string;
+  cmd: string[];
+  /** What the step reaches over the network, or null for none. */
+  network: string | null;
+  /** Show the step's own output as it runs (short, readable checks), else only its tail on failure. */
+  stream: boolean;
+  env?: Record<string, string | undefined>;
+  /** Sets the tree up for the step and returns what puts it back. */
+  around?: () => () => void;
+  /** One line about what the output says (counts). */
+  detail(out: string): string;
+}
+
+const DEVNET = "Solana devnet RPC";
+const rows = (out: string) => {
+  const ok = out.match(/^\s+ok\s/gm)?.length ?? 0;
+  const failed = out.match(/^\s+FAIL\s/gm)?.length ?? 0;
+  return `${ok} ok, ${failed} failed`;
+};
+const sum = (out: string, re: RegExp, group = 1) => [...out.matchAll(re)].reduce((a, m) => a + Number(m[group]), 0);
+const done = (out: string, script: string) => new Set([...out.matchAll(new RegExp(`^(\\S+) ${script}: Done`, "gm"))].map((m) => m[1])).size;
+
+// --- the workspace ---------------------------------------------------------------------------------
+
+/** The workspace's package directories, from pnpm-workspace.yaml (entries like `apps/*` or `backend`). */
+function workspaceDirs(): string[] {
+  const globs = readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8")
+    .split("\n")
+    .map((l) => l.match(/^\s*-\s*["']?([^"'#]+?)["']?\s*$/)?.[1])
+    .filter((g): g is string => !!g);
+  return globs.flatMap((g) => {
+    if (!g.endsWith("/*")) return [join(ROOT, g)];
+    const base = join(ROOT, g.slice(0, -2));
+    return existsSync(base) ? readdirSync(base).map((d) => join(base, d)) : [];
+  }).filter((d) => existsSync(join(d, "package.json")));
+}
+const scriptOf = (dir: string, name: string): string => (JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { scripts?: Record<string, string> }).scripts?.[name] ?? "";
+
+/** The compilers' caches the tree check fingerprints, wherever they already exist (ignored by git, so `git status` cannot see a change inside them). */
+function cacheFingerprints(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const dir of workspaceDirs()) {
+    for (const f of ["tsconfig.tsbuildinfo", "next-env.d.ts"]) {
+      const p = join(dir, f);
+      out.set(p.slice(ROOT.length + 1), existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex").slice(0, 16) : "absent");
+    }
+  }
+  return out;
+}
+
+/** `git status` with ignored files, sorted; null outside a git checkout. */
+function gitStatus(): string[] | null {
+  const r = Bun.spawnSync(["git", "--no-optional-locks", "status", "--porcelain", "--ignored"], { cwd: ROOT });
+  if (r.exitCode !== 0) return null;
+  return r.stdout.toString().split("\n").filter(Boolean).sort();
+}
+
+/**
+ * Typecheck as `pnpm typecheck` runs it, but leaving nothing behind: no build info, and the route
+ * types `next typegen` writes go to `.next-check` (set aside first if it exists, then removed and put
+ * back), with each `next-env.d.ts` it rewrites restored byte for byte, times included.
+ */
+function hermeticTypecheck(): () => void {
+  const saved = workspaceDirs()
+    .filter((dir) => scriptOf(dir, "typecheck").includes("next typegen"))
+    .map((dir) => {
+      const env = join(dir, "next-env.d.ts");
+      const scratch = join(dir, ".next-check");
+      const aside = existsSync(scratch) ? `${scratch}.judge-${process.pid}` : null;
+      if (aside) renameSync(scratch, aside);
+      const before = existsSync(env) ? { bytes: readFileSync(env), stat: statSync(env) } : null;
+      return { env, scratch, aside, before };
+    });
+  return () => {
+    for (const s of saved) {
+      rmSync(s.scratch, { recursive: true, force: true });
+      if (s.aside) renameSync(s.aside, s.scratch);
+      if (s.before) {
+        writeFileSync(s.env, s.before.bytes);
+        utimesSync(s.env, s.before.stat.atime, s.before.stat.mtime);
+      } else rmSync(s.env, { force: true });
+    }
+  };
+}
+
+// --- the checks ------------------------------------------------------------------------------------
+
+const steps: Step[] = [
+  {
+    name: "Devnet chain checks",
+    cmd: ["bun", "scripts/verify.ts", "--chain-only"],
+    network: `${DEVNET}, the enclave signer, Google's attestation keys`,
+    stream: true,
+    detail: rows,
+  },
+  {
+    name: "Enclave attestation",
+    cmd: ["bun", "scripts/verify-enclave.ts"],
+    network: `the enclave signer, Google's attestation keys, ${DEVNET}`,
+    stream: true,
+    detail: rows,
+  },
+  {
+    name: "Index audit (last hour)",
+    cmd: ["bun", "scripts/audit-index.ts", "--hours", "1"],
+    network: DEVNET,
+    stream: true,
+    detail: (out) => out.match(/\d+ reports \(\d+ index updates\) and \d+ listings/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
+  },
+];
+if (!QUICK) {
+  steps.push(
+    {
+      name: "TypeScript tests",
+      cmd: ["pnpm", "test"],
+      network: null,
+      stream: false,
+      // Without a database the database tests skip; the backend's runner would refuse to skip them under CI.
+      env: process.env.TEST_DATABASE_URL ? {} : { CI: undefined },
+      detail: (out) => {
+        const tests = sum(out, /Ran (\d+) tests? across \d+ files?/g);
+        const files = sum(out, /Ran \d+ tests? across (\d+) files?/g);
+        const skipped = sum(out, /^\S+ test:\s+(\d+) skip$/gm);
+        const backend = out.match(/SKIPPED (\d+) of \d+ backend test files/)?.[1];
+        return `${tests} tests in ${files} files${skipped ? `, ${skipped} skipped` : ""}${backend ? `, ${backend} backend database files skipped` : ""}${process.env.TEST_DATABASE_URL ? "" : " (no TEST_DATABASE_URL)"}`;
+      },
+    },
+    {
+      name: "Typecheck",
+      // Every package's typecheck script ends in tsc, so the flag reaches each compiler.
+      cmd: ["pnpm", "-r", "--if-present", "run", "typecheck", "--incremental", "false"],
+      network: null,
+      stream: false,
+      env: { NEXT_DIST_DIR: ".next-check" },
+      around: hermeticTypecheck,
+      detail: (out) => `${done(out, "typecheck")} packages`,
+    },
+    {
+      name: "Lint",
+      cmd: ["pnpm", "-r", "--if-present", "run", "lint"],
+      network: null,
+      stream: false,
+      detail: (out) => `${done(out, "lint")} packages`,
+    },
+  );
+}
+
+// --- running them ----------------------------------------------------------------------------------
+
+interface Result {
+  step: Step;
+  ok: boolean;
+  seconds: number;
+  detail: string;
+  log: string;
+}
+
+const indent = (text: string) => text.replace(/^(?=.)/gm, "    ");
+
+// What puts the tree back after the running step, also when the run is stopped part way.
+let undoing: (() => void) | null = null;
+process.on("SIGINT", () => {
+  undoing?.();
+  process.exit(130);
+});
+
+async function run(step: Step, n: number): Promise<Result> {
+  console.log(`\n[${n}/${steps.length}] ${step.name}: ${step.cmd.join(" ")}`);
+  console.log(`      network: ${step.network ?? "none"}`);
+  const undo = step.around?.() ?? null;
+  undoing = undo;
+  const started = performance.now();
+  let out = "";
+  let timedOut = false;
+  try {
+    const env: Record<string, string | undefined> = { ...process.env, ...step.env };
+    for (const [k, v] of Object.entries(step.env ?? {})) if (v === undefined) delete env[k];
+    let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
+    try {
+      proc = Bun.spawn(step.cmd, { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    } catch (e) {
+      const detail = `could not run ${step.cmd[0]}: ${(e as Error).message}`;
+      console.log(`  FAIL  ${step.name}  0.0 s  ${detail}`);
+      return { step, ok: false, seconds: 0, detail, log: "" };
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, STEP_TIMEOUT_MS);
+    const pump = async (stream: ReadableStream<Uint8Array>) => {
+      const decoder = new TextDecoder();
+      for await (const chunk of stream) {
+        const text = decoder.decode(chunk, { stream: true });
+        out += text;
+        if (step.stream) process.stdout.write(indent(text));
+      }
+    };
+    await Promise.all([pump(proc.stdout), pump(proc.stderr)]);
+    const code = await proc.exited;
+    clearTimeout(timer);
+    const seconds = (performance.now() - started) / 1000;
+    const log = join(LOGS, `${n}-${step.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/-$/, "")}.log`);
+    writeFileSync(log, out);
+    const ok = code === 0 && !timedOut;
+    const detail = timedOut ? `timed out after ${STEP_TIMEOUT_MS / 60_000} minutes` : step.detail(out);
+    if (!ok && !step.stream) console.log(indent(out.trim().split("\n").slice(-40).join("\n")));
+    console.log(`  ${ok ? "PASS" : "FAIL"}  ${step.name}  ${seconds.toFixed(1)} s  ${detail}`);
+    return { step, ok, seconds, detail, log };
+  } finally {
+    undoing = null;
+    undo?.();
+  }
+}
+
+const t0 = performance.now();
+console.log(`Tredio judge: read-only checks against devnet, no keys${QUICK ? " (quick: network checks only)" : ""}`);
+console.log(`RPC: ${process.env.HELIUS_API_KEYS || process.env.SOLANA_RPC_URLS ? "the providers in HELIUS_API_KEYS / SOLANA_RPC_URLS, then" : "only"} Solana's public devnet endpoint${process.env.HELIUS_API_KEYS || process.env.SOLANA_RPC_URLS ? "" : " (a few minutes; HELIUS_API_KEYS speeds it up)"}`);
+const statusBefore = gitStatus();
+const cachesBefore = cacheFingerprints();
+console.log(statusBefore ? `Working tree: recorded (${statusBefore.length} git status entries, ignored files included)` : "Working tree: not a git checkout, so it cannot be compared");
+
+const results: Result[] = [];
+for (const [i, step] of steps.entries()) results.push(await run(step, i + 1));
+
+// The tree as it was?
+const statusAfter = gitStatus();
+const cachesAfter = cacheFingerprints();
+const changed: string[] = [];
+if (statusBefore && statusAfter) {
+  const before = new Set(statusBefore);
+  const after = new Set(statusAfter);
+  for (const l of statusAfter) if (!before.has(l)) changed.push(`+ ${l}`);
+  for (const l of statusBefore) if (!after.has(l)) changed.push(`- ${l}`);
+}
+for (const [path, print] of cachesAfter) if (cachesBefore.get(path) !== print) changed.push(`~ ${path} (${cachesBefore.get(path) ?? "absent"} -> ${print})`);
+const treeOk = changed.length === 0;
+
+const total = (performance.now() - t0) / 1000;
+const w = Math.max(...results.map((r) => r.step.name.length), "Working tree".length);
+console.log("\nSummary");
+console.log(`  ${"#".padEnd(2)} ${"Check".padEnd(w)}  Result  Seconds  ${"Network".padEnd(9)}  Detail`);
+for (const [i, r] of results.entries()) {
+  console.log(`  ${String(i + 1).padEnd(2)} ${r.step.name.padEnd(w)}  ${(r.ok ? "pass" : "FAIL").padEnd(6)}  ${r.seconds.toFixed(1).padStart(7)}  ${(r.step.network ? "yes" : "no").padEnd(9)}  ${r.detail}`);
+}
+console.log(`  ${"".padEnd(2)} ${"Working tree".padEnd(w)}  ${(treeOk ? "clean" : "FAIL").padEnd(6)}  ${"".padStart(7)}  ${"no".padEnd(9)}  ${statusBefore ? (treeOk ? "git status and compiler caches as before" : `${changed.length} change(s)`) : "not a git checkout"}`);
+if (!treeOk) {
+  console.log("\nThe run changed the working tree (+ appeared, - went away, ~ changed):");
+  for (const c of changed) console.log(`    ${c}`);
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\nFull logs: ${LOGS}`);
+console.log(
+  failed.length === 0 && treeOk
+    ? `judge: all ${results.length} checks passed in ${total.toFixed(1)} s, and the working tree is as it was`
+    : `judge: ${failed.length ? `${failed.length} of ${results.length} checks failed (${failed.map((r) => r.step.name).join(", ")})` : `all ${results.length} checks passed`}${treeOk ? "" : ", and the working tree changed"} in ${total.toFixed(1)} s`,
+);
+process.exit(failed.length === 0 && treeOk ? 0 : 1);

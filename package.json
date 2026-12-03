@@ -21,7 +21,8 @@
     "audit:index": "bun scripts/audit-index.ts",
     "security": "bun scripts/security.ts",
     "verify:enclave": "bun scripts/verify-enclave.ts",
-    "claims": "bun scripts/claims.ts"
+    "claims": "bun scripts/claims.ts",
+    "judge": "bun scripts/judge.ts"
   },
   "devDependencies": {
     "@noble/curves": "2.2.0",
