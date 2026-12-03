@@ -14,7 +14,8 @@ const STARTED_AT = Math.floor(Date.now() / 1000);
 const cfg = loadConfig(process.env);
 const log = (fields: Record<string, unknown>, msg: string) => console.log(JSON.stringify({ service: "activity", msg, ...fields }));
 const rpc = createRpc({ cluster: cfg.SOLANA_CLUSTER, heliusKeys: cfg.heliusKeys, extraUrls: cfg.rpcUrls, log: (m, f) => log(f, m) });
-const admin = await loadKeypair(cfg.ADMIN_KEYPAIR);
+// The admin key only opens and labels a trader that is not labelled yet; hosted, it stays off the server.
+const admin = cfg.ADMIN_KEYPAIR ? await loadKeypair(cfg.ADMIN_KEYPAIR) : null;
 const funder = cfg.FUNDER_KEYPAIR ? await loadKeypair(cfg.FUNDER_KEYPAIR) : null;
 const personas = loadPersonas(cfg.PERSONAS_FILE);
 const world = new WorldReader(rpc, cfg.registry);

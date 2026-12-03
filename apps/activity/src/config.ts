@@ -16,7 +16,7 @@ const schema = z.object({
   /** The personas (see personas.example.json); keypair paths in it are relative to the file. */
   PERSONAS_FILE: z.string().min(1),
   /** The program admin: labels every persona account as a bot when it opens. */
-  ADMIN_KEYPAIR: z.string().min(1),
+  ADMIN_KEYPAIR: optional(z.string()),
   /** Optional: tops persona wallets up with SOL for fees and rent when they run low. */
   FUNDER_KEYPAIR: optional(z.string()),
   PERSONA_MIN_SOL: z.coerce.number().nonnegative().default(0.05),

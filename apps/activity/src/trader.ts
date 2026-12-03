@@ -29,7 +29,8 @@ type Log = (fields: Record<string, unknown>, msg: string) => void;
 export const holdingAddress = (account: Address, trendNumber: number): Promise<Address> => pdas.holding(account, trendNumber);
 
 export interface SetupOptions {
-  admin: KeyPairSigner;
+  /** Opens and labels a trader not labelled yet; without it such a trader is left out, never traded unlabelled. */
+  admin: KeyPairSigner | null;
   funder: KeyPairSigner | null;
   minSol: number;
   topUpSol: number;
@@ -58,6 +59,13 @@ export class Trader {
   }
 
   /** Opens and labels the account, grants the session and tops up SOL when needed. Safe to repeat. */
+  /** Opens the account and labels it in one transaction (it never exists without its bot label), or labels an open one. */
+  private async openOrLabel(exists: boolean, admin: KeyPairSigner): Promise<void> {
+    const label = await tredio.getSetLabelInstructionAsync({ account: this.account, admin, label: LABEL_BOT });
+    if (!exists) await this.send("open and label", [await tredio.getOpenWalletAccountInstructionAsync({ wallet: this.wallet, payer: this.wallet, ticketExpires: 0n }), label], 120_000);
+    else await this.send("label", [label], 60_000);
+  }
+
   async setup(o: SetupOptions, now: number): Promise<void> {
     this.wallet = await loadOrCreateKeypair(this.persona.wallet);
     this.session = await loadOrCreateKeypair(this.persona.session);
@@ -71,13 +79,10 @@ export class Trader {
     }
 
     const existing = await tredio.fetchMaybeTradingAccount(this.rpc, this.account);
-    if (!existing.exists) {
-      // Opened and labelled in one transaction: the account never exists without its bot label.
-      await this.send("open and label", [await tredio.getOpenWalletAccountInstructionAsync({ wallet: this.wallet, payer: this.wallet, ticketExpires: 0n }), await tredio.getSetLabelInstructionAsync({ account: this.account, admin: o.admin, label: LABEL_BOT })], 120_000);
-    } else if (existing.data.label !== LABEL_BOT) {
-      await this.send("label", [await tredio.getSetLabelInstructionAsync({ account: this.account, admin: o.admin, label: LABEL_BOT })], 60_000);
+    if (!existing.exists || existing.data.label !== LABEL_BOT) {
+      if (!o.admin) throw new Error(`${this.persona.handle}: its account needs the admin key to be opened and labelled as a bot (ADMIN_KEYPAIR)`);
+      await this.openOrLabel(existing.exists, o.admin);
     }
-
     const acct = await tredio.fetchTradingAccount(this.rpc, this.account);
     if (acct.data.label !== LABEL_BOT) throw new Error(`${this.persona.handle}: account is not labelled as a bot`);
     const s = acct.data.sessions.find((x) => x.key === this.session.address);
