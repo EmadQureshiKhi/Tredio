@@ -4,7 +4,7 @@
 // drift from the ladder around the attention-implied value. Series it stops quoting have their
 // quotes pulled; every few cycles it redeems what it holds in ended series.
 import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
-import { pdas, programAccounts, send, tredio, upProbability } from "@tredio/sdk";
+import { fetchCurrent, pdas, programAccounts, send, tredio, upProbability } from "@tredio/sdk";
 import { bestOther, BUY, ladderOf, ordersOf, POST_ONLY, type RestingOrder, seatOf, SELL, SIDE_DOWN, SIDE_UP, type Side } from "./book";
 import { explain } from "./config";
 import { bidCost, type Candidate, halfSpreadAt, ladders, type Ladder, needsRequote, pickSeries, type QuoteParams, setsToMint, TOKEN, withoutCrossing } from "./quote";
@@ -140,14 +140,14 @@ export class Engine {
     const positionsAt = await Promise.all(listed.map((s) => pdas.position(this.account, s.data.id)));
     const [markets, positions] = await Promise.all([
       listed.length ? tredio.fetchAllMaybeMarket(this.rpc, listed.map((s) => s.data.market)) : Promise.resolve([]),
-      listed.length ? tredio.fetchAllMaybePosition(this.rpc, positionsAt) : Promise.resolve([]),
+      listed.length ? fetchCurrent(this.rpc, positionsAt, tredio.getPositionDecoder()) : Promise.resolve([]),
     ]);
     const view = new Map(
       listed.map((s, i) => {
         const m = markets[i]!;
         const p = positions[i]!;
         const seat = m.exists ? seatOf(m.data, this.account) : -1;
-        return [s.data.id, { market: m.exists ? m.data : null, seat, orders: m.exists ? ordersOf(m.data, seat) : [], position: positionsAt[i]!, held: p.exists ? p.data : null }] as const;
+        return [s.data.id, { market: m.exists ? m.data : null, seat, orders: m.exists ? ordersOf(m.data, seat) : [], position: positionsAt[i]!, held: p }] as const;
       }),
     );
 
@@ -241,18 +241,19 @@ export class Engine {
     const ended = series.filter((s) => Number(s.data.expiry) <= now && Number(s.data.expiry) > now - this.cfg.recycleLookbackSec);
     if (!ended.length) return 0;
     const positionsAt = await Promise.all(ended.map((s) => pdas.position(this.account, s.data.id)));
-    const positions = await tredio.fetchAllMaybePosition(this.rpc, positionsAt);
+    // An older-layout position reads as absent: it cannot be decoded, so it is left as it is.
+    const positions = await fetchCurrent(this.rpc, positionsAt, tredio.getPositionDecoder());
     let done = 0;
     for (const [i, s] of ended.entries()) {
       const pos = positions[i]!;
-      if (!pos.exists) continue;
+      if (!pos) continue;
       const m = s.data.market !== NO_MARKET ? await tredio.fetchMaybeMarket(this.rpc, s.data.market) : null;
       const market = m?.exists ? m.data : null;
       const seatIndex = market ? seatOf(market, this.account) : -1;
       const orders = market ? ordersOf(market, seatIndex) : [];
       const seat = market && seatIndex >= 0 ? market.seats[seatIndex]! : null;
-      let up = pos.data.up;
-      let down = pos.data.down;
+      let up = pos.up;
+      let down = pos.down;
       const ixs: Instruction[] = orders.map((o) => this.cancelIx(s, positionsAt[i]!, o));
       for (const o of orders) if (o.dir === SELL) o.side === SIDE_UP ? (up += o.size) : (down += o.size);
       if (seat) {

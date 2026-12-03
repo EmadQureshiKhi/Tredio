@@ -13,6 +13,9 @@ import { installTestWallet, liveSeries, makerOrder, seed } from "./devnet";
 const shots = process.env.E2E_SHOTS ?? "test-results/live/shots";
 const API = process.env.E2E_API_URL ?? "http://localhost:4000";
 
+/** Whole tokens at `tick` (thousandths of a USDC) that lock at least 0.15 USDC: the program rests nothing under 0.10. */
+const restTokens = (tick: number) => Math.max(2, Math.ceil(150 / tick));
+
 test("a session sells, rests and cancels, collects, closes a perp and redeems", async ({ page }) => {
   await installTestWallet(page, seed("wallet"));
   const live = await liveSeries(420);
@@ -36,12 +39,13 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
   await expect(panel.getByTestId("pairs-toggle")).toBeVisible({ timeout: 60_000 });
   // Pairs to sell from.
   await panel.getByTestId("pairs-toggle").click();
-  await panel.getByTestId("mint-amount").fill("6");
+  await panel.getByTestId("mint-amount").fill("12");
   await panel.getByTestId("mint-pairs").click();
   await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
 
   // 1. Sell Up into a bid the other account rests a little under fair value.
-  await makerOrder(seed("maker"), series, { side: "up", dir: "buy", tick: Math.max(2, fair - 15), size: 3_000_000n, tif: "postOnly" });
+  const bidTick = Math.max(2, fair - 15);
+  await makerOrder(seed("maker"), series, { side: "up", dir: "buy", tick: bidTick, size: BigInt(Math.max(3, restTokens(bidTick))) * 1_000_000n, tif: "postOnly" });
   await page.reload();
   await expect(panel.getByTestId("depth-up")).toBeVisible({ timeout: 60_000 });
   await panel.getByRole("radio", { name: "Sell", exact: true }).click();
@@ -54,11 +58,13 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
 
   // 2. A post-only Up ask above fair value; the other account takes it with an IOC buy.
   await panel.getByRole("radio", { name: "Limit", exact: true }).click();
-  await panel.getByTestId("outcome-limit-price").fill(cents(Math.min(998, fair + 20)));
-  await panel.getByTestId("outcome-amount").fill("2");
+  const askTick = Math.min(998, fair + 20);
+  const askTokens = restTokens(askTick);
+  await panel.getByTestId("outcome-limit-price").fill(cents(askTick));
+  await panel.getByTestId("outcome-amount").fill(String(askTokens));
   await panel.getByTestId("outcome-limit-submit").click();
   await expect(panel.getByTestId("outcome-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
-  await makerOrder(seed("maker"), series, { side: "up", dir: "buy", tick: Math.min(998, fair + 20), size: 2_000_000n, tif: "ioc" });
+  await makerOrder(seed("maker"), series, { side: "up", dir: "buy", tick: askTick, size: BigInt(askTokens) * 1_000_000n, tif: "ioc" });
   // The proceeds wait in this account's seat on the book: collect them.
   await page.reload();
   await expect(panel.getByTestId("book-collect")).toBeVisible({ timeout: 60_000 });
@@ -72,8 +78,9 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
   await panel.getByRole("radio", { name: "Buy", exact: true }).click();
   await panel.getByRole("radio", { name: "Limit", exact: true }).click();
   await panel.getByTestId("outcome-side-up").click();
-  await panel.getByTestId("outcome-limit-price").fill(cents(Math.max(2, fair - 40)));
-  await panel.getByTestId("outcome-amount").fill("2");
+  const restTick = Math.max(2, fair - 40);
+  await panel.getByTestId("outcome-limit-price").fill(cents(restTick));
+  await panel.getByTestId("outcome-amount").fill(String(restTokens(restTick)));
   await panel.getByTestId("outcome-limit-submit").click();
   await expect(panel.getByTestId("outcome-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
   await expect(panel.getByTestId("open-orders")).toBeVisible({ timeout: 60_000 });

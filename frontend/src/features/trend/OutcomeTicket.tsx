@@ -12,7 +12,7 @@ import { useUsdcBalance } from "@/lib/hooks/queries";
 import { pulse, revealInPanel } from "@/lib/scroll";
 import { eventsNamed } from "@/lib/solana/events";
 import { cancelOrder, collectSeat, mintSets, placeOrder, redeemSets, redeemWinnings } from "@/lib/trade/builders";
-import { band, type Dir, effectiveTick, LOT, MAX_TICK, MIN_TICK, mid, parseAmount, type Side, sizeForBudget, sweep, toLots } from "@/lib/trade/math";
+import { band, cost, type Dir, effectiveTick, LOT, MAX_TICK, MIN_REST_USDC, MIN_TICK, mid, parseAmount, type Side, sizeForBudget, sweep, toLots } from "@/lib/trade/math";
 import { type Book, ownOrders, type SeriesView } from "@/lib/trade/reads";
 import { NotFilled, type TxLabels, useTx } from "@/lib/trade/useTx";
 import { DepthLadder } from "./Depth";
@@ -181,6 +181,7 @@ function Trade({ trend, series: s, book, up, down, initialSide, onFilled, onFina
     if (kind === "limit") {
       if (size === null || size === 0n) return "At least 0.001";
       if (tick === null || tick < MIN_TICK || tick > MAX_TICK) return null;
+      if (cost(size, tick) < MIN_REST_USDC) return "A resting order must be worth at least 0.10 USDC";
       if (account.authenticated && buy && balance.data && limitFunds !== null && limitFunds > balance.data.raw) return `Needs ${usdc(Number(limitFunds) / 1e6)} USDC`;
       if (account.authenticated && !buy && size > held) return `You hold ${tokenAmount(held, DECIMALS)}`;
       return null;

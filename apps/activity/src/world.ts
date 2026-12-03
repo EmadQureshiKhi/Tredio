@@ -1,6 +1,6 @@
 // What every persona sees, read once for all of them and kept for a few seconds: the registry's
 // trends, each trend's newest series with a market and its best prices, and the coin curves.
-import { type Address, getBase58Decoder, getBase64Encoder, type Decoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { type Address, type Decoder, getAddressEncoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
 import type { Book, SeriesView, TrendView } from "./plan";
 
@@ -33,17 +33,10 @@ export function booksOf(m: MarketBooks): { up: Book; down: Book } {
   return { up: { bestBid: best(m, 0), bestAsk: best(m, 1) }, down: { bestBid: best(m, 2), bestAsk: best(m, 3) } };
 }
 
-/** Accounts of one type whose first field (after the discriminator) is `owner`. */
+/** Accounts of one type whose first field (after the discriminator) is `owner`, in the type's current layout. */
 export async function ownedBy<T>(rpc: Rpc<SolanaRpcApi>, discriminator: ReadonlyUint8Array, decoder: Decoder<T>, owner: Address): Promise<T[]> {
-  const b58 = getBase58Decoder();
-  const res = await rpc
-    .getProgramAccounts(TREDIO_PROGRAM_ADDRESS, {
-      encoding: "base64",
-      filters: [{ memcmp: { offset: 0n, bytes: b58.decode(discriminator) as never, encoding: "base58" } }, { memcmp: { offset: 8n, bytes: owner as never, encoding: "base58" } }],
-    })
-    .send();
-  const b64 = getBase64Encoder();
-  return (res as unknown as Array<{ account: { data: [string, string] } }>).map((a) => decoder.decode(b64.encode(a.account.data[0])));
+  const rows = await programAccounts(rpc, discriminator, decoder, TREDIO_PROGRAM_ADDRESS, [{ offset: 8, bytes: getAddressEncoder().encode(owner) }]);
+  return rows.map((r) => r.data);
 }
 
 export class WorldReader {

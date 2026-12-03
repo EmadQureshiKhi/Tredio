@@ -22,7 +22,9 @@ describe("order book quotes, as the program sweeps the book", () => {
     expect(cost(2_000_000n, 400)).toBe(800_000n);
     expect(cost(1_999n, 400)).toBe(400n);
     expect(feeOn(800_000n, FEE)).toBe(1_600n);
-    expect(feeOn(49n, FEE)).toBe(0n);
+    // The program rounds the fee up, so even a dust fill pays one micro-USDC (book.rs, F1 in the audit).
+    expect(feeOn(49n, FEE)).toBe(1n);
+    expect(feeOn(0n, FEE)).toBe(0n);
     expect(toLots(1_234_567n)).toBe(1_234_000n);
   });
 

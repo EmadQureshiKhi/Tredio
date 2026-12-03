@@ -251,7 +251,7 @@ export function registerTradeTools(server: McpServer, chain: Chain, t: TradingDe
       if (have < size) throw new Error(`the account holds ${usdc(have)} ${a.side} of series ${s.id}, less than ${a.amount}`);
     }
     const cost = (size / LOT) * BigInt(limit);
-    const spend = dir === 0 ? cost + (cost * BigInt(cfg.takerFeeBps)) / 10_000n : 0n;
+    const spend = dir === 0 ? cost + (cost * BigInt(cfg.takerFeeBps) + 9_999n) / 10_000n : 0n;
     const ix = await tredio.getPlaceInstructionAsync({
       registry: chain.registryAddress,
       series: await seriesAddr(s),

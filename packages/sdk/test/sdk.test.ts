@@ -137,3 +137,23 @@ describe("owner approvals", () => {
     expect(Buffer.from(digest(id)).equals(Buffer.from(digest(id.toLowerCase())))).toBe(false);
   });
 });
+
+import { fetchCurrent, programAccounts, tredio } from "../src";
+
+describe("accounts of an older layout", () => {
+  const size = tredio.getPositionSize();
+  const b64 = (n: number) => Buffer.from(new Uint8Array(n)).toString("base64");
+  test("fetchCurrent decodes accounts of the current size and reads older or missing ones as null", async () => {
+    const rpc = { getMultipleAccounts: () => ({ send: async () => ({ value: [{ data: [b64(size), "base64"] }, { data: [b64(65), "base64"] }, null] }) }) } as never;
+    const got = await fetchCurrent(rpc, ["a", "b", "c"] as never, tredio.getPositionDecoder());
+    expect(got[0]).not.toBeNull();
+    expect(got[1]).toBeNull();
+    expect(got[2]).toBeNull();
+  });
+  test("programAccounts asks only for the decoder's size", async () => {
+    let filters: Array<Record<string, unknown>> = [];
+    const rpc = { getProgramAccounts: (_: unknown, o: { filters: typeof filters }) => ({ send: async () => ((filters = o.filters), []) }) } as never;
+    await programAccounts(rpc, tredio.POSITION_DISCRIMINATOR as Uint8Array, tredio.getPositionDecoder());
+    expect(filters).toContainEqual({ dataSize: BigInt(size) });
+  });
+});

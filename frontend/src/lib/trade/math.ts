@@ -25,7 +25,10 @@ export type Dir = keyof typeof DIR;
 /** USDC for `size` tokens at `tick`: size / LOT * tick (book.rs `cost`). */
 export const cost = (size: bigint, tick: number) => (size / LOT) * BigInt(tick);
 /** The taker fee on a fill (book.rs `fee_on`, rounding down). */
-export const feeOn = (usdc: bigint, bps: number) => (usdc * BigInt(bps)) / BPS;
+/** The taker fee on a fill, rounded up as the program charges it (book.rs). */
+export const feeOn = (usdc: bigint, bps: number) => (usdc * BigInt(bps) + BPS - 1n) / BPS;
+/** The least an order may lock to rest on the book (book.rs MIN_REST_USDC): 0.10 USDC. */
+export const MIN_REST_USDC = 100_000n;
 /** A size rounded down to whole lots. */
 export const toLots = (size: bigint) => (size / LOT) * LOT;
 
