@@ -83,7 +83,8 @@ const sections = [
           The registry records an index report only when a threshold of distinct members of its signer set (4 of 6
           today) signed its exact bytes, checked through Solana&apos;s Ed25519 precompile. One signer runs in Google
           Cloud Confidential Space with its key made in memory; <code>pnpm verify:enclave</code> checks Google&apos;s
-          attestation of it from public data.
+          attestation of it from public data, and anyone can pull the exact image the attestation names. Signers answer
+          only requests the coordinator signed.
         </li>
         <li>
           A trading account is owned by a wallet or a passkey (checked through the secp256r1 precompile). A session key

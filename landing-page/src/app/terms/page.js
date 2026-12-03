@@ -207,7 +207,12 @@ const sections = [
           <li>
             <ExternalLink href="https://www.coingecko.com">CoinGecko</ExternalLink> and{" "}
             <ExternalLink href="https://www.geckoterminal.com">GeckoTerminal</ExternalLink>, whose trending coins and
-            pools the radar reads.
+            pools the radar reads;
+          </li>
+          <li>
+            <ExternalLink href="https://phoenix.trade">Phoenix</ExternalLink>, a perpetuals exchange on Solana mainnet,
+            whose public market prices the app shows beside trends that match its markets. Tredio only reads them and
+            never trades on Phoenix; prices shown are for information only.
           </li>
         </ul>
         <p>

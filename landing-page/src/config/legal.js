@@ -1,8 +1,8 @@
 import { CONTACT_EMAIL as EMAIL } from "./links";
 
 // Date shown on every legal page and in the sitemap. Change it whenever a policy changes.
-export const LAST_UPDATED = "2 December 2026";
-export const LAST_UPDATED_ISO = "2026-12-02";
+export const LAST_UPDATED = "3 December 2026";
+export const LAST_UPDATED_ISO = "2026-12-03";
 
 // Who operates Tredio, where, and how to reach them; used across the legal pages.
 export const COMPANY = "Emad Qureshi, trading as Tredio";

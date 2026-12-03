@@ -223,7 +223,8 @@ const sections = [
         <p>
           <strong>Elfa</strong>, <strong>Bluesky</strong>, <strong>Wikimedia</strong> (Wikipedia pageviews),{" "}
           <strong>GDELT</strong>, <strong>Hacker News</strong> (through Algolia), <strong>CoinGecko</strong>,{" "}
-          <strong>GeckoTerminal</strong> and <strong>Nansen</strong> supply public attention data.{" "}
+          <strong>GeckoTerminal</strong> and <strong>Nansen</strong> supply public attention data, and{" "}
+          <strong>Phoenix</strong> public market prices, which our servers fetch on their own.{" "}
           A <strong>language model provider</strong> reviews proposed trends and links submitted to the radar. None of
           them receive your account data from us. <strong>The order book</strong> and <strong>the indexer</strong>{" "}
           work with public transaction data only.
