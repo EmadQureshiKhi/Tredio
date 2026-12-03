@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import { ApiAllowances } from "./allowance";
 import { loadConfig } from "./config";
 import { policyFor, TREDIO_SPONSORED } from "./policy";
+import { chainAccounts } from "./accounts";
 import { parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
 import { SOLANA_DEVNET, SOLANA_MAINNET, x402Routes } from "./x402";
 
@@ -27,7 +28,9 @@ const limits = {
 };
 // Each account's allowance grows with its real use (allowance.ts); without the API, every key gets the flat per-signer terms.
 const allowances = cfg.API_URL ? new ApiAllowances(cfg.API_URL.replace(/\/$/, ""), fetch, Date.now, log) : undefined;
-const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, allowances, log });
+// Who may act for each Tredio account, read on chain: a transaction counts against the account it acts for (sponsor.ts `actingFor`).
+const accounts = chainAccounts(rpc, cfg.programs.tredio);
+const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, allowances, accounts, log });
 
 const x402RpcUrl = cfg.heliusKeys[0] ? `https://${cfg.SOLANA_CLUSTER}.helius-rpc.com/?api-key=${cfg.heliusKeys[0]}` : cfg.SOLANA_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com";
 const x402 = x402Routes(

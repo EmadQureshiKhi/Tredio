@@ -469,6 +469,12 @@ export function createApp(d: AppDeps): Hono {
       return { signer, ...standingView(account, account ? await ix.standing(account) : NO_STANDING) };
     });
   });
+  // An account's standing by its address: the sponsor reads who may act for an account on chain, then asks this for its allowance.
+  app.get("/v1/sponsor/standing/:account", async (c) => {
+    const account = c.req.param("account");
+    if (!isAccount(account)) return c.json({ error: "bad account" }, 400);
+    return fromIndexer(c, async (ix) => standingView(account, await ix.standing(account)));
+  });
   app.get("/v1/trends/:identifier/stats", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
     // A new listing has no trades yet: an empty answer, not an error (the app hides the strip).

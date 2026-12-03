@@ -25,7 +25,7 @@ import { faucet, tredio } from "@tredio/sdk";
 import faucetIdl from "../../../programs/idl/tredio_faucet.json";
 import tredioIdl from "../../../programs/idl/tredio.json";
 import { type Idl, policyFor, slotsOf } from "../src/policy";
-import { ATA, check, COMPUTE_BUDGET, ED25519, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
+import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, ED25519, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
 import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
 
 const PROGRAM = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" as Address;
@@ -44,6 +44,14 @@ const data = (disc: ArrayLike<number>) => Uint8Array.from([...Array.from(disc), 
 type Make = (k: { sponsor: Address; user: Address }) => Instruction | Promise<Instruction>;
 /** The app's withdrawal token account (frontend/src/lib/account/owner.ts `destinationAta`), the sponsor paying. */
 const tokenAccount = (mint: Address = USDC): Make => async (k) => getCreateAssociatedTokenIdempotentInstructionAsync({ payer: createNoopSigner(k.sponsor), owner: k.user, mint });
+/** The user's USDC token account: what a withdrawal to the user's wallet names as its destination. */
+const userAta = async (user: Address, mint: Address = USDC) => (await findAssociatedTokenPda({ owner: user, mint, tokenProgram: TOKEN_PROGRAM_ADDRESS }))[0];
+/** An owner request (a wallet's, or a passkey's) for `action`, the user signing; `to` names a withdrawal's destination (the user's own token account by default). */
+const ownerRequest = (passkey: boolean, kind: "Withdraw" | "RevokeSession" = "Withdraw", to?: Address): Make => async (k) => {
+  const action = kind === "Withdraw" ? { __kind: "Withdraw" as const, amount: 1_000_000n, destination: to ?? (await userAta(k.user)) } : { __kind: "RevokeSession" as const, session: k.user };
+  const d = passkey ? tredio.getOwnerCallPasskeyInstructionDataEncoder().encode({ auth: new Uint8Array(37), clientJson: new Uint8Array(8), action }) : tredio.getOwnerCallInstructionDataEncoder().encode({ action });
+  return { programAddress: PROGRAM, accounts: [{ address: CONFIG, role: AccountRole.READONLY }, { address: CONFIG, role: AccountRole.READONLY }, { address: k.user, role: AccountRole.READONLY_SIGNER }], data: Uint8Array.from(d) };
+};
 /** The user signs `make`'s instruction as an extra account (as the app's `signedBy` does), so only the instructions differ from a sponsored transaction. */
 const userSigns = (make: Make): Make => async (k) => {
   const ix = await make(k);
@@ -145,22 +153,36 @@ describe("what the sponsor co-signs", () => {
     await refuses(check(memoOnly.wire, memoOnly.sponsor, policy, limits), "needs a Tredio instruction");
   });
   test("a token account only for a withdrawal: beside an owner call, once a transaction, for Tredio's USDC named in full", async () => {
-    for (const disc of [tredio.OWNER_CALL_DISCRIMINATOR, tredio.OWNER_CALL_PASSKEY_DISCRIMINATOR]) {
-      const t = await build({ ixs: [tokenAccount(), data(disc)] });
-      expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual([ATA, disc === tredio.OWNER_CALL_DISCRIMINATOR ? "ownerCall" : "ownerCallPasskey"]);
+    for (const passkey of [false, true]) {
+      const t = await build({ ixs: [tokenAccount(), ownerRequest(passkey)] });
+      expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual([ATA, passkey ? "ownerCallPasskey" : "ownerCall"]);
     }
-    let t = await build({ ixs: [tokenAccount(OTHER_MINT), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    let t = await build({ ixs: [tokenAccount(OTHER_MINT), ownerRequest(false)] });
     await refuses(check(t.wire, t.sponsor, policy, limits), "only for Tredio's USDC");
-    t = await build({ ixs: [tokenAccount(), tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    t = await build({ ixs: [tokenAccount(), tokenAccount(), ownerRequest(false)] });
     await refuses(check(t.wire, t.sponsor, policy, limits), "at most one token account");
     t = await build({ ixs: [tokenAccount(), data(tredio.DEPOSIT_DISCRIMINATOR)] });
     await refuses(check(t.wire, t.sponsor, policy, limits), "is sponsored only beside ownerCall or ownerCallPasskey");
     // The mint behind a lookup table's index is not read here, so it is refused.
-    t = await build({ ixs: [tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)], table: TABLE, tableHolds: [USDC] });
+    t = await build({ ixs: [tokenAccount(), ownerRequest(false)], table: TABLE, tableHolds: [USDC] });
     await refuses(check(t.wire, t.sponsor, policy, limits), "named in full");
     // Without a configured mint no token account is sponsored.
-    t = await build({ ixs: [tokenAccount(), data(tredio.OWNER_CALL_DISCRIMINATOR)] });
+    t = await build({ ixs: [tokenAccount(), ownerRequest(false)] });
     await refuses(check(t.wire, t.sponsor, policyFor({ tredio: PROGRAM, faucet: FAUCET }), limits), "only for Tredio's USDC");
+  });
+
+  test("a token account only as the destination the withdrawal beside it names: never beside another owner request, or for another address", async () => {
+    for (const passkey of [false, true]) {
+      // Beside a request that withdraws nothing (here a revocation), the account's owner could open token accounts on the sponsor's rent and close them for it.
+      let t = await build({ ixs: [tokenAccount(), ownerRequest(passkey, "RevokeSession")] });
+      await refuses(check(t.wire, t.sponsor, policy, limits), "only as the destination of a withdrawal");
+      // A withdrawal elsewhere does not cover a token account it does not pay into.
+      t = await build({ ixs: [tokenAccount(), ownerRequest(passkey, "Withdraw", OTHER_MINT)] });
+      await refuses(check(t.wire, t.sponsor, policy, limits), "only as the destination of a withdrawal");
+      // Placeholder bytes that are not an owner request at all.
+      t = await build({ ixs: [tokenAccount(), data(passkey ? tredio.OWNER_CALL_PASSKEY_DISCRIMINATOR : tredio.OWNER_CALL_DISCRIMINATOR)] });
+      await refuses(check(t.wire, t.sponsor, policy, limits), "only as the destination of a withdrawal");
+    }
   });
   test("the most a transaction's fees can cost: its signatures and the priority fee at its compute limit", async () => {
     let t = await build({ price: 10_000n, units: 100_000 });
@@ -243,7 +265,7 @@ describe("where the sponsor's own address may stand", () => {
       [[drip("user"), deposit("user")], ["drip", "deposit"]],
       [[(k) => tredio.getMintSetsInstructionAsync({ registry: CONFIG, series: CONFIG, account: ACCOUNT, position: POSITION, signer: noop(k.user), payer: noop(k.sponsor), amount: 1_000_000n })], ["mintSets"]],
       [[plusSigner(closePosition, "user")], ["closePosition"]],
-      [[tokenAccount(), (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), action: { __kind: "RevokeSession", session: k.user } })], [ATA, "ownerCall"]],
+      [[tokenAccount(), async (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), destination: await userAta(k.user), action: { __kind: "Withdraw", amount: 1_000_000n, destination: await userAta(k.user) } })], [ATA, "ownerCall"]],
     ];
     for (const [ixs, names] of cases) {
       const t = await build({ ixs });
@@ -445,6 +467,110 @@ describe("budgets and failures", () => {
   test("redaction covers query keys and long path tokens", () => {
     expect(redact("https://devnet.helius-rpc.com/?api-key=secret-123")).toBe("https://devnet.helius-rpc.com/?api-key=...");
     expect(redact("https://x.solana-devnet.quiknode.pro/abcdefghijklmnopqrstuvwxyz0123/")).not.toContain("abcdefghijklmnopqrstuvwxyz0123");
+  });
+});
+
+describe("whose allowance a transaction counts against", () => {
+  // The sponsor reads who may act for an account on chain (accounts.ts); here a fixed map stands in.
+  const noop = createNoopSigner;
+  const SOURCE = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1" as Address;
+  const POSITION = "GHtQ8TY7Ce7c8zVVULBiRB4mm8zHXtAgS7vP7d1uYx3n" as Address;
+  const NOW_MS = 1_800_000_000_000;
+  const LIVE = BigInt(NOW_MS / 1000 + 3_600);
+  const rpc = {
+    getBalance: () => ({ send: async () => ({ value: 10_000_000_000n }) }),
+    simulateTransaction: () => ({ send: async () => ({ value: { err: null, logs: [], accounts: [{ lamports: 9_999_990_000 }] } }) }),
+    sendTransaction: () => ({ send: async () => "sig" }),
+  } as never;
+  type Key = Awaited<ReturnType<typeof generateKeyPairSigner>>;
+  /** Up to three fresh keys (destructure as many as needed). */
+  const keys = async (n: 1 | 2 | 3) => (await Promise.all(Array.from({ length: n }, () => generateKeyPairSigner()))) as [Key, Key, Key];
+  const wallet = (w: Address, sessions: Array<[Address, bigint]> = []): AccountView => ({ kind: 0, wallet: w, sessions: sessions.map(([key, expires]) => ({ key, expires })) });
+  const passkeyOwned = (sessions: Array<[Address, bigint]>): AccountView => ({ kind: 1, wallet: "11111111111111111111111111111111" as Address, sessions: sessions.map(([key, expires]) => ({ key, expires })) });
+  const reader = (accounts: Record<string, AccountView>, positions: Record<string, Address> = {}): AccountReader => ({
+    account: async (a) => accounts[a] ?? null,
+    positionAccount: async (p) => positions[p] ?? null,
+  });
+  /** One transaction the sponsor pays for, every key in `signers` signing, in that order. */
+  async function wire(sponsor: Address, signers: Key[], ixs: Instruction[]) {
+    const msg = pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayer(sponsor, m), (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m), (m) => appendTransactionMessageInstructions(ixs, m));
+    return getBase64EncodedWireTransaction(await partiallySignTransaction(signers.map((k) => k.keyPair), compileTransaction(msg)));
+  }
+  const sponsorWith = async (accounts: AccountReader, perHour = 10) => {
+    const sponsorKey = await generateKeyPairSigner();
+    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits: { ...limits, perSignerPerHour: perHour, perSignerPerDay: perHour, lamportsPerSignerPerDay: 1e9 }, accounts, now: () => NOW_MS });
+    return { s, sponsor: sponsorKey.address };
+  };
+  const deposit = (account: Address, by: Key) => tredio.getDepositInstructionAsync({ account, source: SOURCE, depositor: by, amount: 1_000_000n });
+
+  test("a fresh key's faucet draw into an account it holds no session of is refused; its own account's session draws", async () => {
+    const [owner, session, fresh] = await keys(3);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[session.address, LIVE]]) }));
+    const drawAndDeposit = async (by: Key) => wire(sponsor, [by], [await faucet.getDripInstructionAsync({ wallet: by, payer: noop(sponsor), amount: 1_000_000n }), await deposit(A, by)]);
+    await refuses(s.sponsor(await drawAndDeposit(fresh)), "acting for its own Tredio account");
+    expect((await s.sponsor(await drawAndDeposit(session))).signature).toBe("sig");
+  });
+
+  test("the account pays, not the first signer: throwaway keys signed ahead of the session key share its account's allowance", async () => {
+    const [owner, session] = await keys(2);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[session.address, LIVE]]) }), 2);
+    const withThrowaway = async () => {
+      const [throwaway] = await keys(1);
+      const ix = await deposit(A, session);
+      return wire(sponsor, [throwaway, session], [{ ...ix, accounts: [...ix.accounts, { address: throwaway.address, role: AccountRole.READONLY_SIGNER }] }]);
+    };
+    await s.sponsor(await withThrowaway());
+    await s.sponsor(await withThrowaway());
+    const e = await s.sponsor(await withThrowaway()).catch((x: unknown) => x);
+    expect((e as SponsorError).status).toBe(429);
+  });
+
+  test("a key another account granted a session to is charged to the account its transaction names", async () => {
+    const [victimOwner, attackerOwner, session] = await keys(3);
+    const V = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const X = "GHtQ8TY7Ce7c8zVVULBiRB4mm8zHXtAgS7vP7d1uYx3n" as Address;
+    // The attacker's account also lists the victim's session key; the attacker spends its own allowance.
+    const { s, sponsor } = await sponsorWith(reader({ [V]: wallet(victimOwner.address, [[session.address, LIVE]]), [X]: wallet(attackerOwner.address, [[session.address, LIVE]]) }), 1);
+    await s.sponsor(await wire(sponsor, [attackerOwner], [await deposit(X, attackerOwner)]));
+    await refuses(s.sponsor(await wire(sponsor, [attackerOwner], [await deposit(X, attackerOwner)])), "used its free transactions");
+    // The victim's session still trades on the victim's own allowance.
+    expect((await s.sponsor(await wire(sponsor, [session], [await deposit(V, session)]))).signature).toBe("sig");
+  });
+
+  test("an expired session or a stranger's wallet acts for no account", async () => {
+    const [owner, expired, stranger] = await keys(3);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[expired.address, BigInt(NOW_MS / 1000 - 1)]]) }));
+    await refuses(s.sponsor(await wire(sponsor, [expired], [await deposit(A, expired)])), "acting for its own Tredio account");
+    await refuses(s.sponsor(await wire(sponsor, [stranger], [await deposit(A, stranger)])), "acting for its own Tredio account");
+    // A passkey-owned account has no wallet: only its sessions act for it.
+    const P = "GHtQ8TY7Ce7c8zVVULBiRB4mm8zHXtAgS7vP7d1uYx3n" as Address;
+    const { s: s2, sponsor: sp2 } = await sponsorWith(reader({ [P]: passkeyOwned([]) }));
+    await refuses(s2.sponsor(await wire(sp2, [stranger], [await deposit(P, stranger)])), "acting for its own Tredio account");
+    // The owner's wallet acts for its account.
+    expect((await s.sponsor(await wire(sponsor, [owner], [await deposit(A, owner)]))).signature).toBe("sig");
+  });
+
+  test("opening an account counts against the new account, and a passkey request against the account it names", async () => {
+    const [newWallet, carrier] = await keys(2);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const { s, sponsor } = await sponsorWith(reader({}));
+    const open = await tredio.getOpenWalletAccountInstructionAsync({ wallet: newWallet, payer: noop(sponsor), ticketExpires: 1_800_000_000n });
+    expect((await s.sponsor(await wire(sponsor, [newWallet], [open]))).signature).toBe("sig");
+    // The program checks the passkey's assertion; the key carrying it need not be a session (a renewal after revoking the last one).
+    const renew = await tredio.getOwnerCallPasskeyInstructionAsync({ account: A, signer: carrier, auth: new Uint8Array(37), clientJson: new Uint8Array(8), action: { __kind: "RevokeSession", session: carrier.address } });
+    expect((await s.sponsor(await wire(sponsor, [carrier], [renew]))).signature).toBe("sig");
+  });
+
+  test("closing a position counts against the account the position belongs to", async () => {
+    const [owner, session, stranger] = await keys(3);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[session.address, LIVE]]) }, { [POSITION]: A }));
+    const close = (by: Key) => ({ ...tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: sponsor }), accounts: [...tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: sponsor }).accounts, { address: by.address, role: AccountRole.READONLY_SIGNER }] });
+    expect((await s.sponsor(await wire(sponsor, [session], [close(session)]))).signature).toBe("sig");
+    await refuses(s.sponsor(await wire(sponsor, [stranger], [close(stranger)])), "acting for its own Tredio account");
   });
 });
 

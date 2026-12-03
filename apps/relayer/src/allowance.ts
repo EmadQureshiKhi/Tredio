@@ -17,7 +17,10 @@ export interface Allowed {
 }
 
 export interface AllowanceSource {
+  /** The allowance of the account a key acts for, as the API places the key (the usage view). */
   of(signer: string): Promise<Allowed>;
+  /** The allowance of an account the sponsor has already placed on chain (sponsor.ts `actingFor`). */
+  ofAccount(account: string): Promise<Allowed>;
 }
 
 /** Fresh for a minute; the last answer stands for an hour while the API does not answer; with none, a new account's allowance, asked again in 15 s. */
@@ -54,6 +57,38 @@ export class ApiAllowances implements AllowanceSource {
       this.inflight.set(signer, p);
     }
     return p;
+  }
+
+  ofAccount(account: string): Promise<Allowed> {
+    const key = `acct:${account}`;
+    const hit = this.cache.get(key);
+    if (hit && this.now() - hit.at < ALLOWANCE_TTL_MS) return Promise.resolve(hit.value);
+    let p = this.inflight.get(key);
+    if (!p) {
+      p = this.readAccount(account, hit).finally(() => this.inflight.delete(key));
+      this.inflight.set(key, p);
+    }
+    return p;
+  }
+
+  private async readAccount(account: string, hit: { at: number; value: Allowed } | undefined): Promise<Allowed> {
+    const key = `acct:${account}`;
+    try {
+      const r = await this.fetchImpl(`${this.apiUrl}/v1/sponsor/standing/${account}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!r.ok) throw new Error(`the API answered ${r.status}`);
+      const b = (await r.json()) as { standing?: unknown };
+      if (!isStanding(b.standing)) throw new Error("the API's standing answer is malformed");
+      const value: Allowed = { bucket: key, account, standing: b.standing, allowance: allowanceOf(b.standing), source: "api" };
+      this.keep(key, this.now(), value);
+      return value;
+    } catch (e) {
+      if (hit && this.now() - hit.at < ALLOWANCE_STALE_MS) return { ...hit.value, source: "cached" };
+      this.log?.({ account, error: String((e as Error)?.message ?? e).slice(0, 200) }, "allowance: the API did not answer; a new account's allowance applies");
+      // The account is real (read on chain), so a new account's allowance, asked again in 15 s.
+      const value: Allowed = { bucket: key, account, standing: NO_STANDING, allowance: allowanceOf(NO_STANDING), source: "default" };
+      this.keep(key, this.now() - ALLOWANCE_TTL_MS + RETRY_MS, value);
+      return value;
+    }
   }
 
   private async read(signer: string, hit: { at: number; value: Allowed } | undefined): Promise<Allowed> {

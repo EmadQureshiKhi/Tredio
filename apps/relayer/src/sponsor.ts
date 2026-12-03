@@ -22,6 +22,7 @@ import {
   getAddressEncoder,
   getBase58Decoder,
 } from "@solana/kit";
+import { tredio } from "@tredio/sdk";
 import type { Allowed, AllowanceSource } from "./allowance";
 
 export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111" as Address;
@@ -98,14 +99,45 @@ export class Window {
 
 export interface Checked {
   tx: Transaction;
-  /** The first signer other than the sponsor: whose limits it counts against. */
+  /** The first signer other than the sponsor (a service key's own limits, and the flat terms without an account reader). */
   signer: Address;
+  /** Every signer other than the sponsor, in order. */
+  signers: Address[];
+  /** The Tredio accounts the transaction acts for, in instruction order: whose allowance it counts against (see `Sponsor.actingFor`). */
+  acts: Act[];
   programs: Address[];
   /** The named instructions, in order (programs without a name list show as their address). */
   instructions: string[];
   /** The most the transaction's fees can cost: 5,000 lamports a signature (precompile signatures too) and the priority fee at its compute unit limit. */
   maxFee: number;
 }
+
+/**
+ * A Tredio account a sponsored instruction names, and how its signer's right to act for it is shown:
+ * - open: the instruction opens it (the program needs an activation ticket the backend signs only for a solved sign-up);
+ * - passkey: an owner request whose passkey assertion the program verifies (any key may carry it);
+ * - named: its `account` slot, for which a signer must be the account's wallet or one of its live sessions (read on chain);
+ * - position: a position whose account is read on chain, then as `named`.
+ */
+export type Act = { kind: "open" | "passkey" | "named"; account: Address } | { kind: "position"; position: Address };
+
+/** A Tredio account as the sponsor reads it on chain: who may act for it. */
+export interface AccountView {
+  /** 0: a wallet owns it; 1: a passkey. */
+  kind: number;
+  wallet: Address;
+  sessions: ReadonlyArray<{ key: Address; expires: bigint }>;
+}
+
+/** Reads Tredio accounts and positions on chain (index.ts caches them briefly). */
+export interface AccountReader {
+  account(address: Address): Promise<AccountView | null>;
+  /** The account a position belongs to. */
+  positionAccount(address: Address): Promise<Address | null>;
+}
+
+/** The program's account kinds (programs/tredio/src/state.rs). */
+export const KIND_WALLET = 0;
 
 /** One instruction's account slots, in the order the program reads them, as its IDL names them. */
 export interface InstructionSlots {
@@ -215,6 +247,10 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   if (keys[0] !== sponsor) throw new SponsorError("the sponsor must be the fee payer");
   const programs: Address[] = [];
   const names: string[] = [];
+  const acts: Act[] = [];
+  /** Token accounts opened on the sponsor's rent, and the destinations of withdrawals in this transaction. */
+  const opened: Address[] = [];
+  const destinations: Address[] = [];
   let tokenAccounts = 0;
   let price = 0n;
   let units: number | null = null;
@@ -230,6 +266,9 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       const mint = keys[ix.accountIndices?.[3] ?? keys.length];
       if (!policy.usdcMint || mint !== policy.usdcMint) throw new SponsorError("a token account is sponsored only for Tredio's USDC, its mint named in full");
       if (++tokenAccounts > 1) throw new SponsorError("a sponsored transaction opens at most one token account");
+      const opens = keys[ix.accountIndices?.[1] ?? keys.length];
+      if (!opens) throw new SponsorError("a sponsored token account must be named in full");
+      opened.push(opens);
     }
     if (program === COMPUTE_BUDGET) {
       const d = ix.data ?? new Uint8Array();
@@ -258,6 +297,20 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       const name = ix.data && ix.data.length >= 8 ? listed.get(hex(ix.data.subarray(0, 8))) : undefined;
       if (!name) throw new SponsorError(`this instruction of ${program} is not sponsored`);
       names.push(name);
+      // The account it acts for, by the IDL's slot names (a slot read from a lookup table is not one a person's account sits in).
+      const slots = policy.slots.get(program)?.get(hex(ix.data!.subarray(0, 8)));
+      const at = (slot: string) => {
+        const i = slots?.accounts.findIndex((a) => a.name === slot) ?? -1;
+        const index = i >= 0 ? ix.accountIndices?.[i] : undefined;
+        return index !== undefined && index < keys.length ? keys[index] : undefined;
+      };
+      const account = at("account");
+      if (account) acts.push({ kind: name === "openWalletAccount" || name === "openPasskeyAccount" ? "open" : name === "ownerCallPasskey" ? "passkey" : "named", account });
+      else if (name === "closePosition" && at("position")) acts.push({ kind: "position", position: at("position")! });
+      if (name === "ownerCall" || name === "ownerCallPasskey") {
+        const action = ownerAction(name, ix.data!);
+        if (action?.__kind === "Withdraw") destinations.push(action.destination);
+      }
     } else names.push(program);
     programs.push(program);
   }
@@ -268,10 +321,14 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   for (const [name, companions] of policy.needs) {
     if (names.includes(name) && !companions.some((c) => names.includes(c))) throw new SponsorError(`${name} is sponsored only beside ${companions.join(" or ")} in the same transaction`);
   }
+  // A token account is opened on the sponsor's rent only as the destination a withdrawal in the same
+  // transaction names (the owner signed that destination), never beside any other owner request.
+  for (const a of opened) if (!destinations.includes(a)) throw new SponsorError("a token account is opened on the sponsor's rent only as the destination of a withdrawal in the same transaction");
   const limit = Math.min(units ?? DEFAULT_UNITS_PER_INSTRUCTION * msg.instructions.length, MAX_UNITS);
   const maxFee = LAMPORTS_PER_SIGNATURE * (msg.header.numSignerAccounts + precompileSignatures) + priorityFee(price, limit);
   // Every signer but the sponsor must have signed already, and correctly.
   const signers = keys.slice(0, msg.header.numSignerAccounts);
+  const others: Address[] = [];
   let first: Address | null = null;
   for (const s of signers.slice(1)) {
     const sig = tx.signatures[s];
@@ -279,9 +336,19 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
     const key = await crypto.subtle.importKey("raw", Uint8Array.from(getAddressEncoder().encode(s)), "Ed25519", true, ["verify"]);
     if (!(await verifySignature(key, sig, tx.messageBytes))) throw new SponsorError(`bad signature by ${s}`);
     first ??= s;
+    others.push(s);
   }
   if (!first) throw new SponsorError("a sponsored transaction needs a signer besides the sponsor");
-  return { tx, signer: first, programs, instructions: names, maxFee };
+  return { tx, signer: first, signers: others, acts, programs, instructions: names, maxFee };
+}
+
+/** An owner request's action, or null when its data does not decode. */
+function ownerAction(name: "ownerCall" | "ownerCallPasskey", data: ReadonlyUint8Array): tredio.OwnerAction | null {
+  try {
+    return name === "ownerCall" ? tredio.getOwnerCallInstructionDataDecoder().decode(data).action : tredio.getOwnerCallPasskeyInstructionDataDecoder().decode(data).action;
+  } catch {
+    return null;
+  }
 }
 
 /** Per-signer limits that differ from the defaults (a service key that signs for many accounts). */
@@ -315,8 +382,13 @@ export interface SponsorDeps {
   limits: Limits;
   /** Signers with their own limits (for example the Autopilot executor's key). */
   signerLimits?: ReadonlyMap<string, SignerLimits>;
-  /** Each signer's account and its allowance; without one, every signer gets `limits`' per-signer terms under its own key. */
+  /** Each account's allowance; without one, every account (or signer) gets `limits`' per-signer terms. */
   allowances?: AllowanceSource;
+  /**
+   * Reads Tredio accounts on chain. With it, a transaction counts against the account it acts for, and
+   * only a key that may act for that account is sponsored (see `actingFor`); without it, against its first signer.
+   */
+  accounts?: AccountReader;
   /** Requests handled at once before more are answered 429 (default `MAX_IN_FLIGHT`). */
   maxInFlight?: number;
   now?: () => number;
@@ -359,7 +431,7 @@ export class Sponsor {
     let hold: Hold | null = null;
     try {
       const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, this.d.limits);
-      const own = await this.limitsFor(c.signer);
+      const own = await this.limitsForTransaction(c);
       // No await from the limit checks to the hold: what requests in flight hold counts in every check,
       // so requests sent together cannot all pass the same one. The hold comes after the signatures are
       // checked, so nobody can tie up another key's limits with a transaction it did not sign.
@@ -410,6 +482,47 @@ export class Sponsor {
   reserve(lamports: number): Hold {
     this.checkBudget();
     return this.hold(null, lamports);
+  }
+
+  /**
+   * The Tredio account a checked transaction acts for: the first it names whose right to act it shows.
+   * One it opens (the program needs an activation ticket) and one a passkey request names (the program
+   * checks the assertion) count as shown; any other must have, among the transaction's signers, its
+   * wallet (a wallet-owned account) or one of its live session keys, read on chain. So a key is charged
+   * to the account it acts for, never to another that granted it a session, and a key that acts for
+   * no account is not sponsored at all.
+   */
+  async actingFor(c: Pick<Checked, "acts" | "signers">): Promise<Address | null> {
+    const reader = this.d.accounts;
+    if (!reader) return null;
+    const nowSec = BigInt(Math.floor((this.d.now ?? Date.now)() / 1000));
+    for (const act of c.acts) {
+      if (act.kind === "open" || act.kind === "passkey") return act.account;
+      const account = act.kind === "position" ? await reader.positionAccount(act.position) : act.account;
+      if (!account) continue;
+      const view = await reader.account(account);
+      if (!view) continue;
+      if (view.kind === KIND_WALLET && c.signers.includes(view.wallet)) return account;
+      if (view.sessions.some((s) => s.expires > nowSec && c.signers.includes(s.key))) return account;
+    }
+    return null;
+  }
+
+  /** The limits a checked transaction counts against, and the key they are kept under. */
+  async limitsForTransaction(c: Checked): Promise<SignerLimits & { bucket: string; allowed: Allowed | null }> {
+    for (const s of c.signers) {
+      const fixed = this.d.signerLimits?.get(s);
+      if (fixed) return { ...fixed, bucket: s, allowed: null };
+    }
+    if (!this.d.accounts) return this.limitsFor(c.signer);
+    const account = await this.actingFor(c);
+    if (!account) throw new SponsorError("The sponsor pays only for a key acting for its own Tredio account: its wallet or one of its sessions.", 400);
+    if (this.d.allowances) {
+      const a = await this.d.allowances.ofAccount(account);
+      return { perHour: a.allowance.perHour, perDay: a.allowance.perDay, lamportsPerDay: Math.round(a.allowance.solPerDay * 1e9), bucket: a.bucket, allowed: a };
+    }
+    const l = this.d.limits;
+    return { perHour: l.perSignerPerHour, perDay: l.perSignerPerDay, lamportsPerDay: l.lamportsPerSignerPerDay, bucket: `acct:${account}`, allowed: null };
   }
 
   /**

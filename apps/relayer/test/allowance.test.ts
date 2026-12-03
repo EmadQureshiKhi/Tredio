@@ -87,6 +87,7 @@ describe("account allowances", () => {
         const allowance = { ...allowanceOf(tiny), perHour: 2, perDay: 2 };
         return { bucket: account ? `acct:${account}` : `key:${signer}`, account, standing: tiny, allowance, source: "api" };
       },
+      ofAccount: async (account) => ({ bucket: `acct:${account}`, account, standing: tiny, allowance: { ...allowanceOf(tiny), perHour: 2, perDay: 2 }, source: "api" }),
     };
     const rpc = {
       getBalance: () => ({ send: async () => ({ value: 10_000_000_000n }) }),
