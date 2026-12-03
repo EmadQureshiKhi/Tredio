@@ -11,6 +11,8 @@ FROM oven/bun:1.4.2-slim
 WORKDIR /app
 COPY --from=deps /app ./
 COPY deployments ./deployments
+# The programs' IDLs say where the sponsor's own address may stand in each instruction (src/policy.ts).
+COPY programs/idl ./programs/idl
 ENV NODE_ENV=production PORT=4100
 EXPOSE 4100
 USER bun

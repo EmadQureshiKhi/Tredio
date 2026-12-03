@@ -51,6 +51,8 @@ app.get("/v1/sponsor", (c) =>
     programs: [...policy.programs],
     instructions: { tredio: Object.keys(TREDIO_SPONSORED), faucet: ["drip"] },
     needs: Object.fromEntries(policy.needs),
+    // The only slots the sponsor's own address may fill: an IDL account by these names, or a token account's funding account.
+    rentPayers: [...policy.rentPayers],
     tokenAccountMint: policy.usdcMint ?? null,
     lookupTables: [...policy.lookupTables],
     limits: { ...limits, maxMicroLamportsPerCu: limits.maxMicroLamportsPerCu.toString() },

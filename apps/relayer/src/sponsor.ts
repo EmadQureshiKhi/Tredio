@@ -1,7 +1,7 @@
 // The sponsor: pays the fees (and the rent) of Tredio transactions so a person needs no SOL.
-// It co-signs a transaction only when every instruction is one it sponsors, the compute price is
-// bounded, every other signer has already signed, a simulation succeeds, and the signer that asks
-// is within its limits. What the sponsor would spend is measured by that simulation (its balance
+// It co-signs a transaction only when every instruction is one it sponsors, its own address stands
+// only where it pays rent, the compute price is bounded, every other signer has already signed, a
+// simulation succeeds, and the signer that asks is within its limits. What the sponsor would spend is measured by that simulation (its balance
 // before and after), and counts against hourly and daily budgets. While a request is in flight its
 // worst case is held against those budgets, so requests sent together cannot all pass one check.
 // With an allowance source (allowance.ts), the per-signer limits are the account's allowance, which
@@ -14,6 +14,7 @@ import {
   isAddress,
   type KeyPairSigner,
   partiallySignTransaction,
+  type ReadonlyUint8Array,
   type Rpc,
   type SolanaRpcApi,
   type Transaction,
@@ -106,12 +107,23 @@ export interface Checked {
   maxFee: number;
 }
 
+/** One instruction's account slots, in the order the program reads them, as its IDL names them. */
+export interface InstructionSlots {
+  /** The instruction's name in the IDL. */
+  name: string;
+  accounts: ReadonlyArray<{ name: string; signer: boolean }>;
+}
+
 /** What the sponsor pays for. */
 export interface Policy {
   /** Programs any of whose instructions may appear (subject to `instructions`). */
   programs: ReadonlySet<string>;
   /** For a program listed here, only these instructions (8-byte discriminator in hex, to a name). */
   instructions: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  /** For Tredio and its faucet: each instruction's slots from the program's IDL (by discriminator in hex), which say where the sponsor may stand. */
+  slots: ReadonlyMap<string, ReadonlyMap<string, InstructionSlots>>;
+  /** The IDL account names that hold a rent payer: the only slots of those programs' instructions the sponsor may fill. */
+  rentPayers: ReadonlySet<string>;
   /** An instruction that opens something anyone may open is paid for only beside one a person signs: name to the names it needs. */
   needs: ReadonlyMap<string, readonly string[]>;
   /** The only address lookup tables a sponsored transaction may use. */
@@ -139,6 +151,44 @@ export const MAX_IN_FLIGHT = 32;
 /** Priority fee in lamports: the price (micro-lamports per compute unit) at the limit, rounded up. */
 export const priorityFee = (microLamportsPerCu: bigint, units: number): number => Number((microLamportsPerCu * BigInt(units) + 999_999n) / 1_000_000n);
 
+/** The accounts of the Associated Token program's create instructions, in order. */
+const ATA_ACCOUNTS = ["funding account", "token account", "owner", "mint", "system program", "token program"];
+const PROGRAM_NAMES: Record<string, string> = { [COMPUTE_BUDGET]: "the compute budget program", [ED25519]: "the Ed25519 precompile", [SECP256R1]: "the secp256r1 precompile", [MEMO]: "a memo" };
+
+/** What each account slot of one instruction is, for the sponsor's own address and for lookup tables. */
+interface SlotRules {
+  /** The slot as a person reads it, for refusals ("deposit's depositor"). */
+  name(slot: number): string;
+  /** Whether the sponsor's address may fill the slot. */
+  sponsorMay(slot: number): boolean;
+  /** Whether the slot signs (or cannot be told apart from one that does), so it must be named in full. */
+  signs(slot: number): boolean;
+}
+
+/**
+ * Where the sponsor may stand inside an instruction. Its signature covers the whole message, so a
+ * program sees it as a signer in every slot that names it: as a deposit's depositor it would
+ * authorise moving its own USDC, as a drip's wallet it would draw on its own limit, as a perp
+ * request's signer it would act for an account. So it may stand only where it pays rent: a slot the
+ * program's IDL names as a rent payer (`payer`, `rent_payer`), and the funding account (the first)
+ * of an associated token account it opens. Every other slot is refused, and so is every slot of an
+ * instruction the sponsor cannot classify: a slot past the IDL's accounts, an instruction the IDL
+ * does not describe, and every account of the compute budget, the precompiles and the Memo program
+ * (a memo's accounts are its signers).
+ */
+function slotRules(program: Address, data: ReadonlyUint8Array | undefined, policy: Policy): SlotRules {
+  if (program === ATA) return { name: (i) => `a token account's ${ATA_ACCOUNTS[i] ?? `account ${i}`}`, sponsorMay: (i) => i === 0, signs: (i) => i === 0 || i >= ATA_ACCOUNTS.length };
+  const slots = data && data.length >= 8 ? policy.slots.get(program)?.get(hex(data.subarray(0, 8))) : undefined;
+  if (slots) {
+    return {
+      name: (i) => (slots.accounts[i] ? `${slots.name}'s ${slots.accounts[i].name}` : `an extra account of ${slots.name}`),
+      sponsorMay: (i) => policy.rentPayers.has(slots.accounts[i]?.name ?? ""),
+      signs: (i) => slots.accounts[i]?.signer ?? true,
+    };
+  }
+  return { name: (i) => (program === MEMO ? "a memo's signer" : `account ${i} of ${PROGRAM_NAMES[program] ?? program}`), sponsorMay: () => false, signs: () => true };
+}
+
 /** Decodes a wire transaction and checks it against the sponsor's rules (no chain reads). */
 export async function check(wireBase64: string, sponsor: Address, policy: Policy, limits: Limits): Promise<Checked> {
   let tx: Transaction;
@@ -152,6 +202,12 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   const msg = decoded;
   // Lookup tables never hold signers or the programs instructions call, so the checks below stay
   // whole; only Tredio's own tables are accepted, so nobody can change one under a transaction.
+  // In Solana's message format the signers are the first static keys, and every address read from a
+  // table comes after all of them, so a table's address is never a signer; and the runtime refuses a
+  // transaction that names one address twice (AccountLoadedTwice), so the sponsor, always static key
+  // 0, cannot come back through a table at all. The sponsor does not read the table's contents here,
+  // so a slot that signs is also refused when it is read from a table (see `slotRules`): such a
+  // transaction would fail on chain anyway, and refusing it keeps every signer in view.
   for (const l of ("addressTableLookups" in msg ? msg.addressTableLookups : undefined) ?? []) {
     if (!policy.lookupTables.has(l.lookupTableAddress)) throw new SponsorError(`lookup table ${l.lookupTableAddress} is not sponsored`);
   }
@@ -184,6 +240,15 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       } else if (d[0] === 2) {
         if (d.length !== 5) throw new SponsorError("a malformed compute unit limit instruction");
         units = Buffer.from(d).readUInt32LE(1);
+      }
+    }
+    // The sponsor's own address only where it pays rent, and every signing slot named in full.
+    const rules = slotRules(program, ix.data, policy);
+    for (const [slot, index] of (ix.accountIndices ?? []).entries()) {
+      if (index >= keys.length) {
+        if (rules.signs(slot)) throw new SponsorError(`${rules.name(slot)} signs, so it must be named in full, not read from a lookup table`);
+      } else if (keys[index] === sponsor && !rules.sponsorMay(slot)) {
+        throw new SponsorError(`the sponsor pays fees and rent only, so it cannot be ${rules.name(slot)}`);
       }
     }
     // A precompile instruction's first byte counts its signatures, each charged like the transaction's own.

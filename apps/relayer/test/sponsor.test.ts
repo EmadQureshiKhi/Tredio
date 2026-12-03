@@ -10,16 +10,21 @@ import {
   createTransactionMessage,
   generateKeyPairSigner,
   getBase64EncodedWireTransaction,
+  getCompiledTransactionMessageDecoder,
+  getCompiledTransactionMessageEncoder,
   type Instruction,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
+  type TransactionMessageBytes,
 } from "@solana/kit";
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstructionAsync, getTransferCheckedInstruction, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { faucet, tredio } from "@tredio/sdk";
-import { policyFor } from "../src/policy";
+import faucetIdl from "../../../programs/idl/tredio_faucet.json";
+import tredioIdl from "../../../programs/idl/tredio.json";
+import { type Idl, policyFor, slotsOf } from "../src/policy";
 import { ATA, check, COMPUTE_BUDGET, ED25519, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
 import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
 
@@ -46,7 +51,9 @@ const userSigns = (make: Make): Make => async (k) => {
 };
 const onFaucet = (disc: ArrayLike<number>): Make => (k) => ({ programAddress: FAUCET, accounts: [{ address: k.user, role: AccountRole.READONLY_SIGNER }], data: data(disc) });
 
-async function build(opts: { feePayer?: Address; program?: Address; ixs?: Array<Uint8Array | Make>; sign?: boolean; price?: bigint; units?: number; table?: Address; tableHolds?: Address[]; memo?: string } = {}) {
+type Compiled = ReturnType<ReturnType<typeof getCompiledTransactionMessageDecoder>["decode"]>;
+
+async function build(opts: { feePayer?: Address; program?: Address; ixs?: Array<Uint8Array | Make>; sign?: boolean; price?: bigint; units?: number; table?: Address; tableHolds?: Address[]; memo?: string; edit?: (m: Compiled) => Compiled } = {}) {
   const sponsor = await generateKeyPairSigner();
   const user = await generateKeyPairSigner();
   const k = { sponsor: sponsor.address, user: user.address };
@@ -73,7 +80,9 @@ async function build(opts: { feePayer?: Address; program?: Address; ixs?: Array<
   ];
   let msg = pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayer(opts.feePayer ?? sponsor.address, m), (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m), (m) => appendTransactionMessageInstructions(ixs, m));
   if (opts.table) msg = compressTransactionMessageUsingAddressLookupTables(msg, { [opts.table]: opts.tableHolds ?? [CONFIG] }) as typeof msg;
-  const tx = compileTransaction(msg);
+  let tx = compileTransaction(msg);
+  // A message no client library would compile, edited by hand and signed as it stands.
+  if (opts.edit) tx = { ...tx, messageBytes: getCompiledTransactionMessageEncoder().encode(opts.edit(getCompiledTransactionMessageDecoder().decode(tx.messageBytes))) as TransactionMessageBytes };
   const signed = opts.sign === false ? tx : await partiallySignTransaction([user.keyPair], tx);
   return { wire: getBase64EncodedWireTransaction(signed), sponsor: sponsor.address, user: user.address };
 }
@@ -205,6 +214,95 @@ describe("what the sponsor co-signs", () => {
     w.add("c");
     expect(w.size).toBe(1);
     expect(w.sum("c")).toBe(1);
+  });
+});
+
+describe("where the sponsor's own address may stand", () => {
+  // The app's instructions, built with the generated clients: the sponsor is a noop signer, as in
+  // frontend/src/lib/solana/tx.ts, and the user signs the transaction after it is compiled.
+  const noop = createNoopSigner;
+  const ACCOUNT = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+  const POSITION = "GHtQ8TY7Ce7c8zVVULBiRB4mm8zHXtAgS7vP7d1uYx3n" as Address;
+  const SOURCE = "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1" as Address;
+  const deposit = (by: "user" | "sponsor"): Make => (k) => tredio.getDepositInstructionAsync({ account: ACCOUNT, source: SOURCE, depositor: noop(k[by]), amount: 1_000_000n });
+  const drip = (wallet: "user" | "sponsor"): Make => (k) => faucet.getDripInstructionAsync({ wallet: noop(k[wallet]), payer: noop(k.sponsor), amount: 1_000_000n });
+  const requestOpen = (signer: "user" | "sponsor"): Make => (k) =>
+    tredio.getRequestOpenInstructionAsync({ registry: CONFIG, account: ACCOUNT, position: POSITION, signer: noop(k[signer]), payer: noop(k.sponsor), trendNumber: 1, slot: 0, isLong: true, margin: 1_000_000n, leverageBps: 20_000, acceptableIndex: 50_000_000n });
+  /** The app's `signedBy`: an extra signer after the instruction's own accounts. */
+  const plusSigner = (make: Make, who: "user" | "sponsor"): Make => async (k) => {
+    const ix = await make(k);
+    return { ...ix, accounts: [...(ix.accounts ?? []), { address: k[who], role: AccountRole.READONLY_SIGNER }] };
+  };
+  const closePosition: Make = (k) => tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: k.sponsor });
+  const signsMemo = (who: "user" | "sponsor"): Make => (k) => ({ programAddress: MEMO, accounts: [{ address: k[who], role: AccountRole.READONLY_SIGNER }], data: new TextEncoder().encode("tredio-signals:leader:buyer") });
+
+  test("the IDL's rent payers: opening an account, a perp request, a faucet draw, minting sets, a position's rent coming back, a withdrawal's token account", async () => {
+    const cases: Array<[Make[], string[]]> = [
+      [[(k) => tredio.getOpenWalletAccountInstructionAsync({ wallet: noop(k.user), payer: noop(k.sponsor), ticketExpires: 1_800_000_000n })], ["openWalletAccount"]],
+      [[requestOpen("user")], ["requestOpen"]],
+      [[drip("user"), deposit("user")], ["drip", "deposit"]],
+      [[(k) => tredio.getMintSetsInstructionAsync({ registry: CONFIG, series: CONFIG, account: ACCOUNT, position: POSITION, signer: noop(k.user), payer: noop(k.sponsor), amount: 1_000_000n })], ["mintSets"]],
+      [[plusSigner(closePosition, "user")], ["closePosition"]],
+      [[tokenAccount(), (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), action: { __kind: "RevokeSession", session: k.user } })], [ATA, "ownerCall"]],
+    ];
+    for (const [ixs, names] of cases) {
+      const t = await build({ ixs });
+      expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual(names);
+    }
+  });
+
+  test("never where its signature would act for it: a deposit's depositor, a drip's wallet, a perp request's signer, an account's owner, a memo's signer", async () => {
+    const cases: Array<[Make[], string]> = [
+      [[userSigns(deposit("sponsor"))], "cannot be deposit's depositor"],
+      [[drip("sponsor"), deposit("user")], "cannot be drip's wallet"],
+      [[userSigns(requestOpen("sponsor"))], "cannot be request_open's signer"],
+      [[(k) => tredio.getOpenWalletAccountInstructionAsync({ wallet: noop(k.sponsor), payer: noop(k.sponsor), ticketExpires: 1_800_000_000n }), signsMemo("user"), deposit("user")], "cannot be open_wallet_account's wallet"],
+      [[deposit("user"), signsMemo("sponsor")], "cannot be a memo's signer"],
+      [[async (k) => getCreateAssociatedTokenIdempotentInstructionAsync({ payer: noop(k.sponsor), owner: k.sponsor, mint: USDC }), (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), action: { __kind: "RevokeSession", session: k.user } })], "cannot be a token account's owner"],
+      // Past the IDL's accounts, the app adds only the person's key; never the sponsor's.
+      [[plusSigner(closePosition, "sponsor"), deposit("user")], "cannot be an extra account of close_position"],
+      [[(k) => ({ programAddress: ED25519, accounts: [{ address: k.sponsor, role: AccountRole.READONLY }], data: Uint8Array.from([0, 0]) }), deposit("user")], "cannot be account 0 of the Ed25519 precompile"],
+      [[(k) => ({ ...getSetComputeUnitLimitInstruction({ units: 50_000 }), accounts: [{ address: k.sponsor, role: AccountRole.READONLY }] }), deposit("user")], "cannot be account 0 of the compute budget program"],
+    ];
+    for (const [ixs, reason] of cases) {
+      const t = await build({ ixs });
+      await refuses(check(t.wire, t.sponsor, policy, limits), reason);
+    }
+  });
+
+  test("a lookup table cannot stand in for a signer, the sponsor included", async () => {
+    // The deployment's table names the token program, so a deposit reads it from the table (slot 5).
+    // Edited by hand, the deposit's depositor (slot 4) reads that table entry instead of the user's key:
+    // were the entry the sponsor's address, the sponsor could not see it here. Such an account is never
+    // a signer (Solana's signers are the first static keys, and a table's entries come after them all)
+    // and the runtime refuses an address named twice, so the transaction could never move the sponsor's
+    // tokens; it is refused anyway, because a slot that signs must be named in full.
+    const readFromTable = (slot: number) => (m: Compiled): Compiled => {
+      if (!("instructions" in m)) throw new Error("expected a version 0 message");
+      const ix = m.instructions.find((i) => m.staticAccounts[i.programAddressIndex] === PROGRAM)!;
+      const indices = [...ix.accountIndices!];
+      expect(indices[5]).toBe(m.staticAccounts.length);
+      indices[slot] = m.staticAccounts.length;
+      return { ...m, instructions: m.instructions.map((i) => (i === ix ? { ...i, accountIndices: indices } : i)) };
+    };
+    let t = await build({ ixs: [deposit("user")], table: TABLE, tableHolds: [TOKEN_PROGRAM_ADDRESS] });
+    expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual(["deposit"]);
+    t = await build({ ixs: [deposit("user")], table: TABLE, tableHolds: [TOKEN_PROGRAM_ADDRESS], edit: readFromTable(4) });
+    await refuses(check(t.wire, t.sponsor, policy, limits), "deposit's depositor signs, so it must be named in full");
+    // A slot that does not sign (the deposit's trading account) may come from the table.
+    t = await build({ ixs: [deposit("user")], table: TABLE, tableHolds: [TOKEN_PROGRAM_ADDRESS], edit: readFromTable(1) });
+    expect((await check(t.wire, t.sponsor, policy, limits)).instructions).toEqual(["deposit"]);
+  });
+
+  test("the slots come from the programs' IDLs, and an instruction the sponsor pays for that the IDL does not describe stops the service", () => {
+    const slots = slotsOf(tredioIdl as Idl);
+    const deposit = [...slots.values()].find((s) => s.name === "deposit")!;
+    expect(deposit.accounts.map((a) => `${a.name}${a.signer ? "*" : ""}`)).toEqual(["config", "account", "vault", "source", "depositor*", "token_program"]);
+    const withRentPayer = [...slots.values()].filter((s) => s.accounts.some((a) => a.name === "payer" || a.name === "rent_payer")).map((s) => s.name);
+    expect(withRentPayer).toContain("open_wallet_account");
+    expect(withRentPayer).toContain("close_position");
+    const withoutDeposit = { instructions: (tredioIdl as Idl).instructions.filter((i) => i.name !== "deposit") };
+    expect(() => policyFor({ tredio: PROGRAM, faucet: FAUCET }, { tredio: withoutDeposit, faucet: faucetIdl as Idl })).toThrow("do not describe deposit");
   });
 });
 

@@ -1,10 +1,45 @@
 // What the sponsor pays for: the instructions a person (or a person's session) sends, and nothing
 // that only the admin, the oracle or the keeper send. Those carry their own fee payers. Every
 // sponsored transaction calls Tredio or its faucet; the other programs only come beside.
+// Where the sponsor's own address may stand inside those instructions comes from the programs' IDLs
+// (programs/idl), read when the service starts.
 import { faucet, tredio } from "@tredio/sdk";
-import { ATA, COMPUTE_BUDGET, ED25519, MEMO, type Policy, SECP256R1 } from "./sponsor";
+import faucetIdl from "../../../programs/idl/tredio_faucet.json";
+import tredioIdl from "../../../programs/idl/tredio.json";
+import { ATA, COMPUTE_BUDGET, ED25519, type InstructionSlots, MEMO, type Policy, SECP256R1 } from "./sponsor";
 
 const hex = (b: ArrayLike<number>) => Buffer.from(Uint8Array.from(b)).toString("hex");
+
+/** An Anchor IDL as far as the sponsor reads it: each instruction's discriminator and its accounts, in order. */
+interface IdlAccount {
+  name: string;
+  signer?: boolean;
+  /** A composite: its accounts take their places in the list where it stands. */
+  accounts?: IdlAccount[];
+}
+export interface Idl {
+  instructions: Array<{ name: string; discriminator: number[]; accounts: IdlAccount[] }>;
+}
+
+/**
+ * The IDL account names that hold a rent payer: the only slots of a Tredio or faucet instruction the
+ * sponsor may fill. `payer` signs for the rent of what an instruction opens; `rent_payer` is where
+ * that rent goes back when it closes (a position's, a market's).
+ */
+export const RENT_PAYERS: ReadonlySet<string> = new Set(["payer", "rent_payer"]);
+
+/** Each instruction's account slots as the program reads them (composites flattened in place), by discriminator in hex. */
+export function slotsOf(idl: Idl): Map<string, InstructionSlots> {
+  const flat = (list: IdlAccount[]): Array<{ name: string; signer: boolean }> => list.flatMap((a) => (a.accounts ? flat(a.accounts) : [{ name: a.name, signer: a.signer === true }]));
+  return new Map(idl.instructions.map((ix) => [hex(ix.discriminator), { name: ix.name, accounts: flat(ix.accounts) }]));
+}
+
+/** Instructions the sponsor pays for whose discriminator the IDL does not know: their slots cannot be classified. */
+export function unknownToIdl(sponsored: Record<string, ArrayLike<number>>, slots: ReadonlyMap<string, InstructionSlots>): string[] {
+  return Object.entries(sponsored)
+    .filter(([, d]) => !slots.has(hex(d)))
+    .map(([name]) => name);
+}
 
 /** Tredio instructions the sponsor pays for, by name. */
 export const TREDIO_SPONSORED = {
@@ -57,13 +92,28 @@ export const NEEDS: ReadonlyMap<string, readonly string[]> = new Map([
   [ATA, ["ownerCall", "ownerCallPasskey"]],
 ]);
 
-export function policyFor(o: { tredio: string; faucet?: string; lookupTables?: string[]; usdcMint?: string }): Policy {
+/**
+ * The sponsor's policy for a deployment. The IDLs describe the programs' interfaces: the slots are
+ * keyed by the deployment's program ids, and every instruction the sponsor pays for must be in its
+ * program's IDL, or the service does not start (a stale IDL would leave its slots unclassified).
+ */
+export function policyFor(o: { tredio: string; faucet?: string; lookupTables?: string[]; usdcMint?: string }, idls: { tredio: Idl; faucet: Idl } = { tredio: tredioIdl, faucet: faucetIdl }): Policy {
   const byDisc = (m: Record<string, ArrayLike<number>>) => new Map(Object.entries(m).map(([name, d]) => [hex(d), name]));
   const instructions = new Map<string, ReadonlyMap<string, string>>([[o.tredio, byDisc(TREDIO_SPONSORED)]]);
-  if (o.faucet) instructions.set(o.faucet, byDisc(FAUCET_SPONSORED));
+  const tredioSlots = slotsOf(idls.tredio);
+  const faucetSlots = slotsOf(idls.faucet);
+  const unknown = [...unknownToIdl(TREDIO_SPONSORED, tredioSlots), ...(o.faucet ? unknownToIdl(FAUCET_SPONSORED, faucetSlots) : [])];
+  if (unknown.length) throw new Error(`the programs' IDLs do not describe ${unknown.join(", ")}: rebuild programs/idl and regenerate the SDK`);
+  const slots = new Map<string, ReadonlyMap<string, InstructionSlots>>([[o.tredio, tredioSlots]]);
+  if (o.faucet) {
+    instructions.set(o.faucet, byDisc(FAUCET_SPONSORED));
+    slots.set(o.faucet, faucetSlots);
+  }
   return {
     programs: new Set([o.tredio, COMPUTE_BUDGET, ED25519, SECP256R1, ATA, MEMO, ...(o.faucet ? [o.faucet] : [])]),
     instructions,
+    slots,
+    rentPayers: RENT_PAYERS,
     needs: NEEDS,
     lookupTables: new Set(o.lookupTables ?? []),
     ...(o.usdcMint ? { usdcMint: o.usdcMint } : {}),
