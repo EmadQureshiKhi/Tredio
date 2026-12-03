@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { band } from "../src/lib/trade/math";
-import { installTestWallet, liveSeries, makerOrder, seed } from "./devnet";
+import { clearCrossing, installTestWallet, liveSeries, makerOrder, seed } from "./devnet";
 
 /**
  * Every trade a session key makes besides buying, on devnet, from the app: sell Up into a resting
@@ -45,6 +45,7 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
 
   // 1. Sell Up into a bid the other account rests a little under fair value.
   const bidTick = Math.max(2, fair - 15);
+  await clearCrossing(seed("maker"), series, { side: "up", dir: "buy", tick: bidTick });
   await makerOrder(seed("maker"), series, { side: "up", dir: "buy", tick: bidTick, size: BigInt(Math.max(3, restTokens(bidTick))) * 1_000_000n, tif: "postOnly" });
   await page.reload();
   await expect(panel.getByTestId("depth-up")).toBeVisible({ timeout: 60_000 });
@@ -60,6 +61,7 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
   await panel.getByRole("radio", { name: "Limit", exact: true }).click();
   const askTick = Math.min(998, fair + 20);
   const askTokens = restTokens(askTick);
+  await clearCrossing(seed("maker"), series, { side: "up", dir: "sell", tick: askTick });
   await panel.getByTestId("outcome-limit-price").fill(cents(askTick));
   await panel.getByTestId("outcome-amount").fill(String(askTokens));
   await panel.getByTestId("outcome-limit-submit").click();
@@ -79,6 +81,7 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
   await panel.getByRole("radio", { name: "Limit", exact: true }).click();
   await panel.getByTestId("outcome-side-up").click();
   const restTick = Math.max(2, fair - 40);
+  await clearCrossing(seed("maker"), series, { side: "up", dir: "buy", tick: restTick });
   await panel.getByTestId("outcome-limit-price").fill(cents(restTick));
   await panel.getByTestId("outcome-amount").fill(String(restTokens(restTick)));
   await panel.getByTestId("outcome-limit-submit").click();

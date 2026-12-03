@@ -20,7 +20,7 @@ import { activation } from "../src/lib/api";
 import { ticketInstruction } from "../src/lib/account/owner";
 import { execute } from "../src/lib/solana/tx";
 import { dripAndDeposit, mintSets, placeOrder } from "../src/lib/trade/builders";
-import { readAccount, readTrendSeries, type SeriesView } from "../src/lib/trade/reads";
+import { readAccount, readBook, readTrendSeries, type SeriesView } from "../src/lib/trade/reads";
 
 /**
  * Helpers for the live devnet specs: test keys kept between runs, a Wallet Standard wallet the page
@@ -212,6 +212,24 @@ export async function makerOrder(makerSeed: Uint8Array, series: SeriesView, o: {
   if (o.dir === "sell") await execute({ computeUnits: 200_000, build: (payer) => mintSets(series, o.size)({ account: acct, signer: wallet, payer }) });
   await execute({ computeUnits: 300_000, build: (payer) => placeOrder(series, o)({ account: acct, signer: wallet, payer }) });
   return acct;
+}
+
+/**
+ * Clears what a post-only `dir` order at `tick` would cross, so it rests: the maker takes every
+ * opposite order on that side's book at or past `tick` with IOCs (its own are cancelled, not
+ * filled). Earlier runs and the demo traders leave orders priced for an index that has moved since.
+ */
+export async function clearCrossing(makerSeed: Uint8Array, series: SeriesView, o: { side: "up" | "down"; dir: "buy" | "sell"; tick: number }): Promise<void> {
+  if (!series.market) return;
+  // A sweep stops at the program's fill cap, so read the book again until nothing crosses.
+  for (let round = 0; round < 4; round++) {
+    const book = (await readBook(series.market)).orders[o.side];
+    const crossing = o.dir === "buy" ? book.asks.filter((x) => x.tick <= o.tick) : book.bids.filter((x) => x.tick >= o.tick);
+    if (crossing.length === 0) return;
+    const size = crossing.reduce((a, x) => a + x.size, 0n);
+    await makerOrder(makerSeed, series, { side: o.side, dir: o.dir, tick: o.tick, size, tif: "ioc" });
+  }
+  throw new Error(`orders still cross ${o.side} ${o.dir} at ${o.tick} after four sweeps`);
 }
 
 /** A second account rests an Up ask on `series`' book (it mints the pairs first). */
