@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.16.0",
     "@noble/curves": "2.2.0",
     "@noble/hashes": "2.0.1",
     "@solana/kit": "8.6.0",

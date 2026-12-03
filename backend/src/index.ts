@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Ai, type Provider } from "./ai/providers";
+import { anthropicProvider } from "./ai/anthropic";
 import { chatProvider } from "./ai/openai";
 import { createApp } from "./api/app";
 import { KeyRing } from "./budget";
@@ -102,14 +103,15 @@ const hn = new HackerNews(undefined, keyless("hn"));
 const coingecko = new CoinGecko(undefined, keyless("coingecko"));
 const geckoterminal = new GeckoTerminal(undefined, keyless("geckoterminal"));
 
-// The review cascade: each configured model on one OpenAI-compatible endpoint, in order. Each
-// answer is kept with the exact request and response bodies, whose hashes a listing records.
+// The review cascade: Claude's models first, then each model on one OpenAI-compatible endpoint, in
+// order. Each answer is kept with the exact request and response bodies, whose hashes a listing records.
 const providers: Provider[] = [];
+if (cfg.ANTHROPIC_API_KEY) for (const model of cfg.ANTHROPIC_MODELS) providers.push(anthropicProvider({ apiKey: cfg.ANTHROPIC_API_KEY, model }));
 if (cfg.AI_API_KEY) for (const model of cfg.AI_MODELS) providers.push(chatProvider({ baseUrl: cfg.AI_API_BASE, apiKey: cfg.AI_API_KEY, model }));
 // One allowance of AI provider requests per UTC day, shared by the radar and pasted links.
 const aiRing = new KeyRing(sql, "ai", ["daily"], { daily: cfg.AI_DAILY_CALLS });
 const ai = new Ai(providers, (message, fields) => log.warn(fields, message), Date.now, aiRing);
-if (!ai.enabled) log.warn({}, "no AI_API_KEY: candidates are proposed without an AI review and wait for a reviewer");
+if (!ai.enabled) log.warn({}, "no ANTHROPIC_API_KEY or AI_API_KEY: candidates are proposed without an AI review and wait for a reviewer");
 
 const history = new IndexHistory(sql, chain);
 // The indexer may share the database (its own schema) or live in another one.

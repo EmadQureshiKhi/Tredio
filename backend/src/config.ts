@@ -91,9 +91,13 @@ const schema = z.object({
   WIKIMEDIA_USER_AGENT: z.string().default("TredioAttentionIndex/1.0 (https://tredio.bid; contact@tredio.bid)"),
 
   /**
-   * The AI review: any OpenAI-compatible chat-completions endpoint (Gemini's by default). Without a
-   * key the radar still runs and candidates wait for a reviewer without an AI review.
+   * The AI review. Claude through the Messages API when ANTHROPIC_API_KEY is set (its models first),
+   * then any OpenAI-compatible chat-completions endpoint (Gemini's by default) when AI_API_KEY is.
+   * Without either key the radar still runs and candidates wait for a reviewer without an AI review.
    */
+  ANTHROPIC_API_KEY: optional(z.string().min(10)),
+  /** Claude models tried in order, before the OpenAI-compatible ones. */
+  ANTHROPIC_MODELS: z.string().default("claude-opus-5-5").transform(list),
   AI_API_BASE: z.string().url().default("https://generativelanguage.googleapis.com/v1beta/openai/"),
   AI_API_KEY: optional(z.string().min(10)),
   /** Models tried in order, the first that answers wins. */
