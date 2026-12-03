@@ -183,7 +183,7 @@ pub fn b64url(input: &[u8]) -> Vec<u8> {
 
 
 #[cfg(test)]
-mod client_data_tests {
+mod tests {
     use super::*;
 
     /// Captured from Chromium's virtual authenticator (user verified, flags 0x05) for relying party

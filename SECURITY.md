@@ -1,6 +1,6 @@
 # Security
 
-This file is the security case for Tredio's Solana programs and the services around them: what is trusted, what the programs enforce, how the code is checked, what the checks found and what is not covered yet.
+This file is the security case for Tredio's Solana programs and the services around them: what is trusted, what the programs enforce, how the code is checked, what the checks found, and what comes next.
 To report an issue, see the last section.
 
 ## Threat model
@@ -10,8 +10,8 @@ Tredio holds people's USDC in one program-owned vault, so the program is written
 | Who | Trusted to | What stops them if they misbehave |
 | --- | --- | --- |
 | Oracle signers | Report honest index values. | The registry needs a threshold of distinct signers (4 of 6, one of them in an attested enclave) over the exact report bytes; each move is clamped to `maxMoveBps` of the last value; reports must be newer than the last run and no further in the future than `maxFutureSkew`; the hourly public audit re-checks every signature. A colluding threshold could still report a wrong value inside the clamp. |
-| The sponsor (fee payer) | Pay fees and rent. | It signs only as fee payer; the program authorises every account change by the owner's or a session's signature, never by the payer. Its allowlist only limits what it pays for. |
-| Session keys | Trade within their grant. | The program checks each action against the session's action bits, its end time and its daily USDC cap, and anchors session orders to within 0.10 USDC of the index's implied value; a session cannot grant or extend sessions. |
+| The sponsor (fee payer) | Pay fees and rent. | It signs only as fee payer; the program authorises every account change by the owner's or a session's signature, never by the payer, and an owner's signed request names every account it sends value to, so whoever relays it cannot redirect it. Its allowlist only limits what it pays for. |
+| Session keys | Trade within their grant. | The program checks each action against the session's action bits, its end time and its daily USDC cap (which counts what a session spends and what its sales could give away), and anchors session orders to within 0.10 USDC of the index's implied value; a session cannot grant or extend sessions, or withdraw. |
 | The keeper and anyone else | Crank settled work. | Every crank uses state the program already holds (the report on chain, an expired timestamp); none takes a price or an amount from the caller. |
 | The admin key | Configure the program. | It cannot move USDC out of a trading account through any instruction. It is also the upgrade authority on devnet, which could replace the code; [MAINNET.md](MAINNET.md) moves that authority behind a multisig. |
 | The app and the backend | Show the truth. | Nothing they say moves money: balances, positions and the index are read from chain, and `pnpm verify` and `pnpm audit:index` check the program's state directly. |
@@ -19,13 +19,17 @@ Tredio holds people's USDC in one program-owned vault, so the program is written
 ## What the programs enforce
 
 - **Accounts.** A trading account is a PDA owned by a wallet or a passkey.
-  Owner requests from a passkey carry a WebAuthn assertion that the program verifies through the secp256r1 precompile, over SHA-256 of a domain tag and the request, with the deployment's relying party; high-S signatures and replays are refused.
-- **Sessions.** At most four session keys per account, each with an action bitmask, an end time (at most 30 days) and a daily USDC cap that rolls at the UTC day.
+  Owner requests from a passkey carry a WebAuthn assertion that the program verifies through the secp256r1 precompile, over SHA-256 of a domain tag and the request, with the deployment's relying party: the authenticator must report the user verified (Face ID, a fingerprint or a PIN), the client data is read field by field (a `webauthn.get` for exactly this challenge, from the app's own origin, not a cross-origin frame), and high-S signatures and replays are refused.
+  A withdrawal names its destination token account inside the signed request.
+- **Sessions.** At most four session keys per account, each with an action bitmask, an end time (at most 30 days) and a daily USDC cap that rolls at the UTC day; a session's sales count against the cap at the most its anchor lets them give away (0.10 USDC a token on the book, the full proceeds for coins).
 - **The registry.** Listings and reports need a threshold of distinct members of the signer set, each verified by the Ed25519 precompile over the exact bytes of the registry instruction (the program reads the precompile instruction and checks that every signature points at its own data).
   Run ids only increase, stale and future reports are refused, and each move is clamped.
 - **Series.** Minting a complete set takes exactly 1 USDC; an open series' Up supply, Down supply and backing stay equal; settlement happens once, only after the chain passes the expiry, on the index recorded for it, and a missing value voids the series so every set redeems for 1 USDC.
-- **The book.** Fills happen at the maker's tick, the taker pays the fee on filled USDC only, a capped sweep never leaves a crossed remainder, and session orders are anchored.
-- **Perps.** A request fills at the next report after it, so nobody trades on a known move; a request that is not filled before its deadline refunds; open interest is capped by the pool and by the trend's attention; liquidation pays the keeper a reward and never the owner.
+  Up and Down tokens taken out to a wallet always come back and redeem, before or after settlement (the position is opened again if it was closed).
+- **The book.** Every order needs a fresh index on a live trend; fills happen at the maker's tick, the taker pays the fee on filled USDC only, a capped sweep never leaves a crossed remainder, and session orders are anchored.
+  An order rests only within 0.25 USDC of the implied value, and anyone may cancel one the index has left further behind (`prune_order`, which the keeper runs), so far-off orders cannot hold the book's places or its makers' seats.
+- **Perps.** A request fills at the next report after it, so nobody trades on a known move; a request no report answers before its deadline refunds, and so does an open executed more than five minutes after its deadline; open interest is capped by the pool and by the trend's attention; liquidation pays the keeper a reward and never the owner.
+  A retired trend's slot is listed again only once none of its perp positions is open.
 - **Coins.** Every sold coin stays redeemable against the curve; the floor only rises; graduation moves the reserve into a pool whose liquidity is locked.
 - **Initialisation.** Only the program's upgrade authority can initialise the configuration and the faucet.
 
@@ -51,19 +55,20 @@ Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/sec
 
 ## Tests
 
-`pnpm test:programs` runs 48 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 20 unit tests run inside the program crate.
+`pnpm test:programs` runs 55 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 23 unit tests run inside the program crate.
 
 | Suite | What it covers |
 | --- | --- |
 | `accounts.rs` | Sponsored openings need a ticket, self-paid ones do not; deposit, session and withdraw; the faucet's daily limit; sessions with their own limits; only the upgrade authority initialises. |
-| `passkey.rs` | A real Chromium virtual-authenticator assertion verifies; replays, high-S signatures and other passkeys are refused. |
+| `passkey.rs` | Passkey owner requests verify through the secp256r1 precompile; replays, high-S signatures and other passkeys are refused. The client-data parser (`auth.rs` unit tests) is checked against assertions captured from Chromium's virtual authenticator, including the extra key Chrome adds at random. |
+| `regressions.rs` | The external review's findings as attacks that must now fail: a relayed passkey withdrawal sent elsewhere, wallet-held winning tokens after their position closed, and a passkey request without user verification or from another origin. |
 | `oracle.rs` | Listings need the threshold; reports update, clamp and refuse (below threshold, a repeated signer, other bytes, a replayed run, a stale report); trends cool and retire. |
 | `series.rs` | A series from open to payout; ties go Down and missing values void; new risk needs an active, fresh trend; outcome tokens to a wallet and back; a session acts only within its grant (an action outside it and an expired key are refused). |
 | `attacks.rs` | One test per attack: withdrawing from another's account (after gifting into it, or with a fake token program), a withdrawal into the vault, another mint's tokens as a deposit, substituted market, registry and series accounts, a session moving value out, paying twice or not at all, redirected perp rent and early fills, the session cap across midnight, and a test for each fix below that failed before it. |
-| `book.rs` | Maker-taker fills and fees; sessions are anchored and owners are not; a capped sweep never rests across the book; a 40-fill sweep's cost; an expired market is cleaned up and closed. |
-| `perps.rs` | Open and close at the next report; a known next move cannot be traded; requests refund after their deadline; liquidation pays the keeper; open interest caps. |
+| `book.rs` | Maker-taker fills and fees; sessions are anchored and owners are not; a capped sweep never rests across the book; a 40-fill sweep's cost; an expired market is cleaned up and closed; far-off orders neither rest nor keep their seats; trading waits for a fresh index while exits still work; a session's sales count against its cap. |
+| `perps.rs` | Open and close at the next report; a known next move cannot be traded; requests refund after their deadline, and an open executed long after it refunds; liquidation pays the keeper; open interest caps. |
 | `coins.rs` | Buy, sell and curation shares; the floor follows peak attention; graduation and the pool; coins to a wallet and back. |
-| `fuzz.rs` | Random sequences across four traders: mints, redemptions, orders, cancels, collects, reports, perp requests, fills, closes, liquidations and added margin, coin buys and sells on the curve and in its graduated pool, graduation, floor syncs, pool deposits, withdrawals and deposits. After every step the vault equals what is owed (the coin curve's reserves and pool included), token supply equals what is held, no book is crossed, the pool's margin and open interest equal the open positions', every coin sold is held and the curve can buy all of them back, and after graduation holdings plus the pool's coins never change. `FUZZ_RUNS=2000 FUZZ_STEPS=300` ran 523,270 steps (408,161 accepted by the program, 1,920 graduations) with every invariant holding. |
+| `fuzz.rs` | Random sequences across four traders: mints, redemptions, orders, cancels, collects, reports, perp requests, fills, closes, liquidations and added margin, coin buys and sells on the curve and in its graduated pool, graduation, floor syncs, pool deposits, withdrawals and deposits, and outcome tokens taken out to wallets and brought back into any position. After every step the vault equals what is owed (the coin curve's reserves and pool included), token supply equals what positions, wallets, seats and resting orders hold, no book is crossed, the pool's margin and open interest equal the open positions', every coin sold is held and the curve can buy all of them back, and after graduation holdings plus the pool's coins never change. `FUZZ_RUNS=2000 FUZZ_STEPS=300` ran 523,270 steps (408,161 accepted by the program, 1,920 graduations) with every invariant holding. |
 | `model.rs` | Differential tests against the Lean model's executable: 3,000 random clamp inputs, 3,000 random taker fees, and random mint, redeem, settle and payout sequences, must answer exactly as the program does, refusals included. |
 
 ### The Lean model
@@ -88,11 +93,23 @@ Each finding was fixed and has a test in `attacks.rs` that failed against the pr
 | F6 | Low | The graduated coin pool had no price-impact limit, so a trade without a minimum (a leaked session key's) could be sandwiched. | Pool trades keep the curve's 20% limit. | `f6_pool_trades_keep_the_impact_limit` |
 | F7 | Low | The admin could be handed to the zero address. | Refused with `ZeroAddress`. | `f7_the_admin_cannot_be_the_zero_address` |
 
-Accepted and documented:
+An external review of the repository in December (an automated judging agent run with no context, which built the programs, ran every check and wrote proofs of concept) raised the following; each is fixed and has a test.
+
+| # | Severity | Finding | Fix | Test |
+| --- | --- | --- | --- | --- |
+| R1 | High | A passkey's signed withdrawal named only an amount, so whoever relayed it could send the USDC to their own token account. | The withdrawal names its destination token account inside the signed request, and the program refuses any other. | `a_passkey_withdrawal_goes_only_where_the_passkey_said` |
+| R2 | High | Outcome tokens taken out to a wallet could not come back once anyone closed the empty position after settlement. | `deposit_outcome` opens the position again when needed. | `wallet_held_winning_tokens_redeem_after_their_position_was_closed`, and the fuzzer |
+| R3 | Medium | Far-off resting orders could hold a market's 128 maker seats. | Orders rest only within 0.25 USDC of the implied value; anyone prunes one the index left behind, and the keeper does so every ten minutes. | `far_off_orders_neither_rest_nor_keep_their_seats` |
+| R4 | Low | Wallet orders could trade a series whose index had stopped, toward a void that pays 0.50 a token. | Every order needs a fresh index on a live trend; cancels, collects and redemptions still work. | `trading_waits_for_a_fresh_index_and_exits_still_work` |
+| R5 | Low | A session's daily cap counted only USDC leaving the account, not tokens sold. | Sales count at the most the anchor lets them give away. | `what_a_session_sells_counts_against_its_daily_cap` |
+| R6 | Low | Passkey checks needed only user presence and matched the client data by substring. | User verification is required and the client data is parsed field by field, from the app's own origin. | `a_passkey_request_needs_user_verification_from_the_apps_origin`, `auth.rs` unit tests |
+| R7 | Low | With the keeper stalled, a perp open could fill long after its deadline at an older price. | An open executed more than five minutes past its deadline refunds. | `an_open_executed_long_after_its_deadline_refunds_instead_of_filling_at_an_old_price` |
+| R8 | Low | A retired trend's slot could be listed again while one of its perp positions was still open. | The listing must show that trend's perp market holds no open interest. | `f5_a_retired_slot_waits_for_its_series` |
+
+Accepted by design:
 
 - A trader can liquidate their own position from a second account once its equity is under 1% of notional, skipping the 0.1% close fee; it pays at most the remaining equity, so it drains nothing.
 - The daily cap rolls at the UTC day, so a session can move up to twice its cap around midnight (`a_session_cap_rolls_once_a_day`).
-- A market's 128 seats can still be held by 128 accounts with one resting order each, which now locks at least 12.8 USDC at real prices; the keeper's collect frees a seat once its orders are gone.
 
 ## Static analysis
 
@@ -125,7 +142,7 @@ Triage:
   Fender still reports these because it does not read the constraint.
 - **Account initialization.** The flagged functions run on accounts Anchor creates with `init`, which cannot run twice, or are helpers that fill only empty accounts (`init_position`, `init_holding`); `owner_challenge` is a hash, not an initialiser.
 - **Duplicate mutable accounts.** In `Deposit` the source's authority is the depositor and the vault's authority is the config, so they cannot alias; in `WithdrawFees` the vault is a PDA and the treasury account is checked against `config.treasury`; the faucet's accounts are PDAs with distinct seeds.
-- **Signer authorization.** Permissionless by design: the cranks (`settle_series`, `collect`, `cancel_expired`, `sweep_fees`, `close_market`, `execute_perp`, `liquidate`, `poke_perp`, `sync_floor`, `graduate`), opening one's own account, deposits, and the oracle instructions, which the Ed25519 threshold authorises.
+- **Signer authorization.** Permissionless by design: the cranks (`settle_series`, `collect`, `cancel_expired`, `prune_order`, `sweep_fees`, `close_market`, `execute_perp`, `liquidate`, `poke_perp`, `sync_floor`, `graduate`), opening one's own account, deposits, and the oracle instructions, which the Ed25519 threshold authorises.
 - **Integer overflow.** Overflow checks are on in release; flagged constants are compile-time.
 - **Precision loss.** The one finding is in `math.rs`'s test module.
 
