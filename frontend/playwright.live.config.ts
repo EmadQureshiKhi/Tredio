@@ -13,6 +13,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
+  // With E2E_LABEL_KEYPAIR (the admin's keypair), every account the run used is labelled a demo account.
+  globalTeardown: "./e2e/label.teardown.ts",
   testMatch: /.*\.live\.spec\.ts$/,
   timeout: 600_000,
   expect: { timeout: 60_000 },

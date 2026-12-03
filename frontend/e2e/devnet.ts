@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import type { Page } from "@playwright/test";
@@ -39,6 +39,15 @@ export function seed(name: string): Uint8Array {
 }
 
 export const addressOf = (s: Uint8Array) => getAddressDecoder().decode(ed25519.getPublicKey(s));
+
+/**
+ * Notes an account a test opened without a seed of its own (a passkey's), so the run's teardown can
+ * label it a demo account (scripts/label-demo.ts reads the same file).
+ */
+export function recordAccount(address: string): void {
+  mkdirSync(STATE, { recursive: true });
+  appendFileSync(join(STATE, "created-accounts.txt"), `${address}\n`, { mode: 0o600 });
+}
 export const signerOf = (s: Uint8Array): Promise<KeyPairSigner> => createKeyPairSignerFromPrivateKeyBytes(s);
 
 /** The ComputeBudget program, and the Memo program a "guard" change adds. */

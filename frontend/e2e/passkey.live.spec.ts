@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { DEPLOYMENT } from "../src/lib/config";
-import { addressOf, liveSeries, seed } from "./devnet";
+import { addressOf, liveSeries, recordAccount, seed } from "./devnet";
 
 /**
  * A passkey's whole path on devnet, with Chromium's virtual authenticator: create the passkey and
@@ -42,6 +42,7 @@ test("a passkey opens an account, trades from its session, revokes and renews it
   await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
   await page.getByTestId("create-account").click();
   await expect(page.getByTestId("account-address")).toBeVisible({ timeout: 120_000 });
+  recordAccount((await page.getByTestId("account-address").getAttribute("data-address"))!);
   await page.keyboard.press("Escape");
 
   await page.goto("/deposit");
