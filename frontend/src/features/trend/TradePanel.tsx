@@ -1,5 +1,4 @@
 "use client";
-import { AnimatePresence, m } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { AnimateHeight, Card, cn, Segmented } from "@/components/ui";
 import type { Trend } from "@/lib/api";
@@ -69,13 +68,15 @@ export default function TradePanel({ trend, className }: { trend: Trend; classNa
       </div>
       {/* A panel taller than the window scrolls inside, under its fixed tabs, so its end stays reachable. */}
       <div className="-mx-4 -mb-4 -mt-1 min-h-0 overflow-y-auto overscroll-contain rounded-b-[var(--radius-card)] px-4 pb-4 pt-1 sm:-mx-5 sm:-mb-5 sm:px-5 sm:pb-5" data-testid="trade-panel-body">
-        {/* Switching tickets: the old one fades out, the new one fades in as the panel eases to its height. */}
+        {/*
+          Switching tickets: the old one goes at once and the new one fades in (CSS, from its starting
+          style) as the panel eases to its height. Nothing waits on the old ticket's exit, which a
+          ticket re-rendering mid-animation (live prices) could otherwise hold open, leaving the panel blank.
+        */}
         <AnimateHeight>
-          <AnimatePresence mode="wait" initial={false}>
-            <m.div key={current} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.16, ease: "easeOut" } }} exit={{ opacity: 0, transition: { duration: 0.1, ease: "easeIn" } }}>
-              {current === "outcome" ? <OutcomeTicket trend={trend} /> : current === "perp" ? <PerpTicket trend={trend} /> : <CoinTicket trend={trend} />}
-            </m.div>
-          </AnimatePresence>
+          <div key={current} className="transition-opacity duration-150 ease-out starting:opacity-0" data-testid="trade-ticket" data-ticket={current}>
+            {current === "outcome" ? <OutcomeTicket trend={trend} /> : current === "perp" ? <PerpTicket trend={trend} /> : <CoinTicket trend={trend} />}
+          </div>
         </AnimateHeight>
       </div>
     </Card>
