@@ -73,7 +73,7 @@ export function createServer(d: ServerDeps): McpServer {
     { name: SERVER_NAME, version: SERVER_VERSION },
     {
       instructions:
-        "Tredio is an attention market on Solana: an oracle (a 3-of-5 threshold of signer keys) scores internet trends from 0 to 100 into the program's registry, and trading accounts trade that index: Up/Down series (15m on devnet, 24h, 7d) on Tredio's own order book, attention perps (up to 3x) and trend coins. " +
+        "Tredio is an attention market on Solana: an oracle (a 4-of-6 threshold of signer keys, one in an attested enclave) scores internet trends from 0 to 100 into the program's registry, and trading accounts trade that index: Up/Down series (15m on devnet, 24h, 7d) on Tredio's own order book, attention perps (up to 3x) and trend coins. " +
         "Start with list_trends, then get_trend for one trend's markets, get_market for a series' book. Index values are points (0 to 100); USDC and token amounts are decimal strings. " +
         `This server reads ${cluster}${cluster === "devnet" ? " (test USDC with no value)" : ""}. verify_index checks the oracle's signatures on chain itself instead of trusting the API.` +
         (d.trading ? ` The trade tools (${tradeNames.join(", ")}) are dry runs unless confirm is true, are signed by a session key the account's owner granted, and send only within the user's trading policy; get_trading_policy shows the session, the policy and today's spend.` : "") +

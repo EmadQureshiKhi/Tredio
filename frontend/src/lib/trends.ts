@@ -57,8 +57,8 @@ export const CAP_NOTE = "Past every source's saturation level: the index reads t
 export const atCap = (index: number) => index >= INDEX_CAP;
 
 /**
- * How old a reading may be before the oracle leaves it out of the blend (the enclave's `maxAgeSec`
- * per source, apps/oracle/tee/src/method.rs). The app marks such readings as stale.
+ * How old a reading may be before the oracle leaves it out of the blend (each source's `maxAgeSec`
+ * in apps/oracle/src/method.ts). The app marks such readings as stale.
  */
 export const SOURCE_MAX_AGE_SEC: Record<SourceName, number> = { elfa: 43_200, bluesky: 7_200, gdelt: 7_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 };
 

@@ -7,7 +7,7 @@ description: Read, verify and trade Tredio's attention markets on Solana. Tredio
 
 Tredio turns what the internet is talking about into markets on Solana.
 A radar proposes trends, an AI review checks each one, and an oracle scores each listed trend's attention from 0 to 100 and writes it to the program's registry.
-The registry accepts a report only with Ed25519 signatures from a threshold of its signer set (3 of 5 on devnet), verified on chain through the Ed25519 precompile over the exact report bytes.
+The registry accepts a report only with Ed25519 signatures from a threshold of its signer set (4 of 6 on devnet, one in an attested Confidential Space enclave), verified on chain through the Ed25519 precompile over the exact report bytes.
 Each trend gets Up/Down series on Tredio's own order book, an attention perp (up to 3x) and a trend coin on a bonding curve.
 Tredio runs on Solana devnet; its USDC there comes from Tredio's faucet program and has no value.
 

@@ -14,6 +14,7 @@ import type { KeyRing } from "../budget";
 import type { ChainReader, ChainTrend } from "../chain";
 import type { Collector } from "../collector";
 import { txUrl } from "../deployment";
+import { checkEnclave, type EnclaveView } from "../enclave";
 import type { IndexHistory } from "../history";
 import { isPushEndpoint, type Push, TOPICS, type Topic } from "../notify/push";
 import { moderationRoutes } from "../social/moderation";
@@ -1008,6 +1009,17 @@ export function createApp(d: AppDeps): Hono {
   // 503 when something is down, for uptime monitors; `?soft=1` answers 200 with the same body, so the
   // app, which shows what is down, logs no failed request in the browser.
   let statusCache: { at: number; body: Awaited<ReturnType<typeof status>> } | null = null;
+  // The enclave signer, checked at most every five minutes: Google's attestation, every claim the
+  // signer set relies on, and the raw token so anyone can check it again.
+  let enclaveCache: { at: number; body: EnclaveView } | null = null;
+  app.get("/v1/enclave", async (c) => {
+    if (!enclaveCache || now() - enclaveCache.at > 300_000) {
+      enclaveCache = { at: now(), body: await checkEnclave(d.cfg.deployment, async () => (await d.chain.registryState()).signers, (d.fetchImpl ?? fetch) as never, now()) };
+    }
+    c.header("cache-control", "public, max-age=60");
+    return c.json(enclaveCache.body);
+  });
+
   app.get("/v1/status", async (c) => {
     if (!statusCache || now() - statusCache.at > 10_000) {
       const rotating = await d.store.activeRotation().catch(() => null);

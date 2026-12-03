@@ -1,7 +1,7 @@
 # Tredio
 
 > Tredio turns what the internet is talking about into markets on Solana.
-> A radar finds trends, and an oracle of five signers scores each listed trend's attention from 0 to 100; Tredio's program records a report only when three of the five signed its exact bytes, checked through Solana's Ed25519 precompile.
+> A radar finds trends, and an oracle of six signers scores each listed trend's attention from 0 to 100; Tredio's program records a report only when four of the six signed its exact bytes (one signer runs in a hardware enclave anyone can check), checked through Solana's Ed25519 precompile.
 > People and agents trade that index from a Solana wallet or a passkey, with no SOL: attention perps up to 3x filled at the next oracle report, Up/Down series on Tredio's own on-chain order book settled in USDC, and trend coins on bonding curves.
 > Tredio is live on Solana devnet; every balance there is a test asset with no monetary value.
 

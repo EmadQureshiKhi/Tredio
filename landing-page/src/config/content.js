@@ -12,10 +12,10 @@ export const HOW_IT_WORKS = [
   },
   {
     image: "/assets/img/crypto-chart.jpg",
-    heading: "Five oracle signers each score its attention from 0 to 100, and three must agree before Solana records it.",
+    heading: "Six oracle signers each score its attention from 0 to 100, and four must agree before Solana records it.",
     label: "Oracle",
-    detail: "3 of 5 signers",
-    description: "The program checks every signature over the exact report bytes, and an hourly public audit checks them again.",
+    detail: "4 of 6 signers",
+    description: "The program checks every signature over the exact report bytes, an hourly public audit checks them again, and one signer runs in a hardware enclave Google attests.",
   },
   {
     image: "/assets/img/topics-trend-every-day.jpg",
@@ -128,9 +128,9 @@ export const NUMBERS = [
     alt: "An illustrated lavender cat in a hoodie trading Up and Down at a desk in a library",
   },
   {
-    number: "5",
-    heading: "Oracle signers, and three must agree",
-    content: "The registry accepts a report only with three of its five signers' Ed25519 signatures over its exact bytes.",
+    number: "6",
+    heading: "Oracle signers, and four must agree",
+    content: "The registry accepts a report only with four of its six signers' Ed25519 signatures over its exact bytes. One signs from inside a hardware enclave, and anyone can check its attestation.",
     image: "/assets/img/market-opens.webp",
     alt: "World map with clocks in several time zones",
   },

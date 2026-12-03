@@ -1,6 +1,6 @@
 # For judges
 
-Tredio is an attention market on Solana: attention perps and Up/Down series on Tredio's own on-chain order book, on an index that three of five oracle signers must sign before the program records it.
+Tredio is an attention market on Solana: attention perps and Up/Down series on Tredio's own on-chain order book, on an index that four of six oracle signers must sign before the program records it, one of them in a hardware enclave anyone can check.
 This page lists each claim with where to see it and how to check it yourself, then the scope of this build.
 Everything runs on Solana devnet with test USDC; explorer links use `?cluster=devnet`.
 
@@ -26,7 +26,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 
 | Claim | Where to see it | How to check |
 | --- | --- | --- |
-| The index needs 3 of 5 signers | [`programs/tredio/src/registry.rs`](programs/tredio/src/registry.rs) | `pnpm verify` reads the signer set and threshold from the registry and re-checks the newest report; [`oracle.rs`](programs/tests/tests/oracle.rs) shows a report below threshold, with a repeated signer or over other bytes refused. |
+| The index needs 4 of 6 signers | [`programs/tredio/src/registry.rs`](programs/tredio/src/registry.rs) | `pnpm verify` reads the signer set and threshold from the registry and re-checks the newest report; [`oracle.rs`](programs/tests/tests/oracle.rs) shows a report below threshold, with a repeated signer or over other bytes refused. |
 | Every report is publicly audited | [`scripts/audit-index.ts`](scripts/audit-index.ts), [`.github/workflows/audit.yml`](.github/workflows/audit.yml) | `pnpm audit:index` fetches each report transaction and verifies every Ed25519 signature over the exact bytes the registry received, as the program counts them. |
 | Perps fill at the next report, not a known price | [`programs/tredio/src/instructions/perps.rs`](programs/tredio/src/instructions/perps.rs) | The test `a_known_next_move_cannot_be_traded`; on devnet a 3x long was requested ([`3aju7wk4`](https://explorer.solana.com/tx/3aju7wk4kVNriQL8YWwARz1VVgiA4mqf142eG6Fn3a7DUygGa8Z8JF5c8DGH4cHEQYo9qwjYpLuvLyCsyR8Mg9vk?cluster=devnet)), the next report landed ([`3vyxdCkL`](https://explorer.solana.com/tx/3vyxdCkLTUcyUpPFj18a9q1hqn7jmpqWNFHLnCLHX5hiyadiCUCjw6E8zTqzwgE6vqACLZdzfVYc74tVeBHhBymW?cluster=devnet)), and the keeper filled it at that report ([`63MLG3pp`](https://explorer.solana.com/tx/63MLG3ppkbvwc9dN9WFvtukYDRSDK5eUNTsQmbG2TkPJoafjvsPYE8vaw41UU6jFnoEDsCokT44ijswa1FpfPcLd?cluster=devnet)). |
 | Up/Down trades on an on-chain order book | [`programs/tredio/src/instructions/book.rs`](programs/tredio/src/instructions/book.rs) | A session buy that swept the book ([`2rhkpx9f`](https://explorer.solana.com/tx/2rhkpx9f2ZiZZEFgQ5ywi96kyhgejqaGEZagF3ZcLyTFWHg7MsAtN6ZvpA2T4Yke3eCbFgFgN8iaENkYPqYYmEv4?cluster=devnet)); each market is one account whose orders anyone can decode with the on-chain IDL. |
@@ -59,7 +59,8 @@ On devnet the program also allows 15-minute test series beside the 24-hour and 7
 
 ### Who runs what
 
-- The five oracle signer keys are all run by the Tredio team, each on its own Google Cloud machine in a different region (`signer-1` to `signer-5.tredio.bid`); a signer in a hardware enclave comes before mainnet ([ROADMAP.md](ROADMAP.md)).
+- The six oracle signer keys are all run by the Tredio team, each on its own Google Cloud machine in a different region (`signer-1` to `signer-6.tredio.bid`).
+  The sixth runs in Confidential Space and makes its key in memory: `pnpm verify:enclave` checks Google's attestation that it runs the recorded image on AMD SEV hardware with no operator access, and that its key is in the registry's signer set.
 - The house market maker (label 1) and the team's demo traders (label 2) are labelled on chain, so the app tags their orders and `pnpm verify` counts accounts by label.
 - The upgrade authority and the admin are the deployer key on devnet.
 

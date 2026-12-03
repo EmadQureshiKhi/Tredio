@@ -24,7 +24,7 @@
 
 **Tredio lets you trade the world's attention.**
 
-When something starts trending, Tredio lists it, and five oracle signers score its attention from 0 to 100.
+When something starts trending, Tredio lists it, and six oracle signers score its attention from 0 to 100; one signs from inside a hardware enclave whose attestation anyone can check.
 Solana records a score only when three of the five signed its exact bytes, and the program checks every signature itself.
 You trade that score with attention perps and with Up/Down series on Tredio's own on-chain order book, from Solflare or a passkey, without holding any SOL.
 

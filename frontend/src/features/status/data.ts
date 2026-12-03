@@ -24,6 +24,38 @@ export function useStatusPage() {
   return useQuery({ queryKey: ["status-page"], queryFn: ({ signal }) => fetchStatus(signal), refetchInterval: 10_000, refetchIntervalInBackground: false, retry: 1 });
 }
 
+/** The enclave signer as the API checked it (GET /v1/enclave): Google's attestation and each claim. */
+export interface EnclaveView {
+  configured: boolean;
+  url: string | null;
+  verified: boolean;
+  problems: string[];
+  signer: string | null;
+  inSignerSet: boolean;
+  hardware: string | null;
+  software: string | null;
+  debug: string | null;
+  production: boolean;
+  imageDigest: string | null;
+  image: string | null;
+  commit: string | null;
+  coordinator: string | null;
+  nonce: string | null;
+  token: string | null;
+  checkedAt: number;
+}
+
+export async function fetchEnclave(signal?: AbortSignal): Promise<EnclaveView> {
+  const res = await fetch(`${BACKEND_URL}/v1/enclave`, { headers: { accept: "application/json" }, signal });
+  if (!res.ok) throw new Error(`The enclave check failed (${res.status}).`);
+  return (await res.json()) as EnclaveView;
+}
+
+/** The API re-checks the attestation at most every five minutes; a minute here is plenty. */
+export function useEnclave() {
+  return useQuery({ queryKey: ["enclave"], queryFn: ({ signal }) => fetchEnclave(signal), refetchInterval: 60_000, refetchIntervalInBackground: false, retry: 1 });
+}
+
 export interface ServiceInfo {
   label: string;
   body: string;

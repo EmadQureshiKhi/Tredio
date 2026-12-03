@@ -47,7 +47,7 @@ curl https://api.tredio.bid/v1/status
 
 ## The signers
 
-Each of the five signers runs [signer/docker-compose.yml](signer/docker-compose.yml) on its own host: the signer server and Caddy for TLS, under a name such as `signer-1.tredio.bid`.
+Five of the six signers run [signer/docker-compose.yml](signer/docker-compose.yml), each on its own host (the sixth is the enclave signer, below): the signer server and Caddy for TLS, under a name such as `signer-1.tredio.bid`.
 
 ```bash
 cd deploy/signer
@@ -57,8 +57,30 @@ mkdir -p env keys
 SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
 ```
 
-A signer answers only requests that carry `SIGNER_TOKEN`, recomputes every index from the readings and reads the chain itself before it signs.
-The registry trusts the five public keys in `deployments/devnet.json` (`oracle.signers`) with a threshold of 3; replacing a signer is `set_signers` by the admin.
+A signer answers only requests that carry `SIGNER_TOKEN` or the coordinator's signature, recomputes every index from the readings and reads the chain itself before it signs.
+The registry trusts the keys in `deployments/devnet.json` (`oracle.signers`: the five hosts in `oracle.hosts` and the enclave's) with a threshold of 4; replacing a signer is `set_signers` by the admin.
+
+## The enclave signer
+
+The sixth signer runs in Google Cloud Confidential Space ([enclave/](enclave)): a hardened image on an AMD SEV Confidential VM that runs one container and lets no one log in.
+Everything in its environment appears in its attestation, so it holds no secret: it makes its key in memory, answers only to requests the coordinator's key (the oracle submitter) signed, and reads the chain over the public RPC.
+
+```bash
+# The image, built from a commit and pushed to Artifact Registry
+gcloud builds submit --config deploy/enclave/cloudbuild.yaml --substitutions=_TAG=<commit> .
+# The VM: a service account with roles/confidentialcomputing.workloadUser, roles/logging.logWriter and read access to the image
+gcloud compute instances create tredio-enclave --zone=europe-west4-a --machine-type=n2d-standard-2 \
+  --confidential-compute-type=SEV --shielded-secure-boot \
+  --image-project=confidential-space-images --image-family=confidential-space \
+  --service-account=tredio-enclave@<project>.iam.gserviceaccount.com --scopes=cloud-platform --tags=tredio-web \
+  --metadata="^~^tee-image-reference=<image>@sha256:<digest>~tee-restart-policy=Always~tee-container-log-redirect=true~tee-env-COORDINATOR_KEY=<oracle submitter>~tee-env-SIGNER_DOMAIN=signer-6.tredio.bid"
+# Record the image and its digest in deployments/devnet.json (enclave), then add its key once its attestation verifies
+bun scripts/set-signers.ts --enclave
+pnpm verify:enclave
+```
+
+A restart gives the enclave a new key: run `bun scripts/set-signers.ts --enclave` again, which adds the new key only after its attestation verifies.
+Until then the other five signers still reach the threshold of 4.
 
 ## The sites
 
@@ -78,4 +100,5 @@ Keep "Include files outside the root directory" on: the sites import `packages/`
 ```bash
 pnpm verify --chain-only
 pnpm audit:index --hours 2
+pnpm verify:enclave
 ```

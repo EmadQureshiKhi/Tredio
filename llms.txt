@@ -1,7 +1,7 @@
 # Tredio
 
 > Tredio is an attention market on Solana, live on devnet (test assets only).
-> Five oracle signers score trends from 0 to 100, and the `tredio` program records a report only when three of them signed its exact bytes, checked through Solana's Ed25519 precompile.
+> Six oracle signers score trends from 0 to 100, and the `tredio` program records a report only when four of them signed its exact bytes, checked through Solana's Ed25519 precompile; one signer runs in a hardware enclave whose attestation anyone can check (`pnpm verify:enclave`).
 > Trading accounts owned by a Solana wallet or a passkey trade the index through session keys the program caps: attention perps filled at the next report, Up/Down series on an on-chain order book, and trend coins; a sponsor pays the fees, so nobody needs SOL.
 > This file maps the repository for language models; the hosted product's reference is https://tredio.bid/llms.txt.
 

@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, getAddressDecoder, getBase58Decoder, getBase64Encoder } from "@solana/kit";
-import { checkTransaction, createRpc, Identifiers, keysFrom, programAccounts, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER } from "@tredio/sdk";
+import { attestationKeys, checkTransaction, createRpc, Identifiers, keysFrom, programAccounts, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
 
 const ROOT = join(import.meta.dir, "..");
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
@@ -94,7 +94,15 @@ const reg = await readRegistry(rpc, D.accounts.registry, ids, now);
 const majority = reg.threshold > reg.signers.length / 2 && reg.threshold <= reg.signers.length;
 check("A majority threshold of distinct signers", majority && new Set(reg.signers).size === reg.signers.length, `${reg.threshold} of ${reg.signers.length}`);
 check("The signer set is the one deployments names", JSON.stringify([...reg.signers].sort()) === JSON.stringify([...D.oracle.signers].sort()), reg.signers.map((s) => s.slice(0, 6)).join(", "));
-const live = reg.trends.filter((t) => t.status !== "retired");
+
+// The enclave signer: Google's attestation of the recorded image, with no operator access, for a key in the set.
+if (D.enclave) {
+  const E = D.enclave as { url: string; imageDigest: string; coordinator: string };
+  const nonce = `vf${crypto.randomUUID().replaceAll("-", "")}`;
+  const att = await fetch(`${E.url}/attestation?nonce=${nonce}`).then((r) => r.json() as Promise<{ address: string; token: string }>, () => null);
+  const verdict = att ? await verifyEnclaveToken(att.token, { signer: att.address, nonce, imageDigest: E.imageDigest, coordinatorKey: E.coordinator }, await attestationKeys()) : null;
+  check("The enclave signer's attestation verifies, for a key in the set", !!verdict?.ok && reg.signers.includes(att!.address), verdict ? (verdict.ok ? `${verdict.claims?.hwmodel}, ${verdict.claims?.swname}, image ${E.imageDigest.slice(7, 19)}...` : verdict.problems.join("; ")) : "the enclave did not answer");
+}const live = reg.trends.filter((t) => t.status !== "retired");
 const fresh = live.filter((t) => now - t.updated_at <= reg.params.stalenessLimit);
 info("Live trends", `${live.length} (${fresh.length} fresh within ${reg.params.stalenessLimit} s): ${live.map((t) => `${t.id} ${(t.index / 1e6).toFixed(2)}`).join(", ")}`);
 

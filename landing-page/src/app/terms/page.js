@@ -46,9 +46,9 @@ const sections = [
         <p>
           Tredio turns social attention into markets on the Solana network. A radar reads Elfa, Bluesky, Nansen,
           CoinGecko, GeckoTerminal, Wikipedia and other public sources and proposes trends, which a language model
-          helps review. An oracle of five signers, all run by the Tredio team, computes an attention index from 0 to
-          100 for each listed trend; Tredio&apos;s program on Solana records a report only when three of the five
-          have signed it. Accounts opened with a Solana wallet or a passkey can then trade:
+          helps review. An oracle of six signers, all run by the Tredio team and one of them inside a hardware enclave,
+          computes an attention index from 0 to 100 for each listed trend; Tredio&apos;s program on Solana records a
+          report only when four of the six have signed it. Accounts opened with a Solana wallet or a passkey can then trade:
         </p>
         <ul>
           <li>Up/Down series on Tredio&apos;s own on-chain order book, settled in USDC;</li>

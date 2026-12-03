@@ -1,7 +1,7 @@
 # Tredio app
 
 > The Tredio web app: trade the attention on what the internet is talking about, on Solana.
-> Each listed trend has an attention index from 0 to 100 that a 3-of-5 threshold oracle records on Solana.
+> Each listed trend has an attention index from 0 to 100 that a 4-of-6 threshold oracle records on Solana; one signer runs in an attested hardware enclave.
 > People trade it through Up/Down outcome series settled in USDC on Tredio's own on-chain order book, attention perps up to 3x and trend coins on bonding curves.
 > The app runs on Solana devnet; every balance there is a test asset with no monetary value.
 

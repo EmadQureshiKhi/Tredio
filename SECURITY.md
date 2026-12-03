@@ -9,7 +9,7 @@ Tredio holds people's USDC in one program-owned vault, so the program is written
 
 | Who | Trusted to | What stops them if they misbehave |
 | --- | --- | --- |
-| Oracle signers | Report honest index values. | The registry needs a threshold of distinct signers (3 of 5) over the exact report bytes; each move is clamped to `maxMoveBps` of the last value; reports must be newer than the last run and no further in the future than `maxFutureSkew`; the hourly public audit re-checks every signature. A colluding threshold could still report a wrong value inside the clamp. |
+| Oracle signers | Report honest index values. | The registry needs a threshold of distinct signers (4 of 6, one of them in an attested enclave) over the exact report bytes; each move is clamped to `maxMoveBps` of the last value; reports must be newer than the last run and no further in the future than `maxFutureSkew`; the hourly public audit re-checks every signature. A colluding threshold could still report a wrong value inside the clamp. |
 | The sponsor (fee payer) | Pay fees and rent. | It signs only as fee payer; the program authorises every account change by the owner's or a session's signature, never by the payer. Its allowlist only limits what it pays for. |
 | Session keys | Trade within their grant. | The program checks each action against the session's action bits, its end time and its daily USDC cap, and anchors session orders to within 0.10 USDC of the index's implied value; a session cannot grant or extend sessions. |
 | The keeper and anyone else | Crank settled work. | Every crank uses state the program already holds (the report on chain, an expired timestamp); none takes a price or an amount from the caller. |
@@ -145,7 +145,7 @@ Triage:
 ## Not covered yet
 
 - No third-party audit.
-- The five oracle signer keys are all run by the Tredio team, each on its own machine in a different region; a signer in a hardware enclave with an attestation is planned before mainnet ([ROADMAP.md](ROADMAP.md)).
+- The six oracle signer keys are all run by the Tredio team, each on its own machine in a different region; the enclave signer's attestation shows it runs the recorded image with no operator access, but the team still chooses the signer set and runs the coordinator that sends every signer its readings.
 - A threshold of colluding signers can move an index within the clamp; the public audit makes every signed value attributable, not wrong values impossible.
 - The upgrade authority is a single key on devnet.
 - The Lean model covers the money rules of series, the book, perps settlement and the clamp; it does not model coins or sessions.

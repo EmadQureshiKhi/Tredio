@@ -15,7 +15,9 @@ export interface Deployment {
   programs: { tredio: string; faucet: string };
   accounts: { config: string; vault: string; registry: string; pool: string; usdcMint: string };
   roles: { admin: string; upgradeAuthority: string; sponsor: string; ticketSigner: string; treasury: string };
-  oracle: { signers: string[]; threshold: number };
+  oracle: { signers: string[]; threshold: number; hosts?: string[] };
+  /** The enclave signer: where it answers, the image it must run and the coordinator it answers to. */
+  enclave?: { url: string; image: string; imageDigest: string; commit: string; coordinator: string; signer?: string };
   params: Record<string, unknown> & { passkeyRpId: string; faucetDailyLimit?: number };
 }
 

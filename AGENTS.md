@@ -1,6 +1,6 @@
 # Working on Tredio
 
-Tredio is an attention market on Solana: five oracle signers score trends from 0 to 100, the `tredio` program records a report only with three of their signatures, and trading accounts owned by a wallet or a passkey trade that index through session keys (attention perps, Up/Down series on an on-chain order book, trend coins).
+Tredio is an attention market on Solana: six oracle signers (one in a Confidential Space enclave) score trends from 0 to 100, the `tredio` program records a report only with four of their signatures, and trading accounts owned by a wallet or a passkey trade that index through session keys (attention perps, Up/Down series on an on-chain order book, trend coins).
 This file is for AI agents and engineers working in the repository.
 The product overview is in [README.md](README.md); the judges' checklist is in [JUDGES.md](JUDGES.md).
 

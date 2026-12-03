@@ -1,5 +1,5 @@
 "use client";
-import { Activity, Boxes, FileCode2, Fuel, KeyRound, Radio } from "lucide-react";
+import { Activity, Boxes, Cpu, FileCode2, Fuel, KeyRound, Radio } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge, Card, cn, ErrorNote, ExplorerLink, RefreshIcon, Skeleton } from "@/components/ui";
 import { DEPLOYMENT, explorerAddress, solscanAddress } from "@/lib/config";
@@ -7,7 +7,7 @@ import type { SystemStatus } from "@/lib/api";
 import { integer, shortAddress } from "@/lib/format";
 import { useTrends } from "@/lib/hooks/queries";
 import { useNow } from "@/features/portfolio/parts";
-import { PROGRAM_LABELS, serviceInfo, useStatusPage } from "./data";
+import { type EnclaveView, PROGRAM_LABELS, serviceInfo, useEnclave, useStatusPage } from "./data";
 
 // #mainnet: the cluster name and explorer links follow the deployment file.
 
@@ -57,6 +57,7 @@ export default function Status() {
             <ChainCard s={s} since={since} />
           </div>
           <SignersCard s={s} />
+          <EnclaveCard />
           <ServicesCard s={s} since={since} />
           <ProgramsCard s={s} />
           <FleetCard s={s} />
@@ -190,6 +191,7 @@ function Explorers({ address, testId }: { address: string; testId?: string }) {
 function SignersCard({ s }: { s: SystemStatus }) {
   const signers = s.oracle.signers.length ? s.oracle.signers : DEPLOYMENT.oracle.signers;
   const threshold = s.oracle.threshold ?? DEPLOYMENT.oracle.threshold;
+  const enclave = useEnclave().data;
   return (
     <Card className="overflow-hidden" data-testid="status-signers">
       <div className="flex items-start gap-2.5 px-5 pb-4 pt-5 sm:px-6">
@@ -198,17 +200,64 @@ function SignersCard({ s }: { s: SystemStatus }) {
           <h2 className="font-strong text-[15px] text-text">
             Oracle signers <span className="num ml-1 rounded-full bg-surface-2 px-2 font-strong text-[12px] leading-5 text-text-2">{threshold} of {signers.length}</span>
           </h2>
-          <p className="mt-0.5 text-[13px] text-text-2">The keys the registry trusts, read from the chain. A report counts only with {threshold} of their signatures over its exact bytes, checked by Solana&rsquo;s Ed25519 precompile. Each signer holds its own key on its own machine, in a different region; the Tredio team runs all of them.</p>
+          <p className="mt-0.5 text-[13px] text-text-2">The keys the registry trusts, read from the chain. A report counts only with {threshold} of their signatures over its exact bytes, checked by Solana&rsquo;s Ed25519 precompile. Each signer holds its own key on its own machine, in a different region; the Tredio team runs all of them, and one runs in a hardware enclave whose attestation anyone can check.</p>
         </div>
       </div>
       <ul className="grid divide-y divide-line border-t border-line sm:grid-cols-2 sm:divide-y-0">
         {signers.map((k, i) => (
           <li key={k} className={cn("flex items-center justify-between gap-3 px-5 py-3 sm:px-6", i >= 2 && "sm:border-t sm:border-line", i % 2 === 1 && "sm:border-l sm:border-line")} data-testid="oracle-signer">
-            <span className="font-strong text-[13.5px] text-text">Signer {i + 1}</span>
+            <span className="flex items-center gap-2 font-strong text-[13.5px] text-text">
+              Signer {i + 1}
+              {enclave?.signer === k ? (
+                <Badge tone={enclave.verified ? "up" : "warn"} data-testid="signer-enclave-badge">
+                  {enclave.verified ? "Enclave, attested" : "Enclave"}
+                </Badge>
+              ) : null}
+            </span>
             <Explorers address={k} />
           </li>
         ))}
       </ul>
+    </Card>
+  );
+}
+
+/** The enclave signer: what Google's attestation service vouches for, checked by the API from a fresh nonce. */
+function EnclaveCard() {
+  const q = useEnclave();
+  const e: EnclaveView | undefined = q.data;
+  if (!e || !e.configured) return null;
+  const rows: Array<[string, ReactNode, boolean]> = [
+    ["Hardware", e.hardware === "GCP_AMD_SEV" ? "AMD SEV Confidential VM" : (e.hardware ?? "-"), !!e.hardware?.startsWith("GCP_AMD_SEV") || e.hardware === "GCP_INTEL_TDX"],
+    ["Software", e.software === "CONFIDENTIAL_SPACE" ? `Confidential Space${e.production ? ", production image" : ""}` : (e.software ?? "-"), e.software === "CONFIDENTIAL_SPACE" && e.production],
+    ["Operator access", e.debug === "disabled-since-boot" ? "None: debugging off since boot" : (e.debug ?? "-"), e.debug === "disabled-since-boot"],
+    ["Image", e.imageDigest ? <span className="num">{e.imageDigest.slice(0, 19)}&hellip; (commit {e.commit})</span> : "-", !!e.imageDigest],
+    ["Answers to", e.coordinator ? <span className="num">{shortAddress(e.coordinator)}, the oracle coordinator</span> : "-", !!e.coordinator],
+    ["Its key", e.signer ? <span className="num">{shortAddress(e.signer)}{e.inSignerSet ? ", in the signer set" : ", not in the signer set"}</span> : "-", e.inSignerSet],
+  ];
+  return (
+    <Card className="overflow-hidden" data-testid="status-enclave" data-verified={e.verified}>
+      <div className="flex items-start justify-between gap-3 px-5 pb-4 pt-5 sm:px-6">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <Cpu className="mt-0.5 size-[18px] shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0">
+            <h2 className="font-strong text-[15px] text-text">Enclave signer</h2>
+            <p className="mt-0.5 text-[13px] text-text-2">
+              One signer runs inside Google Cloud Confidential Space. Its key is made in memory and never leaves; no one, Tredio included, can log in. Google&rsquo;s attestation service signs a token naming the exact image it runs and its key, checked here from a fresh nonce. Check it yourself with <span className="num text-text">pnpm verify:enclave</span>.
+            </p>
+          </div>
+        </div>
+        <Badge tone={e.verified ? "up" : "warn"} data-testid="enclave-verdict">{e.verified ? "Attested" : "Not verified"}</Badge>
+      </div>
+      <dl className="grid border-t border-line sm:grid-cols-2">
+        {rows.map(([label, value, ok], i) => (
+          <div key={label} className={cn("flex items-start justify-between gap-4 px-5 py-3 sm:px-6", i >= 1 && "border-t border-line", i === 1 && "sm:border-t-0", i % 2 === 1 && "sm:border-l sm:border-line")}>
+            <dt className="shrink-0 text-[13px] text-text-2">{label}</dt>
+            <dd className={cn("min-w-0 text-right text-[13px] [overflow-wrap:anywhere]", ok ? "text-text" : "text-down")}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {e.problems.length ? <p className="border-t border-line px-5 py-3 text-[12.5px] text-down sm:px-6">{e.problems.join("; ")}</p> : null}
     </Card>
   );
 }
