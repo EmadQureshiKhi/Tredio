@@ -1,0 +1,7 @@
+# Builds the enclave signer image for linux/amd64 and pushes it, tagged with the commit.
+#   gcloud builds submit --config deploy/enclave/cloudbuild.yaml --substitutions=_TAG=<commit> .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "deploy/enclave/Dockerfile", "-t", "us-central1-docker.pkg.dev/$PROJECT_ID/tredio/enclave-signer:${_TAG}", "."]
+images:
+  - us-central1-docker.pkg.dev/$PROJECT_ID/tredio/enclave-signer:${_TAG}

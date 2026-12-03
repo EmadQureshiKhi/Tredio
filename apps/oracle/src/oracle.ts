@@ -3,7 +3,7 @@
 // It holds no key the registry trusts; it only pays the transaction fees.
 import { type Address, getAddressEncoder, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
+import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, reportBytes, send, type SignerSignature, thresholdSignaturesInstruction, tredio } from "@tredio/sdk";
 import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
 import { waitingPerpRequests } from "./perp-requests";
 import { measure, type Method, type Readings } from "./method";
@@ -11,7 +11,7 @@ import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } f
 import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
 import { assetClassCode, type NewTrend, type Update } from "./types";
 
-/** Updates per report: what fits a 1,232-byte transaction with three signatures. */
+/** Updates per report: what fits a 1,232-byte transaction with the signatures of a 4-of-6 threshold (33 fit with five). */
 export const UPDATES_PER_REPORT = 24;
 /** The program reads "no surfacer" as the all-zero address. */
 export const NO_SURFACER = "11111111111111111111111111111111" as Address;
@@ -71,15 +71,17 @@ export class Oracle {
   async collect(proposal: Proposal, bytes: Uint8Array, signers: string[]): Promise<SignerSignature[]> {
     const trusted = new Set(signers);
     const enc = getAddressEncoder();
+    // The shared token for the signers that hold it, and the submitter's signature over the exact body
+    // for those that check the coordinator's key instead (the enclave signer holds no secret).
+    const payload = JSON.stringify(proposal);
+    const ts = Math.floor(Date.now() / 1000);
+    const [coordinatorSig] = await this.submitter.signMessages([{ content: coordinatorMessage(ts, payload), signatures: {} } as never]);
+    const sig = Buffer.from(Object.values(coordinatorSig as Record<string, Uint8Array>)[0]!).toString("base64");
+    const headers = { "content-type": "application/json", authorization: `Bearer ${this.o.signerToken}`, [COORDINATOR_HEADERS.signature]: sig, [COORDINATOR_HEADERS.timestamp]: String(ts) };
     const answers: SignerAnswer[] = await Promise.all(
       this.o.signerUrls.map(async (url): Promise<SignerAnswer> => {
         try {
-          const res = await this.fetchImpl(`${url}/v1/sign`, {
-            method: "POST",
-            headers: { "content-type": "application/json", authorization: `Bearer ${this.o.signerToken}` },
-            body: JSON.stringify(proposal),
-            signal: AbortSignal.timeout(10_000),
-          });
+          const res = await this.fetchImpl(`${url}/v1/sign`, { method: "POST", headers, body: payload, signal: AbortSignal.timeout(10_000) });
           const body = (await res.json()) as { address?: string; signature?: string; reason?: string };
           if (!res.ok || !body.signature || !body.address) return { url, ok: false, reason: body.reason ?? `HTTP ${res.status}` };
           if (!trusted.has(body.address)) return { url, ok: false, reason: "key not in the registry's signer set" };

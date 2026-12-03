@@ -1,0 +1,29 @@
+# The enclave signer: one oracle signer in Google Cloud Confidential Space. Built from the repository
+# root (gcloud builds submit --config deploy/enclave/cloudbuild.yaml). Its key is made in memory at
+# start and never leaves; it signs only requests the coordinator's key signed; GET /attestation
+# returns Google's token naming this image, the signer's address and the caller's nonce.
+FROM caddy:2.10.2-alpine AS caddy
+
+FROM node:22-slim AS deps
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@10.7.0 --activate
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages ./packages
+COPY apps/oracle ./apps/oracle
+RUN pnpm install --frozen-lockfile --prod --filter @tredio/oracle...
+
+FROM oven/bun:1.4.2-slim
+WORKDIR /app
+COPY --from=deps /app ./
+COPY deployments ./deployments
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY deploy/enclave/Caddyfile /etc/caddy/Caddyfile
+COPY deploy/enclave/start.sh /usr/local/bin/start-enclave-signer
+RUN mkdir -p /data /config
+# Everything here is public: the attestation token lists the image's environment and any override.
+ENV NODE_ENV=production PORT=4610 SIGNER_KEY=generate ATTESTATION=confidential-space SOLANA_CLUSTER=devnet XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config
+# The operator may set only these (public) values through VM metadata, and the signer's logs may be read.
+LABEL "tee.launch_policy.allow_env_override"="COORDINATOR_KEY,SIGNER_DOMAIN"
+LABEL "tee.launch_policy.log_redirect"="always"
+EXPOSE 80 443
+CMD ["/usr/local/bin/start-enclave-signer"]

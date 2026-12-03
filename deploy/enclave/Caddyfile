@@ -1,0 +1,6 @@
+# TLS for the enclave signer (behind Cloudflare's proxy, like the other signers). The certificate is
+# obtained at start and lives only in the enclave's memory-backed disk.
+{$SIGNER_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4610
+}
