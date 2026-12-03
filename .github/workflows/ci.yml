@@ -119,7 +119,7 @@ jobs:
         working-directory: programs
         run: |
           for p in tredio tredio-faucet; do
-            (cd "$p" && cargo-build-sbf --tools-version "$PLATFORM_TOOLS" --sbf-out-dir ../target/deploy)
+            (cd "$p" && cargo-build-sbf --tools-version "$PLATFORM_TOOLS" --arch v3 --sbf-out-dir ../target/deploy)
           done
           ls -l target/deploy/*.so
       - name: Program unit tests

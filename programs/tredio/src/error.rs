@@ -130,4 +130,6 @@ pub enum TredioError {
     SessionsFull,
     #[msg("the position still holds tokens")]
     PositionNotEmpty,
+    #[msg("the zero address is not allowed here")]
+    ZeroAddress,
 }

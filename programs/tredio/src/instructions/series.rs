@@ -194,7 +194,17 @@ pub fn open_series(ctx: Context<OpenSeries>, slot: u8, trend_number: u32, window
     s.up_mint = ctx.accounts.up_mint.key();
     s.down_mint = ctx.accounts.down_mint.key();
     s.bump = ctx.bumps.series;
-    emit!(SeriesOpened { series: id, trend_number, window, number: s.number, opened_at: now, expiry, opening_index, up_mint: s.up_mint, down_mint: s.down_mint });
+    emit!(SeriesOpened {
+        series: id,
+        trend_number,
+        window,
+        number: s.number,
+        opened_at: now,
+        expiry,
+        opening_index,
+        up_mint: s.up_mint,
+        down_mint: s.down_mint
+    });
     Ok(())
 }
 
@@ -408,7 +418,15 @@ pub fn withdraw_outcome(ctx: Context<MoveOutcome>, amount: u64) -> Result<()> {
     *bal = bal.checked_sub(amount).ok_or(TredioError::InsufficientTokens)?;
     let seeds: &[&[u8]] = &[b"config", &[ctx.accounts.config.bump]];
     anchor_spl::token::mint_to(
-        CpiContext::new_with_signer(ctx.accounts.token_program.key(), anchor_spl::token::MintTo { mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.wallet_tokens.to_account_info(), authority: ctx.accounts.config.to_account_info() }, &[seeds]),
+        CpiContext::new_with_signer(
+            ctx.accounts.token_program.key(),
+            anchor_spl::token::MintTo {
+                mint: ctx.accounts.mint.to_account_info(),
+                to: ctx.accounts.wallet_tokens.to_account_info(),
+                authority: ctx.accounts.config.to_account_info(),
+            },
+            &[seeds],
+        ),
         amount,
     )?;
     emit!(OutcomeMoved { series: ctx.accounts.series.id, account: ctx.accounts.account.key(), up, to_wallet: true, amount });
@@ -420,7 +438,14 @@ pub fn deposit_outcome(ctx: Context<MoveOutcome>, amount: u64) -> Result<()> {
     require!(amount > 0, TredioError::ZeroAmount);
     let up = ctx.accounts.mint.key() == ctx.accounts.series.up_mint;
     anchor_spl::token::burn(
-        CpiContext::new(ctx.accounts.token_program.key(), anchor_spl::token::Burn { mint: ctx.accounts.mint.to_account_info(), from: ctx.accounts.wallet_tokens.to_account_info(), authority: ctx.accounts.wallet.to_account_info() }),
+        CpiContext::new(
+            ctx.accounts.token_program.key(),
+            anchor_spl::token::Burn {
+                mint: ctx.accounts.mint.to_account_info(),
+                from: ctx.accounts.wallet_tokens.to_account_info(),
+                authority: ctx.accounts.wallet.to_account_info(),
+            },
+        ),
         amount,
     )?;
     let p = &mut ctx.accounts.position;

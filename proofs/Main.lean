@@ -8,6 +8,7 @@ One command per line on stdin, one answer per line on stdout:
   `mint n` · `redeem n` · `settle up|down|void` · `winnings u d`  → `ok <up> <down> <backing> <outcome>` or `refused`
   `reset`                                                       → `ok 0 0 0 open`
   `clamp <last> <proposed> <bps>`                               → the clamped index
+  `fee <usdc> <bps>`                                            → the book's taker fee
 -/
 
 def outcomeName : Series.Outcome → String
@@ -31,6 +32,7 @@ partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (s : Series.S) :
     | ["settle", o] => apply (.settle (match o with | "up" => .up | "down" => .down | _ => .void))
     | ["winnings", _, _] => apply (.redeemWinnings (n 1) (n 2))
     | ["clamp", _, _, _] => do stdout.putStrLn (toString (Registry.clampMove (n 1) (n 2) (n 3))); pure s
+    | ["fee", _, _] => do stdout.putStrLn (toString (Book.feeOn (n 1) (n 2))); pure s
     | _ => do stdout.putStrLn "unknown"; pure s
   stdout.flush
   loop stdin stdout s'

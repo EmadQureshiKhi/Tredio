@@ -37,9 +37,10 @@ pub const STATUS_RETIRED: u8 = 3;
 pub const ASSET_CRYPTO: u8 = 0;
 pub const ASSET_CLASSES: u8 = 7;
 
-/// How long a retired trend keeps its slot before a listing may take it: past the void grace of
-/// any series that could still read it.
-pub const SLOT_REUSE_AFTER: i64 = 3 * 86_400;
+/// How long a retired trend keeps its slot before a listing may take it: past the expiry of any
+/// series it opened (at most 7 days after retirement) and that series' 2-day void grace, so every
+/// series and perp position of the trend can still settle from the slot.
+pub const SLOT_REUSE_AFTER: i64 = 10 * 86_400;
 
 #[zero_copy]
 #[repr(C)]
@@ -367,8 +368,13 @@ impl Slot {
         }
     }
 
-    /// The first index set by a report newer than `run`, if the history still holds it.
+    /// The first index set by a report newer than `run`, if the history still holds it. Once the
+    /// history is full and its oldest entry is already newer than `run`, the first one may have
+    /// rolled out, so there is no answer (a later checkpoint would let a caller pick the moment).
     pub fn first_after(&self, run: u64) -> Option<Checkpoint> {
+        if self.history_len as usize == HISTORY_LEN && self.history[self.history_head as usize].run > run {
+            return None;
+        }
         (0..self.history_len as usize).map(|k| self.history[(self.history_head as usize + k) % HISTORY_LEN]).find(|c| c.run > run)
     }
 
@@ -426,7 +432,10 @@ impl Registry {
     pub fn apply_report(&mut self, r: &Report, now: i64, signers: u8) -> Result<()> {
         require!(r.run_id > self.last_run_id, TredioError::StaleRun);
         let p = self.params;
-        require!(r.observed_at.saturating_add(p.max_report_age) >= now && r.observed_at <= now.saturating_add(p.max_future_skew), TredioError::BadObservationTime);
+        require!(
+            r.observed_at.saturating_add(p.max_report_age) >= now && r.observed_at <= now.saturating_add(p.max_future_skew),
+            TredioError::BadObservationTime
+        );
         self.last_run_id = r.run_id;
         let (mut updated, mut rejected) = (0u8, 0u8);
         for u in &r.updates {
@@ -471,7 +480,10 @@ impl Registry {
     /// Lists a trend into `l.slot`: the slot must be empty or hold a trend retired long enough ago.
     pub fn list(&mut self, l: &Listing, now: i64) -> Result<()> {
         let p = self.params;
-        require!(l.observed_at.saturating_add(p.max_report_age) >= now && l.observed_at <= now.saturating_add(p.max_future_skew), TredioError::BadObservationTime);
+        require!(
+            l.observed_at.saturating_add(p.max_report_age) >= now && l.observed_at <= now.saturating_add(p.max_future_skew),
+            TredioError::BadObservationTime
+        );
         require!(l.number == self.next_number, TredioError::WrongTrendNumber);
         require!(is_normalized(&l.identifier), TredioError::BadIdentifier);
         require!(l.index >= MIN_INDEX && l.index <= MAX_INDEX, TredioError::IndexOutOfBounds);

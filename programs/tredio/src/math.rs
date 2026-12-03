@@ -274,7 +274,9 @@ mod tests {
 
     #[test]
     fn up_probability_matches_the_float_model() {
-        for (i, o, tau) in [(50.0, 50.0, 3600.0), (55.0, 50.0, 3600.0), (45.0, 50.0, 86_400.0), (72.4, 60.0, 600.0), (10.0, 90.0, 86_400.0 * 7.0), (90.0, 10.0, 60.0)] {
+        for (i, o, tau) in
+            [(50.0, 50.0, 3600.0), (55.0, 50.0, 3600.0), (45.0, 50.0, 86_400.0), (72.4, 60.0, 600.0), (10.0, 90.0, 86_400.0 * 7.0), (90.0, 10.0, 60.0)]
+        {
             let got = up_probability_wad((i * 1e6) as u64, (o * 1e6) as u64, tau as u64).unwrap() as f64 / 1e18;
             let want = float_model(i, o, tau);
             assert!((got - want).abs() < 1e-6, "p({i},{o},{tau}) = {got}, want {want}");

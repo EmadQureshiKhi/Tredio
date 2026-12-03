@@ -1,10 +1,16 @@
 //! Fuzzing the compiled program in LiteSVM: random sequences of mints, redemptions, book orders,
-//! cancels, oracle reports, perp requests, fills and liquidations across several traders. After
-//! every step the invariants must hold:
+//! cancels, oracle reports, perp requests, fills, closes, liquidations and added margin, coin buys
+//! and sells on the curve and in its graduated pool, pool deposits, withdrawals and deposits,
+//! across several traders. After every step the invariants must hold:
 //! - the vault's USDC equals everything the program owes (accounts, series backing, seats, resting
-//!   bids' locks, fees, the pool and its margin, escrowed perp requests, curation rewards);
+//!   bids' locks, fees, the pool and its margin, escrowed perp requests, curation rewards, the
+//!   coin curve's reserves and its graduated pool);
 //! - each side's supply equals what positions, seats and resting asks hold;
 //! - the book is never crossed;
+//! - the pool's margin equals the margin of open positions, and each side's open interest equals
+//!   its open positions;
+//! - every coin sold is held by someone and the curve can buy all of them back; after graduation,
+//!   holdings plus the pool's coins never change;
 //!
 //! and no balance ever goes negative (every balance is unsigned and every change is checked).
 //! `FUZZ_RUNS` sets the number of sequences (default 6), `FUZZ_STEPS` their length (default 60).
@@ -12,7 +18,8 @@ use rand::{Rng, SeedableRng};
 use solana_address::Address;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use tredio::instructions::{Earner, Market, OrderArgs, PerpPosition, PerpRequest, Pool, Position, Series};
+use std::cell::Cell;
+use tredio::instructions::{Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRequest, Pool, Position, Series, STAGE_GRADUATED};
 use tredio::state::{Config, TradingAccount};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -23,10 +30,13 @@ struct Fuzz {
     series: Address,
     market: Address,
     pool: Address,
+    curve: Address,
     traders: Vec<(Keypair, Address)>,
     run: u64,
     index: u64,
     t: i64,
+    /// Holdings plus the pool's coins, fixed once the curve graduates.
+    coins_after_graduation: Cell<Option<u128>>,
 }
 
 fn market_of(o: &Oracle, m: &Address) -> Market {
@@ -64,7 +74,20 @@ impl Fuzz {
         }
         let (hw, ha) = (traders[0].0.insecure_clone(), traders[0].1);
         o.s.w.send(&[&hw], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: 2_000 * USDC }, vec![w(pool), w(ha), rs(hw.pubkey())])]).ok();
-        Fuzz { o, series, market: market.pubkey(), pool, traders, run: 0, index: 40_000_000, t: NOW }
+        let n = 1u32.to_le_bytes();
+        let curve = pda(&[b"curve", &n], &tredio_id());
+        let coin_mint = pda(&[b"coin", &n], &tredio_id());
+        o.s.w
+            .send(
+                &[],
+                vec![ix(
+                    tredio_id(),
+                    tredio::instruction::CreateCurve { slot: 0, trend_number: 1 },
+                    vec![r(o.s.config), r(o.registry), w(curve), w(coin_mint), ws(payer.pubkey()), r(token_program()), r(system())],
+                )],
+            )
+            .ok();
+        Fuzz { o, series, market: market.pubkey(), pool, curve, traders, run: 0, index: 40_000_000, t: NOW, coins_after_graduation: Cell::new(None) }
     }
 
     fn report(&mut self, index: u64) {
@@ -93,6 +116,27 @@ impl Fuzz {
         out
     }
 
+    fn holding(&self, a: &Address) -> u64 {
+        let h = pda(&[b"hold", a.as_ref(), &1u32.to_le_bytes()], &tredio_id());
+        self.o.s.w.svm.get_account(&h).filter(|x| x.lamports > 0).map(|_| self.o.s.w.account::<Holding>(&h).coins).unwrap_or(0)
+    }
+
+    fn coin_metas(&self, acct: Address, signer: &Keypair) -> Vec<solana_instruction::AccountMeta> {
+        let n = 1u32.to_le_bytes();
+        vec![
+            w(self.o.s.config),
+            r(self.o.registry),
+            w(self.curve),
+            r(pda(&[b"trend", &n], &tredio_id())),
+            w(pda(&[b"earn", &[7u8; 32]], &tredio_id())),
+            w(acct),
+            w(pda(&[b"hold", acct.as_ref(), &n], &tredio_id())),
+            rs(signer.pubkey()),
+            ws(self.o.s.w.payer.pubkey()),
+            r(system()),
+        ]
+    }
+
     fn check(&self, step: usize, what: &str) {
         let m = market_of(&self.o, &self.market);
         let s: Series = self.o.s.w.account(&self.series);
@@ -105,8 +149,34 @@ impl Fuzz {
         let escrow: u64 = self.positions().iter().filter(|(_, p)| p.state == 0).map(|(_, p)| p.margin).sum();
         let earner = pda(&[b"earn", &[7u8; 32]], &tredio_id());
         let curation = self.o.s.w.svm.get_account(&earner).map(|_| self.o.s.w.account::<Earner>(&earner).claimable).unwrap_or(0);
-        let owed = accounts + s.backing + seats + locks + m.fees + c.fees + pool.cash + pool.total_margin + escrow + curation;
+        let cv: Curve = self.o.s.w.account(&self.curve);
+        let coin_usdc = u64::try_from(cv.math.reserve + cv.math.floor_reserve + cv.math.graduation_liquidity + cv.pool_quote).unwrap();
+        let owed = accounts + s.backing + seats + locks + m.fees + c.fees + pool.cash + pool.total_margin + escrow + curation + coin_usdc;
         assert_eq!(self.o.s.w.token_balance(&self.o.s.vault), owed, "step {step} ({what}): vault USDC equals what is owed");
+
+        // The pool holds exactly the open positions' margin, and open interest is their size.
+        let open: Vec<PerpPosition> = self.positions().into_iter().map(|(_, p)| p).filter(|p| p.state == 1 || p.state == 2).collect();
+        assert_eq!(pool.total_margin, open.iter().map(|p| p.margin).sum::<u64>(), "step {step} ({what}): pool margin equals open positions' margin");
+        let pm = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        if self.o.s.w.svm.get_account(&pm).is_some_and(|x| x.lamports > 0) {
+            let mk: PerpMarket = self.o.s.w.account(&pm);
+            let side = |long: bool| open.iter().filter(|p| p.is_long == long).map(|p| p.qty).sum::<u128>();
+            assert_eq!((mk.long_qty, mk.short_qty), (side(true), side(false)), "step {step} ({what}): open interest equals open positions");
+        }
+
+        // Every coin sold is held, and the curve can buy them all back; after graduation the coins
+        // in holdings and in the pool only change hands.
+        let held: u128 = self.traders.iter().map(|(_, a)| self.holding(a) as u128).sum();
+        if cv.stage == STAGE_GRADUATED {
+            let total = held + cv.pool_coins;
+            match self.coins_after_graduation.get() {
+                None => self.coins_after_graduation.set(Some(total)),
+                Some(t) => assert_eq!(total, t, "step {step} ({what}): holdings plus pool coins are conserved"),
+            }
+        } else {
+            assert_eq!(held, cv.math.sold, "step {step} ({what}): every coin sold is held");
+            assert!(cv.math.solvent(), "step {step} ({what}): the curve can buy back every coin sold");
+        }
         for (side, supply, ask_book) in [(0usize, s.up_supply, 1usize), (1, s.down_supply, 3)] {
             let held: u64 = self
                 .traders
@@ -157,7 +227,7 @@ fn random_sequences_keep_the_invariants() {
             let (wallet, acct) = (f.traders[i].0.insecure_clone(), f.traders[i].1);
             let payer = f.o.s.w.payer.insecure_clone();
             let what;
-            let sent = match rng.gen_range(0..10) {
+            let sent = match rng.gen_range(0..17) {
                 0 | 1 => {
                     what = "mint";
                     mint(&mut f.o, f.series, 1, acct, &wallet, rng.gen_range(1..200) * USDC)
@@ -236,6 +306,73 @@ fn random_sequences_keep_the_invariants() {
                             tredio::instruction::RequestOpen { request: req },
                             vec![r(f.o.s.config), r(f.o.registry), w(acct), w(pos), rs(wallet.pubkey()), ws(payer.pubkey()), r(system())],
                         )],
+                    )
+                }
+                10 | 11 => {
+                    what = "coin buy";
+                    let c: Curve = f.o.s.w.account(&f.curve);
+                    // Up to about 9% of the curve's quote, or of the pool's: near the impact limit.
+                    let quote = if c.stage == STAGE_GRADUATED { c.pool_quote } else { c.math.virtual_quote + c.math.reserve };
+                    let max = (quote / 11).max(2 * USDC as u128) as u64;
+                    let usdc_in = if rng.gen_bool(0.3) { max } else { rng.gen_range(USDC..=max) };
+                    let m = f.coin_metas(acct, &wallet);
+                    f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::BuyCoin { usdc_in, min_out: 0 }, m)])
+                }
+                12 => {
+                    what = "coin sell";
+                    let have = f.holding(&acct);
+                    if have == 0 {
+                        continue;
+                    }
+                    let coins_in = if rng.gen_bool(0.3) { have } else { rng.gen_range(1..=have) };
+                    let m = f.coin_metas(acct, &wallet);
+                    f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::SellCoin { coins_in, min_out: 0 }, m)])
+                }
+                13 => {
+                    what = if rng.gen_bool(0.5) { "graduate" } else { "sync floor" };
+                    let metas = vec![r(f.o.s.config), r(f.o.registry), w(f.curve)];
+                    let i = if what == "graduate" {
+                        ix(tredio_id(), tredio::instruction::Graduate {}, metas)
+                    } else {
+                        ix(tredio_id(), tredio::instruction::SyncFloor {}, metas)
+                    };
+                    f.o.s.w.send(&[], vec![i])
+                }
+                14 => {
+                    what = "pool deposit";
+                    let amount = rng.gen_range(1..100) * USDC;
+                    f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount }, vec![w(f.pool), w(acct), rs(wallet.pubkey())])])
+                }
+                15 => {
+                    let dest = ata(&wallet.pubkey(), &f.o.s.mint);
+                    if rng.gen_bool(0.5) {
+                        what = "withdraw";
+                        let amount = rng.gen_range(1..300) * USDC;
+                        f.o.s.w.send(
+                            &[&wallet],
+                            vec![ix(
+                                tredio_id(),
+                                tredio::instruction::OwnerCall { action: tredio::state::OwnerAction::Withdraw { amount } },
+                                vec![r(f.o.s.config), w(acct), rs(wallet.pubkey()), r(ix_sysvar()), w(f.o.s.vault), w(dest), r(token_program())],
+                            )],
+                        )
+                    } else {
+                        what = "deposit";
+                        let amount = rng.gen_range(1..300) * USDC;
+                        f.o.s.deposit(acct, &wallet, amount)
+                    }
+                }
+                16 => {
+                    what = "add margin";
+                    let ps: Vec<_> = f.positions().into_iter().filter(|(_, p)| p.state == 1 && p.account.to_bytes() == acct.to_bytes()).collect();
+                    if ps.is_empty() {
+                        continue;
+                    }
+                    let (pos, _) = ps[rng.gen_range(0..ps.len())];
+                    let amount = rng.gen_range(1..50) * USDC;
+                    f.o.s.w.send(
+                        &[&wallet],
+                        vec![ix(tredio_id(), tredio::instruction::AddMargin { amount }, vec![w(acct), w(pos), w(f.pool), rs(wallet.pubkey())])],
                     )
                 }
                 _ => {

@@ -22,7 +22,7 @@ export interface Trend {
 
 export const SLOTS = 64;
 /** A retired trend keeps its slot this long before a listing may take it (the program's rule). */
-export const SLOT_REUSE_AFTER = 3 * 86_400;
+export const SLOT_REUSE_AFTER = 10 * 86_400;
 
 export interface LiveTrend extends Trend {
   /** Registered series expiries at or before now: the next observation settles them. */

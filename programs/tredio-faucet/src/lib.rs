@@ -86,10 +86,20 @@ pub mod tredio_faucet {
     }
 }
 
-fn mint<'info>(faucet: &Account<'info, Faucet>, mint: &Account<'info, Mint>, to: &Account<'info, TokenAccount>, token_program: &Program<'info, Token>, amount: u64) -> Result<()> {
+fn mint<'info>(
+    faucet: &Account<'info, Faucet>,
+    mint: &Account<'info, Mint>,
+    to: &Account<'info, TokenAccount>,
+    token_program: &Program<'info, Token>,
+    amount: u64,
+) -> Result<()> {
     let seeds: &[&[u8]] = &[b"faucet", &[faucet.bump]];
     token::mint_to(
-        CpiContext::new_with_signer(token_program.key(), MintTo { mint: mint.to_account_info(), to: to.to_account_info(), authority: faucet.to_account_info() }, &[seeds]),
+        CpiContext::new_with_signer(
+            token_program.key(),
+            MintTo { mint: mint.to_account_info(), to: to.to_account_info(), authority: faucet.to_account_info() },
+            &[seeds],
+        ),
         amount,
     )
 }

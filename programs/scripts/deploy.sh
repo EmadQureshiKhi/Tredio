@@ -3,7 +3,7 @@
 #
 #   programs/scripts/deploy.sh devnet [tredio|tredio_faucet ...]
 #
-# Each program is built in the Solana Foundation's verifiable-build image (solana-verify build), its
+# Each program is built as SBPF v3 in the Solana Foundation's verifiable-build image (solana-verify build), its
 # hash is compared with the hash of the bytes about to be written, the program is upgraded through a
 # buffer, the deployed hash is read back, and the IDL is published on chain (anchor idl init/upgrade).
 # Keys come from DEPLOY_KEYS (default ~/.config/tredio-solana/<cluster>): deployer.json is the upgrade
@@ -44,7 +44,8 @@ for name in "${programs[@]}"; do
     built="$(solana-verify get-executable-hash "$so")"
     [ "$built" = "$expected" ] || { echo "$so is not the reproducible build $expected" >&2; exit 1; }
   else
-    solana-verify build --library-name "$name" --cargo-build-sbf-args="--tools-version=v1.57" "$here"
+    # SBPF v3: since SIMD-0500 (devnet epoch 1224) clusters refuse to deploy SBPF v0, v1 and v2 programs.
+    solana-verify build --library-name "$name" --arch v3 --cargo-build-sbf-args="--tools-version=v1.57" "$here"
     built="$(solana-verify get-executable-hash "$so")"
   fi
   echo "reproducible build: $built"

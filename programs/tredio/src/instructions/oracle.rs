@@ -6,7 +6,7 @@ use anchor_lang::prelude::*;
 
 use crate::auth;
 use crate::error::TredioError;
-use crate::registry::{self, Params, RegistryParams, ParamsChanged, Registry, Trend, TrendListed, SIGNED_OFFSET};
+use crate::registry::{self, Params, ParamsChanged, Registry, RegistryParams, Trend, TrendListed, SIGNED_OFFSET};
 use crate::state::{pause, Config};
 
 #[derive(Accounts)]

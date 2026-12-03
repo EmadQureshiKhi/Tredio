@@ -174,7 +174,11 @@ fn apply(ctx: Context<OwnerCall>, action: OwnerAction) -> Result<()> {
             let config = &ctx.accounts.config;
             let seeds: &[&[u8]] = &[b"config", &[config.bump]];
             token::transfer(
-                CpiContext::new_with_signer(token_program.key(), Transfer { from: vault.to_account_info(), to: destination.to_account_info(), authority: config.to_account_info() }, &[seeds]),
+                CpiContext::new_with_signer(
+                    token_program.key(),
+                    Transfer { from: vault.to_account_info(), to: destination.to_account_info(), authority: config.to_account_info() },
+                    &[seeds],
+                ),
                 amount,
             )?;
             emit!(Withdrawn { account: key, to: destination.key(), amount, balance: a.usdc });
@@ -218,7 +222,14 @@ pub struct Deposit<'info> {
 pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
     require!(amount > 0, TredioError::ZeroAmount);
     token::transfer(
-        CpiContext::new(ctx.accounts.token_program.key(), Transfer { from: ctx.accounts.source.to_account_info(), to: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.depositor.to_account_info() }),
+        CpiContext::new(
+            ctx.accounts.token_program.key(),
+            Transfer {
+                from: ctx.accounts.source.to_account_info(),
+                to: ctx.accounts.vault.to_account_info(),
+                authority: ctx.accounts.depositor.to_account_info(),
+            },
+        ),
         amount,
     )?;
     let a = &mut ctx.accounts.account;

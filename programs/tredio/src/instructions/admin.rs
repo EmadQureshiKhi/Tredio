@@ -57,6 +57,8 @@ pub fn set_config(ctx: Context<AdminConfig>, args: ConfigUpdate) -> Result<()> {
 }
 
 pub fn set_admin(ctx: Context<AdminConfig>, admin: Pubkey) -> Result<()> {
+    // Handing the admin to the zero address would lock it out for good.
+    require!(admin != Pubkey::default(), TredioError::ZeroAddress);
     let c = &mut ctx.accounts.config;
     c.admin = admin;
     emit_config(c);
@@ -78,7 +80,14 @@ fn apply(c: &mut Config, a: ConfigUpdate) -> Result<()> {
 }
 
 fn emit_config(c: &Config) {
-    emit!(ConfigChanged { admin: c.admin, sponsor: c.sponsor, ticket_signer: c.ticket_signer, treasury: c.treasury, rp_id_hash: c.rp_id_hash, paused: c.paused });
+    emit!(ConfigChanged {
+        admin: c.admin,
+        sponsor: c.sponsor,
+        ticket_signer: c.ticket_signer,
+        treasury: c.treasury,
+        rp_id_hash: c.rp_id_hash,
+        paused: c.paused
+    });
 }
 
 #[derive(Accounts)]
@@ -129,7 +138,11 @@ pub fn withdraw_fees(ctx: Context<WithdrawFees>, amount: u64) -> Result<()> {
     anchor_spl::token::transfer(
         CpiContext::new_with_signer(
             ctx.accounts.token_program.key(),
-            anchor_spl::token::Transfer { from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.treasury_tokens.to_account_info(), authority: c.to_account_info() },
+            anchor_spl::token::Transfer {
+                from: ctx.accounts.vault.to_account_info(),
+                to: ctx.accounts.treasury_tokens.to_account_info(),
+                authority: c.to_account_info(),
+            },
             &[seeds],
         ),
         amount,

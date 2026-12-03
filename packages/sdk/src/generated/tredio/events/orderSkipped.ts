@@ -13,11 +13,19 @@ export const ORDER_SKIPPED_EVENT_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Ar
 export function getOrderSkippedEventDiscriminatorBytes(): ReadonlyUint8Array { return fixEncoderSize(getBytesEncoder(), 8).encode(ORDER_SKIPPED_EVENT_DISCRIMINATOR); }
 
 export type OrderSkippedEvent = { series: bigint; owner: Address; 
-/** 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed. */
+/**
+ * 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed; 3 the
+ * rest locks less than the minimum; 4 the book is full and the rest is no better than its
+ * worst order; 5 every seat is taken.
+ */
 reason: number; unfilled: bigint;  };
 
 export type OrderSkippedEventArgs = { series: number | bigint; owner: Address | HasAddress; 
-/** 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed. */
+/**
+ * 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed; 3 the
+ * rest locks less than the minimum; 4 the book is full and the rest is no better than its
+ * worst order; 5 every seat is taken.
+ */
 reason: number; unfilled: number | bigint;  };
 
 /** Gets the encoder for {@link OrderSkippedEventArgs} event data. */

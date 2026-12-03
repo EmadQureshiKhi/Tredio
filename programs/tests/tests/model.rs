@@ -54,6 +54,20 @@ fn the_clamp_matches_the_model() {
     }
 }
 
+#[test]
+fn the_taker_fee_matches_the_model() {
+    let Some(mut m) = Model::start() else { return };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(13);
+    for _ in 0..3_000 {
+        // From one lot at the lowest tick to a large fill, at every fee the config allows.
+        let usdc: u64 = if rng.gen_bool(0.5) { rng.gen_range(0..=5_000) } else { rng.gen_range(0..=10_000_000_000) };
+        let bps: u16 = rng.gen_range(0..=100);
+        let program = tredio::instructions::fee_on(usdc, bps).unwrap();
+        let model: u64 = m.ask(&format!("fee {usdc} {bps}")).parse().unwrap();
+        assert_eq!(program, model, "fee_on({usdc}, {bps})");
+    }
+}
+
 fn state(s: &Series) -> String {
     let o = match s.outcome {
         OPEN => "open",

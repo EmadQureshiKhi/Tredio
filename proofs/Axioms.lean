@@ -11,3 +11,4 @@ import TredioModel
 #print axioms TredioModel.Book.buy_conserves
 #print axioms TredioModel.Book.sell_conserves
 #print axioms TredioModel.Book.fee_le_usdc
+#print axioms TredioModel.Book.fee_rounds_up

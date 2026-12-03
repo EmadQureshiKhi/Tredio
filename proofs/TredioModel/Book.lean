@@ -21,7 +21,8 @@ def LOT : Nat := 1000
 def BPS : Nat := 10000
 
 def cost (size tick : Nat) : Nat := size / LOT * tick
-def feeOn (usdc bps : Nat) : Nat := usdc * bps / BPS
+/-- The taker fee, rounded up (book.rs `fee_on`): it never rounds away to nothing. -/
+def feeOn (usdc bps : Nat) : Nat := (usdc * bps + (BPS - 1)) / BPS
 
 /-- A taker buys `size` from a resting ask (tokens were locked by the maker when it rested). -/
 def buyFromAsk (b : Balances) (size tick bps : Nat) : Option Balances :=
@@ -59,8 +60,16 @@ theorem sell_conserves (b b' : Balances) (size tick bps : Nat) (h : sellToBid b 
 /-- The fee never exceeds the traded USDC when the fee rate is at most 100%. -/
 theorem fee_le_usdc (usdc bps : Nat) (h : bps ≤ BPS) : feeOn usdc bps ≤ usdc := by
   unfold feeOn BPS at *
-  apply Nat.div_le_of_le_mul
-  calc usdc * bps ≤ usdc * 10000 := Nat.mul_le_mul_left usdc h
-    _ = 10000 * usdc := Nat.mul_comm _ _
+  have hm : usdc * bps ≤ usdc * 10000 := Nat.mul_le_mul_left usdc h
+  have hl : usdc * bps + (10000 - 1) < (usdc + 1) * 10000 := by
+    rw [Nat.add_mul]; omega
+  exact Nat.lt_succ_iff.mp ((Nat.div_lt_iff_lt_mul (by decide)).mpr hl)
+
+/-- The fee rounds against the taker: it is never below the exact rate. -/
+theorem fee_rounds_up (usdc bps : Nat) : usdc * bps ≤ feeOn usdc bps * BPS := by
+  unfold feeOn BPS
+  have := Nat.div_add_mod (usdc * bps + (10000 - 1)) 10000
+  have := Nat.mod_lt (usdc * bps + (10000 - 1)) (show 10000 > 0 by decide)
+  rw [Nat.mul_comm]; omega
 
 end TredioModel.Book

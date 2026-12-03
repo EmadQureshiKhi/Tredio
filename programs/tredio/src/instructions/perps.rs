@@ -24,8 +24,8 @@ use crate::math::{mul_div_ceil, mul_div_floor, UWAD};
 use crate::registry::{Registry, Trend, INDEX_SCALE, STATUS_ACTIVE, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
 
-pub const ONE_USDC: u128 = 1_000_000;
-pub const BPS: u128 = 10_000;
+const ONE_USDC: u128 = 1_000_000;
+const BPS: u128 = 10_000;
 pub const MAX_LEVERAGE_BPS: u32 = 30_000;
 pub const MAINTENANCE_MARGIN_BPS: u128 = 1_000;
 pub const TRADE_FEE_BPS: u128 = 10;
@@ -208,8 +208,22 @@ pub fn notional(qty: u128, index: u64) -> Result<u128> {
 }
 
 pub fn oi_cap(pool: u128, max_per_side: u128, index: u64) -> Result<u128> {
-    let factor = if index >= ATTENTION_REFERENCE_INDEX { UWAD } else { mul_div_floor(index as u128, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR) };
+    let factor = if index >= ATTENTION_REFERENCE_INDEX {
+        UWAD
+    } else {
+        mul_div_floor(index as u128, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR)
+    };
     Ok(mul_div_floor(pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)?, factor, UWAD)?.min(max_per_side))
+}
+
+/// The fee to close `qty` at `index`, rounded up.
+pub fn close_fee(qty: u128, index: u64) -> Result<u128> {
+    mul_div_ceil(notional(qty, index)?, TRADE_FEE_BPS, BPS)
+}
+
+/// The equity a position of `qty` at `index` must keep above to stay open, rounded up.
+pub fn maintenance(qty: u128, index: u64) -> Result<u128> {
+    mul_div_ceil(notional(qty, index)?, MAINTENANCE_MARGIN_BPS, BPS)
 }
 
 /// Funding rate per second (WAD), positive when longs pay shorts.
@@ -424,7 +438,17 @@ pub fn request_open(ctx: Context<RequestOpen>, r: PerpRequest) -> Result<()> {
     p.margin = r.margin;
     p.rent_payer = ctx.accounts.payer.key();
     p.bump = ctx.bumps.position;
-    emit!(PerpRequested { account: p.account, seq, trend_number: r.trend_number, close: false, is_long: r.is_long, margin: r.margin, leverage_bps: r.leverage_bps, acceptable_index: r.acceptable_index, request_run: p.request_run });
+    emit!(PerpRequested {
+        account: p.account,
+        seq,
+        trend_number: r.trend_number,
+        close: false,
+        is_long: r.is_long,
+        margin: r.margin,
+        leverage_bps: r.leverage_bps,
+        acceptable_index: r.acceptable_index,
+        request_run: p.request_run
+    });
     Ok(())
 }
 
@@ -454,7 +478,17 @@ pub fn request_close(ctx: Context<RequestClose>, acceptable_index: u64) -> Resul
     p.acceptable_index = acceptable_index;
     p.request_run = reg.last_run_id;
     p.deadline = now + REQUEST_TTL;
-    emit!(PerpRequested { account: p.account, seq: p.seq, trend_number: p.trend_number, close: true, is_long: p.is_long, margin: p.margin, leverage_bps: p.leverage_bps, acceptable_index, request_run: p.request_run });
+    emit!(PerpRequested {
+        account: p.account,
+        seq: p.seq,
+        trend_number: p.trend_number,
+        close: true,
+        is_long: p.is_long,
+        margin: p.margin,
+        leverage_bps: p.leverage_bps,
+        acceptable_index,
+        request_run: p.request_run
+    });
     Ok(())
 }
 
@@ -575,7 +609,17 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     p.margin = net64;
     p.entry_funding = entry_funding;
     p.opened_at = now;
-    emit!(PositionOpened { account: p.account, seq: p.seq, trend_number: p.trend_number, is_long: p.is_long, qty, margin: net64, entry_index: index, fee: to_u64(fee)?, fill_run: run });
+    emit!(PositionOpened {
+        account: p.account,
+        seq: p.seq,
+        trend_number: p.trend_number,
+        is_long: p.is_long,
+        qty,
+        margin: net64,
+        entry_index: index,
+        fee: to_u64(fee)?,
+        fill_run: run
+    });
     Ok(())
 }
 
@@ -591,7 +635,7 @@ fn close(ctx: Context<ExecutePerp>, index: u64, now: i64, retired: bool) -> Resu
     } else {
         m.short_qty = m.short_qty.checked_sub(p.qty).ok_or_else(ov)?;
     }
-    let fee = if retired { 0 } else { notional(p.qty, index)? * TRADE_FEE_BPS / BPS };
+    let fee = if retired { 0 } else { close_fee(p.qty, index)? };
     let pool = &mut ctx.accounts.pool;
     pool.total_margin = pool.total_margin.checked_sub(p.margin).ok_or_else(ov)?;
     pool.cash = pool.cash.checked_add(p.margin).ok_or_else(ov)?;
@@ -683,7 +727,7 @@ pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
     let p = &ctx.accounts.position;
     let (equity, _pnl, _funding) = equity_of(p, m, index)?;
     let n = notional(p.qty, index)?;
-    require!(equity < (n * MAINTENANCE_MARGIN_BPS / BPS) as i128, TredioError::NotLiquidatable);
+    require!(equity < i128::try_from(maintenance(p.qty, index)?).map_err(|_| ov())?, TredioError::NotLiquidatable);
     if p.is_long {
         m.long_qty = m.long_qty.checked_sub(p.qty).ok_or_else(ov)?;
     } else {
@@ -698,7 +742,14 @@ pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
     ctx.accounts.liquidator.credit(to_u64(reward)?)?;
     let a = &mut ctx.accounts.account;
     a.open_perps = a.open_perps.saturating_sub(1);
-    emit!(PositionLiquidated { account: p.account, seq: p.seq, liquidator: ctx.accounts.liquidator.key(), exit_index: index, equity: i64::try_from(equity).map_err(|_| ov())?, reward: to_u64(reward)? });
+    emit!(PositionLiquidated {
+        account: p.account,
+        seq: p.seq,
+        liquidator: ctx.accounts.liquidator.key(),
+        exit_index: index,
+        equity: i64::try_from(equity).map_err(|_| ov())?,
+        reward: to_u64(reward)?
+    });
     ctx.accounts.position.close(ctx.accounts.rent_payer.to_account_info())
 }
 
@@ -817,7 +868,16 @@ mod tests {
 
     #[test]
     fn funding_vector() {
-        let m = PerpMarket { trend_number: 1, long_qty: 5_994_005_980_000_000_000, short_qty: 1_998_001_980_000_000_000, cum_long: 0, cum_short: 0, last_time: 1, last_mark: 50 * P, bump: 0 };
+        let m = PerpMarket {
+            trend_number: 1,
+            long_qty: 5_994_005_980_000_000_000,
+            short_qty: 1_998_001_980_000_000_000,
+            cum_long: 0,
+            cum_short: 0,
+            last_time: 1,
+            last_mark: 50 * P,
+            bump: 0,
+        };
         assert_eq!(rate(m.long_qty, m.short_qty).unwrap(), 250_000_001_251);
         let (cl, cs) = pending_cumulative(&m, 1 + 86_400).unwrap();
         assert_eq!(cl, 1_080_000_005_404_320_000_000_000);

@@ -31,7 +31,7 @@ pub const RATCHET_BPS_PER_POINT: u128 = 500;
 pub const MAX_RATCHET_BPS: u128 = 50_000;
 /// The graduated pool's fee, kept by the pool (its liquidity is locked).
 pub const POOL_FEE_BPS: u128 = 30;
-pub const BPS: u128 = 10_000;
+const BPS: u128 = 10_000;
 /// Starting virtual USDC of every curve, and the base of the ratchet target.
 pub const BASE_VIRTUAL_QUOTE: u128 = 2_000 * 1_000_000;
 /// Reserve at which a curve is ready to graduate.
@@ -79,7 +79,8 @@ impl CurveMath {
         (to_curation, fee - to_floor - to_graduation - to_curation)
     }
 
-    fn check_impact(q0: u128, t0: u128, q1: u128, t1: u128) -> Result<()> {
+    /// One trade may not move the price (quote per coin) more than 20%.
+    pub fn check_impact(q0: u128, t0: u128, q1: u128, t1: u128) -> Result<()> {
         let after = mul_div_floor(q1, t0, t1)?;
         require!(after.abs_diff(q0) <= q0 * MAX_PRICE_IMPACT_BPS / BPS, TredioError::PriceImpact);
         Ok(())
@@ -150,7 +151,8 @@ impl CurveMath {
 
     /// Selling every coin back never needs more than the reserve.
     pub fn solvent(&self) -> bool {
-        self.sold == 0 || self.reserve.checked_mul(VIRTUAL_TOKENS - self.sold).is_some_and(|l| self.virtual_quote.checked_mul(self.sold).is_some_and(|r| l >= r))
+        self.sold == 0
+            || self.reserve.checked_mul(VIRTUAL_TOKENS - self.sold).is_some_and(|l| self.virtual_quote.checked_mul(self.sold).is_some_and(|r| l >= r))
     }
 
     /// The pool a graduation opens: all the curve's USDC and the coins at its final spot.
@@ -363,6 +365,7 @@ pub fn buy_coin(mut ctx: Context<CoinTradeAccounts>, usdc_in: u64, min_out: u64)
         let out = pool_swap(usdc_in as u128, c.pool_quote, c.pool_coins)?;
         require!(out > 0, TredioError::ZeroAmount);
         require!(out >= min_out as u128, TredioError::Slippage);
+        CurveMath::check_impact(c.pool_quote, c.pool_coins, c.pool_quote + usdc_in as u128, c.pool_coins - out)?;
         c.pool_quote += usdc_in as u128;
         c.pool_coins -= out;
         (out, mul_div_ceil(usdc_in as u128, POOL_FEE_BPS, BPS)?, true)
@@ -370,7 +373,12 @@ pub fn buy_coin(mut ctx: Context<CoinTradeAccounts>, usdc_in: u64, min_out: u64)
         require!(c.stage == STAGE_OPEN, TredioError::CurveClosed);
         let ratchet = ratchet_bps(peak, c.peak_at_creation)?;
         if let Some(cost) = c.math.raise_floor(ratchet)? {
-            emit!(FloorRaised { trend_number: c.trend_number, virtual_quote: u64_of(c.math.virtual_quote)?, cost: u64_of(cost)?, ratchet_bps: u64_of(ratchet)? });
+            emit!(FloorRaised {
+                trend_number: c.trend_number,
+                virtual_quote: u64_of(c.math.virtual_quote)?,
+                cost: u64_of(cost)?,
+                ratchet_bps: u64_of(ratchet)?
+            });
         }
         let (out, fee, to_curation, to_protocol) = c.math.buy(usdc_in as u128, min_out as u128)?;
         if c.math.reserve >= GRADUATION_RESERVE {
@@ -384,7 +392,16 @@ pub fn buy_coin(mut ctx: Context<CoinTradeAccounts>, usdc_in: u64, min_out: u64)
     h.coins = h.coins.checked_add(u64_of(out)?).ok_or_else(ov)?;
     let c = &ctx.accounts.curve;
     let spot = if graduated { mul_div_floor(c.pool_quote, 1_000_000_000_000_000_000 * 1_000_000, c.pool_coins.max(1))? } else { c.math.spot_wad()? };
-    emit!(CoinTrade { trend_number: c.trend_number, account: ctx.accounts.account.key(), is_buy: true, usdc: usdc_in, coins: u64_of(out)?, fee: u64_of(fee)?, spot_wad: spot, graduated });
+    emit!(CoinTrade {
+        trend_number: c.trend_number,
+        account: ctx.accounts.account.key(),
+        is_buy: true,
+        usdc: usdc_in,
+        coins: u64_of(out)?,
+        fee: u64_of(fee)?,
+        spot_wad: spot,
+        graduated
+    });
     Ok(())
 }
 
@@ -401,6 +418,7 @@ pub fn sell_coin(mut ctx: Context<CoinTradeAccounts>, coins_in: u64, min_out: u6
         let out = pool_swap(coins_in as u128, c.pool_coins, c.pool_quote)?;
         require!(out > 0, TredioError::ZeroAmount);
         require!(out >= min_out as u128, TredioError::Slippage);
+        CurveMath::check_impact(c.pool_quote, c.pool_coins, c.pool_quote - out, c.pool_coins + coins_in as u128)?;
         c.pool_coins += coins_in as u128;
         c.pool_quote -= out;
         (out, mul_div_ceil(coins_in as u128, POOL_FEE_BPS, BPS)?, true)
@@ -415,7 +433,16 @@ pub fn sell_coin(mut ctx: Context<CoinTradeAccounts>, coins_in: u64, min_out: u6
     ctx.accounts.account.credit(u64_of(out)?)?;
     let c = &ctx.accounts.curve;
     let spot = if graduated { mul_div_floor(c.pool_quote, 1_000_000_000_000_000_000 * 1_000_000, c.pool_coins.max(1))? } else { c.math.spot_wad()? };
-    emit!(CoinTrade { trend_number: c.trend_number, account: ctx.accounts.account.key(), is_buy: false, usdc: u64_of(out)?, coins: coins_in, fee: u64_of(fee)?, spot_wad: spot, graduated });
+    emit!(CoinTrade {
+        trend_number: c.trend_number,
+        account: ctx.accounts.account.key(),
+        is_buy: false,
+        usdc: u64_of(out)?,
+        coins: coins_in,
+        fee: u64_of(fee)?,
+        spot_wad: spot,
+        graduated
+    });
     Ok(())
 }
 
@@ -489,7 +516,15 @@ pub fn withdraw_coins(ctx: Context<MoveCoins>, amount: u64) -> Result<()> {
     h.coins = h.coins.checked_sub(amount).ok_or(TredioError::InsufficientTokens)?;
     let seeds: &[&[u8]] = &[b"config", &[ctx.accounts.config.bump]];
     token::mint_to(
-        CpiContext::new_with_signer(ctx.accounts.token_program.key(), MintTo { mint: ctx.accounts.mint.to_account_info(), to: ctx.accounts.wallet_tokens.to_account_info(), authority: ctx.accounts.config.to_account_info() }, &[seeds]),
+        CpiContext::new_with_signer(
+            ctx.accounts.token_program.key(),
+            MintTo {
+                mint: ctx.accounts.mint.to_account_info(),
+                to: ctx.accounts.wallet_tokens.to_account_info(),
+                authority: ctx.accounts.config.to_account_info(),
+            },
+            &[seeds],
+        ),
         amount,
     )?;
     emit!(CoinsMoved { trend_number: ctx.accounts.curve.trend_number, account: ctx.accounts.account.key(), to_wallet: true, amount });
@@ -501,7 +536,14 @@ pub fn withdraw_coins(ctx: Context<MoveCoins>, amount: u64) -> Result<()> {
 pub fn deposit_coins(ctx: Context<MoveCoins>, amount: u64) -> Result<()> {
     require!(amount > 0, TredioError::ZeroAmount);
     token::burn(
-        CpiContext::new(ctx.accounts.token_program.key(), Burn { mint: ctx.accounts.mint.to_account_info(), from: ctx.accounts.wallet_tokens.to_account_info(), authority: ctx.accounts.wallet.to_account_info() }),
+        CpiContext::new(
+            ctx.accounts.token_program.key(),
+            Burn {
+                mint: ctx.accounts.mint.to_account_info(),
+                from: ctx.accounts.wallet_tokens.to_account_info(),
+                authority: ctx.accounts.wallet.to_account_info(),
+            },
+        ),
         amount,
     )?;
     let h = &mut ctx.accounts.holding;

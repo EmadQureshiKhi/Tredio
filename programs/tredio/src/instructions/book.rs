@@ -14,7 +14,7 @@ use anchor_lang::prelude::*;
 
 use crate::error::TredioError;
 use crate::instructions::series::{init_position, Position, Series, OPEN};
-use crate::math::fair_up_usdc;
+use crate::math::{fair_up_usdc, mul_div_ceil};
 use crate::registry::{Registry, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
 
@@ -27,6 +27,9 @@ pub const LOT: u64 = 1_000;
 pub const ONE_USDC: u64 = 1_000_000;
 pub const MAX_DEVIATION: u64 = 100_000;
 pub const MAX_FILLS: u8 = 40;
+/// The smallest order that may rest on the book, by what it locks (0.10 USDC): one-lot dust cannot
+/// fill a book's places or its seats.
+pub const MIN_REST_USDC: u64 = 100_000;
 pub const BPS: u64 = 10_000;
 
 pub const SIDE_UP: u8 = 0;
@@ -94,8 +97,9 @@ pub fn cost(size: u64, tick: u16) -> Result<u64> {
     (size / LOT).checked_mul(tick as u64).ok_or_else(|| error!(TredioError::Overflow))
 }
 
+/// The taker fee on `usdc` filled, rounded up: a fee never rounds away to nothing.
 pub fn fee_on(usdc: u64, bps: u16) -> Result<u64> {
-    Ok(u64::try_from((usdc as u128).checked_mul(bps as u128).ok_or(TredioError::Overflow)? / BPS as u128).map_err(|_| TredioError::Overflow)?)
+    Ok(u64::try_from(mul_div_ceil(usdc as u128, bps as u128, BPS as u128)?).map_err(|_| TredioError::Overflow)?)
 }
 
 /// The worst tick an anchored order may fill at: a buy pays at most fair + 0.10 (rounded down to a
@@ -144,7 +148,7 @@ impl Market {
     /// Returns an order's lock to its seat: a bid's USDC, an ask's tokens.
     fn refund_to_seat(&mut self, b: usize, o: &Order) -> Result<()> {
         let s = &mut self.seats[o.seat as usize];
-        if b % 2 == 0 {
+        if b.is_multiple_of(2) {
             s.usdc = s.usdc.checked_add(cost(o.size, o.tick)?).ok_or(TredioError::Overflow)?;
         } else if b < 2 {
             s.up = s.up.checked_add(o.size).ok_or(TredioError::Overflow)?;
@@ -152,6 +156,33 @@ impl Market {
             s.down = s.down.checked_add(o.size).ok_or(TredioError::Overflow)?;
         }
         s.orders = s.orders.saturating_sub(1);
+        Ok(())
+    }
+
+    /// True when an order at `tick` is strictly better than the worst order of book `b`.
+    fn beats_worst(&self, b: usize, tick: u16) -> bool {
+        let worst = self.books[b][0].tick;
+        if b.is_multiple_of(2) {
+            tick > worst
+        } else {
+            tick < worst
+        }
+    }
+
+    /// Takes the worst order off a full book; its lock goes back to its seat.
+    fn evict_worst(&mut self, b: usize) -> Result<()> {
+        let o = self.books[b][0];
+        let owner = self.seats[o.seat as usize].owner;
+        self.refund_to_seat(b, &o)?;
+        self.remove(b, 0);
+        emit!(OrderCancelled {
+            series: self.series,
+            side: (b / 2) as u8,
+            dir: if b.is_multiple_of(2) { BUY } else { SELL },
+            seq: o.seq,
+            owner,
+            remaining: o.size
+        });
         Ok(())
     }
 
@@ -164,7 +195,7 @@ impl Market {
     fn insert(&mut self, b: usize, o: Order) -> Result<()> {
         let n = self.len[b] as usize;
         require!(n < DEPTH, TredioError::BookFull);
-        let bids = b % 2 == 0;
+        let bids = b.is_multiple_of(2);
         let mut at = n;
         while at > 0 {
             let x = &self.books[b][at - 1];
@@ -226,7 +257,9 @@ pub struct OrderCancelled {
 pub struct OrderSkipped {
     pub series: u64,
     pub owner: Pubkey,
-    /// 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed.
+    /// 1 a post-only order would cross; 2 the fill cap stopped a sweep that still crossed; 3 the
+    /// rest locks less than the minimum; 4 the book is full and the rest is no better than its
+    /// worst order; 5 every seat is taken.
     pub reason: u8,
     pub unfilled: u64,
 }
@@ -304,7 +337,7 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     require!(ctx.accounts.config.paused & pause::BOOK == 0, TredioError::Paused);
     require!(o.side <= SIDE_DOWN && o.dir <= SELL && o.tif <= IOC, TredioError::BadOrder);
     require!((MIN_TICK..=MAX_TICK).contains(&o.tick), TredioError::BadOrder);
-    require!(o.size > 0 && o.size % LOT == 0, TredioError::BadOrder);
+    require!(o.size > 0 && o.size.is_multiple_of(LOT), TredioError::BadOrder);
     require!(o.max_fills >= 1 && o.max_fills <= MAX_FILLS, TredioError::BadOrder);
     let now = Clock::get()?.unix_timestamp;
     let series = &ctx.accounts.series;
@@ -397,10 +430,28 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
 
     let left = o.size - filled;
     if left > 0 && o.tif != IOC {
-        if m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit)) {
-            // The fill cap stopped the sweep: resting now would cross the book, so the rest is dropped.
-            emit!(OrderSkipped { series: series.id, owner: account_key, reason: 2, unfilled: left });
+        let rest_book = Market::book_of(o.side, o.dir == BUY);
+        let full = m.len[rest_book] as usize == DEPTH;
+        // What fills stays filled; a rest that may not rest is dropped and said why.
+        let skip = if m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit)) {
+            // The fill cap stopped the sweep: resting now would cross the book.
+            Some(2)
+        } else if cost(left, limit)? < MIN_REST_USDC {
+            Some(3)
+        } else if full && !m.beats_worst(rest_book, limit) {
+            Some(4)
+        } else if m.seat_of(&account_key).is_none() && m.seats.iter().all(|s| s.owner != Pubkey::default()) {
+            Some(5)
         } else {
+            None
+        };
+        if let Some(reason) = skip {
+            emit!(OrderSkipped { series: series.id, owner: account_key, reason, unfilled: left });
+        } else {
+            if full {
+                // A better price takes the place of the worst order, whose lock goes back to its seat.
+                m.evict_worst(rest_book)?;
+            }
             if o.dir == BUY {
                 let lock = cost(left, limit)?;
                 a.debit(lock)?;
@@ -413,7 +464,7 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
             m.seats[seat].orders += 1;
             m.seq += 1;
             let seq = m.seq;
-            m.insert(Market::book_of(o.side, o.dir == BUY), Order { size: left, seq, tick: limit, seat: seat as u16, _pad: [0; 4] })?;
+            m.insert(rest_book, Order { size: left, seq, tick: limit, seat: seat as u16, _pad: [0; 4] })?;
             emit!(OrderPlaced { series: series.id, side: o.side, dir: o.dir, seq, owner: account_key, tick: limit, size: left });
         }
     }
@@ -559,7 +610,8 @@ mod tests {
     fn costs_and_fees() {
         assert_eq!(cost(10_000, 500).unwrap(), 5_000);
         assert_eq!(fee_on(5_000, 30).unwrap(), 15);
-        assert_eq!(fee_on(333, 30).unwrap(), 0);
+        assert_eq!(fee_on(333, 30).unwrap(), 1, "0.999 rounds up");
+        assert_eq!(fee_on(0, 30).unwrap(), 0);
     }
 
     #[test]
