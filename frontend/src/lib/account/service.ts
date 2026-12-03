@@ -513,9 +513,10 @@ export class AccountService {
     this.identity = null;
     this.ended = null;
     this.wallet = null;
-    if (w) await disconnect(w.wallet);
     await clearSession();
     await clearPrivateKeys();
+    // Last: a wallet may take its time to answer, and the session key is already gone.
+    if (w) await disconnect(w.wallet).catch(() => undefined);
   }
 }
 

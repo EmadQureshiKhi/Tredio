@@ -72,6 +72,7 @@ test("a passkey opens an account, trades from its session, revokes and renews it
 
   // A new device: sign out, forget the remembered passkey, and sign in again; the account is found from the signature.
   await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByText("Signed out", { exact: true })).toBeVisible();
   await page.evaluate(() => localStorage.removeItem("tredio.passkeys"));
   await page.goto("/");
   await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();

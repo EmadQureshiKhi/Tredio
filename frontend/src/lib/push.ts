@@ -138,11 +138,11 @@ export async function setPushTopics(topics: PushTopic[]): Promise<void> {
   }
 }
 
-/** Stops push on this device, on the backend and in the browser. */
-export async function disablePush(): Promise<void> {
+/** Stops push on this device, on the backend and in the browser; `token` is the account's API token when the app no longer holds it. */
+export async function disablePush(token?: string): Promise<void> {
   const sub = await currentSubscription();
   if (!sub) return;
-  await push.unsubscribe(sub.endpoint).catch(() => {
+  await push.unsubscribe(sub.endpoint, token).catch(() => {
     // The backend drops endpoints the push service reports gone, so a failed call here is harmless.
   });
   await sub.unsubscribe();

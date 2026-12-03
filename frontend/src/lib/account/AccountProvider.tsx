@@ -292,11 +292,10 @@ export default function AccountProvider({ children }: { children: React.ReactNod
   }, [get]);
 
   const logout = useCallback(async () => {
-    setReauth(null);
-    // Free this browser's push endpoint first, so the next account signed in here can use it.
-    await disablePush().catch(() => {});
+    // Forget everything this device holds first, so signing out holds even if the page closes the
+    // moment after the click; the network calls below only tidy up and may never finish.
     const token = tokenRef.current;
-    if (token) await auth.revoke(token).catch(() => {});
+    setReauth(null);
     forgetToken();
     tokenRef.current = null;
     setUserToken(null);
@@ -307,6 +306,9 @@ export default function AccountProvider({ children }: { children: React.ReactNod
     setPrivateIdentity(null);
     setStatus("signed-out");
     notify.success("Signed out", "Your wallet or passkey signs you back in on any device.");
+    // Free this browser's push endpoint, so the next account signed in here can use it, then end the API token.
+    await disablePush(token ?? undefined).catch(() => {});
+    if (token) await auth.revoke(token).catch(() => {});
   }, [get]);
 
   const trade = useCallback<Account["trade"]>(

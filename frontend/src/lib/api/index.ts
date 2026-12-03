@@ -452,7 +452,8 @@ export const vault = {
 export const push = {
   vapid: () => api<{ publicKey: string }>("/v1/push/vapid"),
   subscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string }; topics?: string[] }) => api<{ ok: true }>("/v1/push/subscriptions", { body: sub, auth: true }),
-  unsubscribe: (endpoint: string) => api<{ ok: true }>("/v1/push/subscriptions", { method: "DELETE", body: { endpoint }, auth: true }),
+  /** `token` names the account when the app has already let go of it (signing out). */
+  unsubscribe: (endpoint: string, token?: string) => api<{ ok: true }>("/v1/push/subscriptions", { method: "DELETE", body: { endpoint }, ...(token ? { token } : { auth: true }) }),
 };
 
 /** A key a service sends from, with its SOL, as the status page shows the fleet. */
