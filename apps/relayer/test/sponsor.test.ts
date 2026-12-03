@@ -504,6 +504,9 @@ describe("the x402 facilitator settles only Tredio's own payments", () => {
     expect(await reason({ feePayer, price: null })).toContain("must set its compute unit limit and price");
     expect(await reason({ feePayer, extra: [getSetComputeUnitPriceInstruction({ microLamports: 2n })] })).toContain("once each");
     expect(await reason({ feePayer, extra: [{ programAddress: COMPUTE_BUDGET, data: Uint8Array.from([1, 0, 0, 1, 0]) }] })).toContain("nothing else of the compute budget");
+    // The sponsor's address in any instruction (here a memo it would sign) is refused before the library sees it.
+    expect(await reason({ feePayer, extra: [{ programAddress: MEMO, accounts: [{ address: feePayer, role: AccountRole.READONLY_SIGNER }], data: new TextEncoder().encode("paid") }] })).toBe("the fee payer may not appear in the payment's instructions");
+    expect(await reason({ feePayer, extra: [{ programAddress: MEMO, data: new TextEncoder().encode("paid") }] })).toBeNull();
     const ok = (await payment({ feePayer })).paymentPayload;
     expect(paymentCost({ ...ok, x402Version: 1 }, o)).toEqual({ reason: "only x402 version 2 payments are settled here" });
     expect(paymentCost({ ...ok, payload: {} }, o)).toEqual({ reason: "the payment carries no transaction" });

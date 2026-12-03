@@ -71,7 +71,7 @@ export function allowedRequirements(r: Requirements | undefined, o: X402Options)
  * What settling a payment can cost the sponsor at most (lamports), read from the transaction the
  * library signs (`paymentPayload.payload.transaction`), or why it is refused. The transaction must
  * set its compute unit limit and price once each (and nothing else of the compute budget), within
- * `X402_MAX_COMPUTE_UNITS` and the sponsor's price cap.
+ * `X402_MAX_COMPUTE_UNITS` and the sponsor's price cap, and name the fee payer in no instruction.
  */
 export function paymentCost(paymentPayload: unknown, o: Pick<X402Options, "maxMicroLamportsPerCu">): { lamports: number } | { reason: string } {
   const p = paymentPayload as { x402Version?: unknown; payload?: { transaction?: unknown } } | null | undefined;
@@ -88,6 +88,10 @@ export function paymentCost(paymentPayload: unknown, o: Pick<X402Options, "maxMi
     return { reason: "the payment's transaction cannot be decoded" };
   }
   if (!("instructions" in message)) return { reason: "only legacy and version 0 transactions are settled here" };
+  // The fee payer (static key 0, the sponsor) pays the fee and nothing else. Named in an instruction (a
+  // memo's signer, say), its signature would stand behind that instruction too; the library refuses it
+  // only as the transfer's authority and in guard instructions, and no payment needs it anywhere.
+  if (message.instructions.some((ix) => (ix.accountIndices ?? []).includes(0))) return { reason: "the fee payer may not appear in the payment's instructions" };
   let units: number | null = null;
   let price: bigint | null = null;
   for (const ix of message.instructions) {
