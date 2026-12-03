@@ -174,7 +174,7 @@ const schema = z.object({
    * base58 secret. Without it the API issues none.
    */
   ACTIVATION_TICKET_KEY: optional(keySource),
-  /** Sign-up caps: tickets per client address per hour and per day, and for everyone per hour and per day. */
+  /** Sign-up caps: tickets per client address (an IPv6 /64) per hour and per day, three times that per IPv6 /48, and for everyone per hour and per day. */
   ACTIVATION_TICKETS_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(3),
   ACTIVATION_TICKETS_PER_IP_PER_DAY: z.coerce.number().int().positive().default(10),
   ACTIVATION_TICKETS_PER_HOUR: z.coerce.number().int().positive().default(30),

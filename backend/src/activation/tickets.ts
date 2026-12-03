@@ -47,6 +47,18 @@ export interface TicketLimits {
   perDay: number;
 }
 
+/** A wider block (an IPv6 /48) may open this many times a single network's caps. */
+export const BLOCK_FACTOR = 3;
+
+/**
+ * The wider block a client key belongs to: an IPv6 /64 key (`rateKey`'s "aaaa:bbbb:cccc:dddd::/64")
+ * to its /48 prefix "aaaa:bbbb:cccc:"; null for IPv4, where one address is already the network.
+ */
+export function blockOf(ip: string): string | null {
+  const m = ip.match(/^([0-9a-f]{4}:[0-9a-f]{4}:[0-9a-f]{4}:)[0-9a-f]{4}::\/64$/);
+  return m ? m[1]! : null;
+}
+
 export class TicketError extends Error {
   constructor(
     message: string,
@@ -160,28 +172,38 @@ export class ActivationTickets {
     return r.bits;
   }
 
-  /** Tickets issued in the last hour and day, from `ip` and from everyone. */
+  /**
+   * Tickets issued in the last hour and day: from `ip`, from its wider block (an IPv6 /64's /48,
+   * which one subscriber or one server host often holds whole), and from everyone.
+   */
   private async load(ip: string) {
-    const [n] = await this.sql<{ ipHour: number; ipDay: number; hour: number; day: number }[]>`
+    const block = blockOf(ip);
+    const [n] = await this.sql<{ ipHour: number; ipDay: number; blockHour: number; blockDay: number; hour: number; day: number }[]>`
       SELECT count(*) FILTER (WHERE ip = ${ip} AND issued_at > now() - interval '1 hour')::int AS "ipHour",
              count(*) FILTER (WHERE ip = ${ip})::int AS "ipDay",
+             count(*) FILTER (WHERE ${block}::text IS NOT NULL AND starts_with(ip, ${block}) AND issued_at > now() - interval '1 hour')::int AS "blockHour",
+             count(*) FILTER (WHERE ${block}::text IS NOT NULL AND starts_with(ip, ${block}))::int AS "blockDay",
              count(*) FILTER (WHERE issued_at > now() - interval '1 hour')::int AS "hour",
              count(*)::int AS "day"
       FROM activation_tickets WHERE issued_at > now() - interval '24 hours'`;
     return n!;
   }
 
-  private checkCaps(n: { ipHour: number; ipDay: number; hour: number; day: number }) {
+  private checkCaps(n: { ipHour: number; ipDay: number; blockHour: number; blockDay: number; hour: number; day: number }) {
     const l = this.limits;
-    if (n.ipHour >= l.perIpPerHour || n.ipDay >= l.perIpPerDay) {
+    const tooMany = n.ipHour >= l.perIpPerHour || n.ipDay >= l.perIpPerDay || n.blockHour >= BLOCK_FACTOR * l.perIpPerHour || n.blockDay >= BLOCK_FACTOR * l.perIpPerDay;
+    if (tooMany) {
       throw new TicketError("Too many new accounts from this network for now. Try again later, or sign in with a passkey you already have.", 429);
     }
     if (n.hour >= l.perHour || n.day >= l.perDay) throw new TicketError("Tredio is opening a lot of accounts right now. Try again in a little while.", 429);
   }
 
-  /** The work for a network that opened `ipHour` accounts this hour; a busy hour for everyone (half the cap) adds a doubling. */
-  private bitsFor(n: { ipHour: number; hour: number }): number {
-    return this.puzzle!.bitsFor(n.ipHour, n.hour * 2 >= this.limits.perHour);
+  /**
+   * The work for a network that opened `ipHour` accounts this hour (or its wider block, counted a
+   * third as much, whichever is more); a busy hour for everyone (half the cap) adds a doubling.
+   */
+  private bitsFor(n: { ipHour: number; blockHour: number; hour: number }): number {
+    return this.puzzle!.bitsFor(Math.max(n.ipHour, Math.floor(n.blockHour / BLOCK_FACTOR)), n.hour * 2 >= this.limits.perHour);
   }
 }
 

@@ -3,7 +3,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { approvalMessage, ownerApprovalDigest, ownerRequests, pdas, solvePuzzle, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
 import { SignupPuzzle } from "../src/activation/puzzle";
-import { ActivationTickets, TicketError } from "../src/activation/tickets";
+import { ActivationTickets, blockOf, TicketError } from "../src/activation/tickets";
 import { OwnerApprovals } from "../src/api/owner-approval";
 import type { AccountView } from "../src/api/solana-auth";
 import { verifyMessageSignature } from "../src/api/solana-auth";
@@ -107,6 +107,17 @@ describe("database-backed", () => {
     const e = await tickets.issue({ wallet: WALLET.address }, "198.51.100.1").catch((x: unknown) => x);
     expect(e).toBeInstanceOf(TicketError);
     expect((e as TicketError).status).toBe(409);
+  });
+
+  test("an IPv6 /48 opens at most three networks' worth of accounts, however many /64s it rotates through", async () => {
+    expect(blockOf("2001:0db8:0001:0002::/64")).toBe("2001:0db8:0001:");
+    expect(blockOf("203.0.113.5")).toBeNull();
+    const tickets = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, limits, () => NOW * 1000);
+    // perIpPerHour is 2, so the /48 may open 6 an hour: one from each of six /64s.
+    for (let i = 0; i < 6; i++) await tickets.issue({ wallet: key(50 + i).address }, `2001:0db8:0001:000${i}::/64`);
+    await expect(tickets.issue({ wallet: key(60).address }, "2001:0db8:0001:0009::/64")).rejects.toThrow(/Too many new accounts/);
+    // Another /48 is untouched.
+    await tickets.issue({ wallet: key(61).address }, "2001:0db8:0002:0000::/64");
   });
 
   test("with the sign-up puzzle, a new ticket needs a solved challenge for its account, sized for the caller's network", async () => {
