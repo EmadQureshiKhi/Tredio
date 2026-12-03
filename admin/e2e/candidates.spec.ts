@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { classOf } from "../src/modules/candidates/validation";
 import type { Candidate, CandidateStatus } from "../src/types/admin";
-import { AdminApi, liveIdentifiers } from "./support/backend";
+import { AdminApi, BACKEND_URL, liveIdentifiers } from "./support/backend";
 import { signInAsAdmin } from "./support/session";
 import { adminKey } from "./support/wallet";
 
@@ -12,6 +12,8 @@ import { adminKey } from "./support/wallet";
  */
 
 const api = new AdminApi(adminKey());
+/** A backend other than this machine's has a running oracle, which can list an approved candidate on chain before the test restores it. */
+const sharedBackend = !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BACKEND_URL);
 const card = (page: Page, id: number) => page.locator(`article[data-candidate-id="${id}"]`);
 const isDecision = (url: string) => /\/v1\/admin\/candidates\/\d+\/decision$/.test(url);
 
@@ -133,6 +135,7 @@ test("the review form checks fields the way the backend does and sends nothing i
 });
 
 test("approving with edits sends only the changed fields and takes the candidate out of the list", async ({ page }) => {
+  test.skip(sharedBackend, "the hosted oracle could list the test topic on the public board; run this against a local backend");
   const c = await rejectedFixture();
   const edited = {
     identifier: `topic:e2e-review-${Date.now().toString(36)}`,
