@@ -120,9 +120,9 @@ Accepted by design:
 | Rule | Result |
 | --- | --- |
 | Release builds check arithmetic overflow | `overflow-checks = true`: an overflow reverts the transaction. |
-| No `unsafe` code | 0 in 4,816 lines. |
+| No `unsafe` code | 0 in 4,982 lines. |
 | A `/// CHECK:` note on every unchecked account | 9 unchecked accounts, each explained. |
-| Every `init_if_needed` reviewed | 10 uses, each filling the account only while it is empty, listed in [scripts/security.ts](scripts/security.ts). |
+| Every `init_if_needed` reviewed | 11 uses, each filling the account only while it is empty, listed in [scripts/security.ts](scripts/security.ts). |
 | Every handler that takes a trading account and a signer authorises it | 20 handlers call `authorize()` or `is_owner()`, or carry a reviewed check (opening one's own account, owner calls, deposits). |
 | No `unwrap`, `expect` or `panic` in program code | 0: every failure returns an error. |
 
