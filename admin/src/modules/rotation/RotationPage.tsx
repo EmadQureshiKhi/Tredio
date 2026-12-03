@@ -114,9 +114,10 @@ export default function RotationPage() {
       key: "trend",
       label: "Trend",
       render: (r) => (
+        // Names and identifiers wrap rather than cut short: the board is where the admin reads them.
         <div className="min-w-0">
-          <p className="truncate font-medium text-fg">{r.displayName ?? r.base}</p>
-          <p className="truncate font-mono text-[11px] text-subtle">{r.identifier}</p>
+          <p className="font-medium text-fg [overflow-wrap:anywhere]">{r.displayName ?? r.base}</p>
+          <p className="font-mono text-[11px] text-subtle [overflow-wrap:anywhere]">{r.identifier}</p>
         </div>
       ),
       sort: (r) => (r.displayName ?? r.base).toLowerCase(),
@@ -234,7 +235,7 @@ export default function RotationPage() {
             mobile={(r) => (
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-fg">{r.displayName ?? r.base}</p>
+                  <p className="font-medium text-fg [overflow-wrap:anywhere]">{r.displayName ?? r.base}</p>
                   <p className="text-xs text-muted">
                     {r.index.toFixed(1)} of a {r.peakIndex.toFixed(1)} peak · {hours(r.ageSec)} live{r.pinned ? " · kept" : ""}
                   </p>
