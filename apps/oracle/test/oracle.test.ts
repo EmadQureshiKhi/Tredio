@@ -36,6 +36,13 @@ describe("index method", () => {
     expect(withFlow.netflowUsd).toBe(-1e9);
     expect(METHOD.elfa.weight).toBe(0.6);
   });
+
+  test("a GDELT count stays in the blend for 12 hours: it counts a day of articles", () => {
+    const hours = (h: number) => h * 3600;
+    expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(10)) }, false, NOW).sources).toEqual(["gdelt", "bluesky"]);
+    expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(13)) }, false, NOW).sources).toEqual(["bluesky"]);
+    expect(METHOD.gdelt.maxAgeSec).toBe(43_200);
+  });
 });
 
 let slots = 0;

@@ -1,5 +1,6 @@
 import type { Reading, SourceName, Trend } from "@/lib/api";
 import { compact } from "@/lib/format";
+import { SOURCE_MAX_AGE_SEC as AGE } from "@tredio/sdk/browser";
 
 /**
  * Listings: a topic that retired and came back lists again as `<base>.2` up to `<base>.9`. People
@@ -60,7 +61,7 @@ export const atCap = (index: number) => index >= INDEX_CAP;
  * How old a reading may be before the oracle leaves it out of the blend (each source's `maxAgeSec`
  * in apps/oracle/src/method.ts). The app marks such readings as stale.
  */
-export const SOURCE_MAX_AGE_SEC: Record<SourceName, number> = { elfa: 43_200, bluesky: 7_200, gdelt: 7_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 };
+export const SOURCE_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = AGE;
 
 /** True when a reading is past its source's window, so the oracle no longer counts it. */
 export const staleReading = (source: SourceName, reading: Pick<Reading, "observedAt"> | null, nowSec: number) =>

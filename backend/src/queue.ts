@@ -1,3 +1,4 @@
+import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
 import { CRYPTO } from "./identifiers";
 import type { Candidate, Reading, SourceName } from "./store";
 
@@ -8,15 +9,8 @@ import type { Candidate, Reading, SourceName } from "./store";
  * confirmed, would be turned down and only cost a run its turn.
  */
 
-/** The oracle's `sources.<name>.maxAgeSec`; keep the two equal. */
-export const READING_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = {
-  elfa: 43_200,
-  gdelt: 7_200,
-  nansen: 43_200,
-  wikipedia: 172_800,
-  bluesky: 7_200,
-  hn: 10_800,
-};
+/** The oracle's `maxAgeSec` per source, from the table the oracle and its signers use. */
+export const READING_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = SOURCE_MAX_AGE_SEC;
 
 /**
  * Sources that measure attention on their own. Smart money only shapes an index alongside them,

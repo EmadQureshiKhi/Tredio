@@ -1,3 +1,4 @@
+import { SOURCE_MAX_AGE_SEC as AGE } from "@tredio/sdk";
 import { boostedPoints, type Component, normalizeCount, normalizeFlow, phasedWeight, seasonalFactor } from "./index-method";
 
 /**
@@ -27,12 +28,12 @@ export interface Method {
 }
 
 export const METHOD: Method = {
-  elfa: { weight: 0.6, clip: 10_000, saturation: 5_000, maxAgeSec: 43_200 },
-  bluesky: { weight: 0.35, clip: 10_000, saturation: 1_000, maxAgeSec: 7_200 },
-  gdelt: { weight: 0.3, clip: 20_000, saturation: 3_000, maxAgeSec: 7_200 },
-  wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: 172_800 },
-  hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: 10_800 },
-  nansen: { weight: 0.2, scaleUsd: 500_000, maxAgeSec: 43_200, minConfirmNetflowUsd: 100_000 },
+  elfa: { weight: 0.6, clip: 10_000, saturation: 5_000, maxAgeSec: AGE.elfa },
+  bluesky: { weight: 0.35, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
+  gdelt: { weight: 0.3, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
+  wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: AGE.wikipedia },
+  hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: AGE.hn },
+  nansen: { weight: 0.2, scaleUsd: 500_000, maxAgeSec: AGE.nansen, minConfirmNetflowUsd: 100_000 },
 };
 
 export type SourceName = "elfa" | "bluesky" | "gdelt" | "wikipedia" | "hn" | "nansen";

@@ -41,10 +41,13 @@ If no component answered, the trend is not reported this run.
 | - | - | - | - | - |
 | Elfa | 0.6 | 10,000 | 5,000 | 43,200 |
 | Bluesky | 0.35 | 10,000 | 1,000 | 7,200 |
-| GDELT | 0.3 | 20,000 | 3,000 | 7,200 |
+| GDELT | 0.3 | 20,000 | 3,000 | 43,200 |
 | Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 |
 | Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 |
 | Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 |
+
+`maxAgeSec` comes from one table in the SDK (`SOURCE_MAX_AGE_SEC`), which the oracle, every signer, the backend's queue and the app all read.
+GDELT counts a full day of articles, so a 12-hour-old count still describes the day, and its API often refuses shared server addresses; a shorter window made each rare reading pull an index down for two hours and then drop out again.
 
 Hacker News is a boost: most topics never reach it, and a zero there says nothing about attention elsewhere.
 It enters the weighted mean only when its component is above the index without it, so it lifts a tech topic and never drags down the rest.
