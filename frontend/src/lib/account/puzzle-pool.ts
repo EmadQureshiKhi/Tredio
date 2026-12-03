@@ -1,13 +1,16 @@
+import { puzzleWorkerSource } from "@tredio/sdk/puzzle";
+
 /**
- * The sign-up puzzle's Web Workers (puzzle.worker.ts): `size` of them, each taking the next
- * sub-puzzle as it finishes one, until every sub-puzzle has a nonce. Kept apart from puzzle.ts and
- * loaded only where workers exist, since `new URL(..., import.meta.url)` is for the app's bundler.
+ * The sign-up puzzle's Web Workers: `size` of them, each taking the next sub-puzzle as it finishes
+ * one, until every sub-puzzle has a nonce. Each runs the SDK's self-contained solver from a blob
+ * URL, so no bundler has to understand a worker entry point.
  */
 export async function solveWithWorkers(
   job: { salt: Uint8Array; account: Uint8Array; bits: number; count: number; size: number; signal?: AbortSignal },
   done: (index: number, nonce: number | null) => void,
 ): Promise<void> {
-  const workers = Array.from({ length: job.size }, () => new Worker(new URL("./puzzle.worker.ts", import.meta.url), { type: "module" }));
+  const url = URL.createObjectURL(new Blob([puzzleWorkerSource()], { type: "text/javascript" }));
+  const workers = Array.from({ length: job.size }, () => new Worker(url));
   try {
     await new Promise<void>((resolve, reject) => {
       let next = 0;
@@ -33,5 +36,6 @@ export async function solveWithWorkers(
     });
   } finally {
     for (const w of workers) w.terminate();
+    URL.revokeObjectURL(url);
   }
 }

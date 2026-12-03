@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { checkPuzzle, PuzzleHasher, puzzleMessage, solvePuzzle, zeroBits } from "../src/puzzle";
+import { checkPuzzle, PuzzleHasher, puzzleMessage, puzzleWorkerSource, solvePuzzle, zeroBits } from "../src/puzzle";
 
 const bytes = (n: number, seed: number) => Uint8Array.from({ length: n }, (_, i) => (i * 131 + seed * 17 + 7) & 0xff);
 
@@ -48,5 +48,17 @@ describe("sign-up puzzle", () => {
     const b = h.solve(12, 1, 2);
     expect(Math.min(a!, b!)).toBe(first);
     expect(h.solve(32, 0, 1, 1000)).toBeNull();
+  });
+});
+
+describe("the puzzle's worker source", () => {
+  test("runs on its own (it refers to nothing outside itself) and answers like the solver here", () => {
+    const sent: Array<{ index: number; nonce: number | null }> = [];
+    const self: { onmessage?: (e: { data: unknown }) => void; postMessage: (m: { index: number; nonce: number | null }) => void } = { postMessage: (m) => sent.push(m) };
+    new Function("self", puzzleWorkerSource())(self);
+    const salt = bytes(16, 8);
+    const account = bytes(32, 9);
+    self.onmessage!({ data: { salt, account, index: 3, bits: 11 } });
+    expect(sent).toEqual([{ index: 3, nonce: new PuzzleHasher(salt, account, 3).solve(11) }]);
   });
 });
