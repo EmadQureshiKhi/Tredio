@@ -4,6 +4,10 @@
 // of its signer set signed the exact bytes.
 //   SIGNER_KEYPAIR=<path> SIGNER_TOKEN=<token> bun src/signer-server.ts
 //
+// Requests are authorized by the coordinator's signature over the exact body (COORDINATOR_KEY, its
+// public key): a signer then holds nothing that would open another host, so reading one host's settings
+// gives nobody a way to ask the others. SIGNER_TOKEN alone is for a local stack without that key.
+//
 // The enclave signer runs the same code in Confidential Space (deploy/enclave), where everything in
 // its environment is published in its attestation, so it holds no secret at all:
 // - SIGNER_KEY=generate makes a key in memory at start; it never touches a disk or leaves the enclave.
@@ -37,16 +41,19 @@ const key = signerKey();
 const me = { address: key.address };
 const seed = key.seed;
 
-// Who may ask for a signature: the shared token, the coordinator's signature, or both.
-const token = env.SIGNER_TOKEN ?? "";
+// Who may ask for a signature: the coordinator's signature when COORDINATOR_KEY is set (the token is
+// then not enough), else the shared token (a local stack).
 const coordinatorKey = env.COORDINATOR_KEY ? Uint8Array.from(getAddressEncoder().encode(env.COORDINATOR_KEY as Address)) : null;
-if (token.length < 16 && !coordinatorKey) throw new Error("set SIGNER_TOKEN (16 characters or more) or COORDINATOR_KEY");
-if (token && token.length < 16) throw new Error("SIGNER_TOKEN must be at least 16 characters");
+const token = coordinatorKey ? "" : (env.SIGNER_TOKEN ?? "");
+if (!coordinatorKey && token.length < 16) throw new Error("set COORDINATOR_KEY (the coordinator's public key), or SIGNER_TOKEN of 16 characters or more for a local stack");
+/** A proposal is at most 24 updates with their readings: well under this. */
+const MAX_BODY_BYTES = 512 * 1024;
 
 const attestation = env.ATTESTATION === "confidential-space" ? "confidential-space" : null;
-const deployment = JSON.parse(readFileSync(env.DEPLOYMENT_FILE ?? new URL("../../../deployments/devnet.json", import.meta.url).pathname, "utf8"));
+const cluster = (env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
+const deployment = JSON.parse(readFileSync(env.DEPLOYMENT_FILE ?? new URL(`../../../deployments/${cluster}.json`, import.meta.url).pathname, "utf8"));
 const registry = deployment.accounts.registry as Address;
-const rpc = createRpc({ cluster: (env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet", heliusKeys: keysFrom(env.HELIUS_API_KEYS), extraUrls: keysFrom(env.RPC_URLS) });
+const rpc = createRpc({ cluster, heliusKeys: keysFrom(env.HELIUS_API_KEYS), extraUrls: keysFrom(env.RPC_URLS) });
 const ids = new Identifiers(rpc);
 const maxSkewSec = Number(env.MAX_SKEW_SEC ?? 120);
 const log = (fields: Record<string, unknown>, msg: string) => console.log(JSON.stringify({ service: "signer", msg, ...fields }));
@@ -59,18 +66,23 @@ export async function decideOn(p: Proposal, now = Math.floor(Date.now() / 1000))
   const c: CheckContext = { registry, chain, now, method: METHOD, maxSkewSec, minConfirmNetflowUsd: METHOD.nansen.minConfirmNetflowUsd };
   const reason = p.kind === "report" ? checkReport(p, c) : p.kind === "listing" ? checkListing(p, c) : "unknown proposal";
   if (reason) return reason;
-  for (const readings of p.kind === "report" ? p.items.map((i) => i.readings) : [p.readings]) {
-    const s = await spotCheck(readings, fetch);
-    for (const x of s.checks) x.found === null ? stats.spotSkipped++ : stats.spotChecks++;
-    if (s.reason) return s.reason;
-  }
-  return null;
+  // Every item's spot check at once, each bounded by its own timeout, so a slow Wikimedia costs
+  // seconds, not seconds per item.
+  const results = await Promise.all((p.kind === "report" ? p.items.map((i) => i.readings) : [p.readings]).map((readings) => spotCheck(readings, fetch)));
+  for (const s of results) for (const x of s.checks) x.found === null ? stats.spotSkipped++ : stats.spotChecks++;
+  return results.find((s) => s.reason)?.reason ?? null;
 }
 
-/** Whether a request comes from the coordinator: its shared token, or its signature over the exact body. */
+/** What can be told before reading the body: the token, or a coordinator signature header with a fresh timestamp. */
+export function plausible(headers: (name: string) => string | undefined, now = Math.floor(Date.now() / 1000)): boolean {
+  if (!coordinatorKey) return headers("authorization") === `Bearer ${token}`;
+  const ts = Number(headers(COORDINATOR_HEADERS.timestamp));
+  return Boolean(headers(COORDINATOR_HEADERS.signature)) && Number.isFinite(ts) && Math.abs(now - ts) <= COORDINATOR_SKEW_SEC;
+}
+
+/** Whether a request comes from the coordinator: its signature over the exact body (or, without a coordinator key, the token). */
 export function authorized(headers: (name: string) => string | undefined, body: string, now = Math.floor(Date.now() / 1000)): boolean {
-  if (token && headers("authorization") === `Bearer ${token}`) return true;
-  if (!coordinatorKey) return false;
+  if (!coordinatorKey) return Boolean(token) && headers("authorization") === `Bearer ${token}`;
   const sig = headers(COORDINATOR_HEADERS.signature);
   const ts = Number(headers(COORDINATOR_HEADERS.timestamp));
   if (!sig || !Number.isFinite(ts) || Math.abs(now - ts) > COORDINATOR_SKEW_SEC) return false;
@@ -96,7 +108,7 @@ async function attest(nonce: string): Promise<string> {
 
 const app = new Hono();
 app.get("/live", (c) => c.json({ live: true }));
-app.get("/health", (c) => c.json({ ok: true, service: "signer", address: me.address, key: key.source, attestation, coordinatorKey: env.COORDINATOR_KEY ?? null, startedAt: STARTED_AT, ...stats }));
+app.get("/health", (c) => c.json({ ok: true, service: "signer", address: me.address, key: key.source, attestation, coordinatorKey: env.COORDINATOR_KEY ?? null, auth: coordinatorKey ? "coordinator signature" : "token", startedAt: STARTED_AT, ...stats }));
 app.get("/attestation", async (c) => {
   c.header("access-control-allow-origin", "*");
   if (!attestation) return c.json({ reason: "this signer runs outside an enclave" }, 404);
@@ -115,7 +127,11 @@ app.get("/attestation", async (c) => {
   }
 });
 app.post("/v1/sign", async (c) => {
+  // Refused before the body is read when the headers already fail, and the body is capped.
+  if (!plausible((n) => c.req.header(n))) return c.json({ reason: "unauthorized" }, 401);
+  if (Number(c.req.header("content-length") ?? 0) > MAX_BODY_BYTES) return c.json({ reason: "too large" }, 413);
   const body = await c.req.text();
+  if (body.length > MAX_BODY_BYTES) return c.json({ reason: "too large" }, 413);
   if (!authorized((n) => c.req.header(n), body)) return c.json({ reason: "unauthorized" }, 401);
   let p: Proposal | null = null;
   try {
@@ -139,6 +155,6 @@ app.post("/v1/sign", async (c) => {
 });
 
 if (import.meta.main) {
-  const server = Bun.serve({ port, fetch: app.fetch });
+  const server = Bun.serve({ port, fetch: app.fetch, maxRequestBodySize: MAX_BODY_BYTES });
   log({ port: server.port, address: me.address, key: key.source, attestation, coordinator: env.COORDINATOR_KEY ?? null }, "signer listening");
 }

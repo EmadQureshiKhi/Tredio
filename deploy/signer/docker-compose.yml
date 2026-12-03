@@ -1,9 +1,9 @@
 # One oracle signer, on a host of its own: the signer and Caddy for TLS. Each of the five signers
 # runs this on a separate machine, with its own key; the coordinator (the oracle service) asks them
-# over HTTPS with SIGNER_TOKEN, and each recomputes every index from the readings itself before it
-# signs, reading the chain on its own.
+# over HTTPS, signing each request with its key, and each recomputes every index from the readings
+# itself before it signs, reading the chain on its own.
 # Run from this folder: SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
-# env/signer.env holds SIGNER_TOKEN, SOLANA_CLUSTER and the RPC keys (see apps/oracle/.env.example);
+# env/signer.env holds COORDINATOR_KEY, SOLANA_CLUSTER and the RPC keys (see apps/oracle/.env.example);
 # keys/oracle-signer.json is this signer's keypair. Both are gitignored.
 name: tredio-signer
 

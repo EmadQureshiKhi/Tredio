@@ -30,7 +30,8 @@ export interface LiveTrend extends Trend {
 }
 
 export interface RegistryView {
-  params: { stalenessLimit: number; staleRetireWindow: number; retireWindow: number; settlementTolerance: number };
+  /** The program's parameters; `maxFutureSkew` and `maxReportAge` bound a report's observation time against the chain's clock. */
+  params: { stalenessLimit: number; staleRetireWindow: number; retireWindow: number; settlementTolerance: number; maxFutureSkew: number; maxReportAge: number };
   lastRunId: bigint;
   nextNumber: number;
   signers: string[];
@@ -49,14 +50,28 @@ export class Identifiers {
   async get(number: number): Promise<string> {
     const hit = this.byNumber.get(number);
     if (hit) return hit;
-    const t = await tredio.fetchTrend(this.rpc, await pdas.trend(number));
+    const t = await tredio.fetchTrend(this.rpc, await pdas.trend(number), { commitment: "confirmed" });
     this.byNumber.set(number, t.data.identifier);
     return t.data.identifier;
   }
+  /** Reads the identifiers of `numbers` not known yet, 100 to a request, so a cold start costs a few requests, not one per trend. */
+  async prefetch(numbers: readonly number[]): Promise<void> {
+    const missing = [...new Set(numbers)].filter((n) => !this.byNumber.has(n));
+    for (let i = 0; i < missing.length; i += 100) {
+      const chunk = missing.slice(i, i + 100);
+      const accounts = await tredio.fetchAllTrend(this.rpc, await Promise.all(chunk.map((n) => pdas.trend(n))), { commitment: "confirmed" });
+      accounts.forEach((a, k) => this.byNumber.set(chunk[k]!, a.data.identifier));
+    }
+  }
 }
 
+/**
+ * Reads the registry at `confirmed`, so a listing or report that just landed counts at once (a
+ * second listing in the same run needs the next number the first one took).
+ */
 export async function readRegistry(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: Identifiers, now: number): Promise<RegistryView> {
-  const r = (await tredio.fetchRegistry(rpc, registry)).data;
+  const r = (await tredio.fetchRegistry(rpc, registry, { commitment: "confirmed" })).data;
+  await ids.prefetch(r.slots.filter((s) => STATUS[s.status]).map((s) => s.number));
   const trends: LiveTrend[] = [];
   const freeSlots: number[] = [];
   for (let slot = 0; slot < r.slots.length; slot++) {
@@ -79,5 +94,14 @@ export async function readRegistry(rpc: Rpc<SolanaRpcApi>, registry: Address, id
     });
   }
   const p = r.params;
-  return { params: { stalenessLimit: Number(p.stalenessLimit), staleRetireWindow: Number(p.staleRetireWindow), retireWindow: Number(p.retireWindow), settlementTolerance: Number(p.settlementTolerance) }, raw: r, lastRunId: r.lastRunId, nextNumber: r.nextNumber, signers: r.signers.slice(0, r.signerCount), threshold: r.threshold, trends, freeSlots };
+  return {
+    params: {
+      stalenessLimit: Number(p.stalenessLimit),
+      staleRetireWindow: Number(p.staleRetireWindow),
+      retireWindow: Number(p.retireWindow),
+      settlementTolerance: Number(p.settlementTolerance),
+      maxFutureSkew: Number(p.maxFutureSkew),
+      maxReportAge: Number(p.maxReportAge),
+    },
+    raw: r, lastRunId: r.lastRunId, nextNumber: r.nextNumber, signers: r.signers.slice(0, r.signerCount), threshold: r.threshold, trends, freeSlots };
 }

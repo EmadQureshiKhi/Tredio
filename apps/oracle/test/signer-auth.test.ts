@@ -3,9 +3,10 @@ import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { COORDINATOR_HEADERS, coordinatorMessage } from "@tredio/sdk";
 
-// The signer server as the enclave runs it: a key made in memory, no shared token, and the
-// coordinator's public key as the only way in.
+// The signer server as the enclave and the hosts run it: a key made in memory, and the coordinator's
+// public key as the only way in (a token set beside it opens nothing).
 const coordinatorSeed = ed25519.utils.randomSecretKey();
+const TOKEN = "a-shared-token-long-enough-to-pass";
 const port = 4690 + Math.floor(Math.random() * 100);
 let proc: ReturnType<typeof Bun.spawn>;
 let coordinator: Awaited<ReturnType<typeof createKeyPairSignerFromPrivateKeyBytes>>;
@@ -14,7 +15,7 @@ beforeAll(async () => {
   coordinator = await createKeyPairSignerFromPrivateKeyBytes(coordinatorSeed);
   proc = Bun.spawn(["bun", "src/signer-server.ts"], {
     cwd: `${import.meta.dir}/..`,
-    env: { ...process.env, PORT: String(port), SIGNER_KEY: "generate", COORDINATOR_KEY: coordinator.address, SIGNER_TOKEN: "", SIGNER_KEYPAIR: "", RPC_URLS: "http://127.0.0.1:9" },
+    env: { ...process.env, PORT: String(port), SIGNER_KEY: "generate", COORDINATOR_KEY: coordinator.address, SIGNER_TOKEN: TOKEN, SIGNER_KEYPAIR: "", RPC_URLS: "http://127.0.0.1:9" },
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -45,6 +46,21 @@ describe("a signer that answers only to the coordinator's key", () => {
     expect((await post(body, { [COORDINATOR_HEADERS.signature]: sign(body, now, ed25519.utils.randomSecretKey()), [COORDINATOR_HEADERS.timestamp]: String(now) })).status).toBe(401);
     expect((await post(body, { [COORDINATOR_HEADERS.signature]: sign(body, now - 600), [COORDINATOR_HEADERS.timestamp]: String(now - 600) })).status).toBe(401);
     expect((await post(`${body} `, { [COORDINATOR_HEADERS.signature]: sign(body, now), [COORDINATOR_HEADERS.timestamp]: String(now) })).status).toBe(401);
+  });
+
+  test("the shared token alone opens nothing while a coordinator key is set", async () => {
+    const body = JSON.stringify({ kind: "report" });
+    expect((await post(body, { authorization: `Bearer ${TOKEN}` })).status).toBe(401);
+    const h = (await (await fetch(`http://127.0.0.1:${port}/health`)).json()) as { auth: string };
+    expect(h.auth).toBe("coordinator signature");
+  });
+
+  test("a body past 512 KB is refused, signed or not", async () => {
+    const body = JSON.stringify({ kind: "report", pad: "x".repeat(600 * 1024) });
+    const now = Math.floor(Date.now() / 1000);
+    const res = await post(body, { [COORDINATOR_HEADERS.signature]: sign(body, now), [COORDINATOR_HEADERS.timestamp]: String(now) });
+    expect([413, 400]).toContain(res.status);
+    expect(res.status).not.toBe(200);
   });
 
   test("the coordinator's signed request gets past the door (and only then is the proposal checked)", async () => {

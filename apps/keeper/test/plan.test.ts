@@ -37,7 +37,7 @@ function slot(number: number, over: Partial<tredio.Slot> = {}): tredio.Slot {
 function snap(over: Partial<Snapshot> = {}, slots: tredio.Slot[] = [slot(1)]): Snapshot {
   const trends = slots.map((s, i) => ({ slot: i, number: s.number, id: `trend-${s.number}`, status: (["", "active", "cooling", "retired"] as const)[s.status] as "active", index: Number(s.index), updated_at: Number(s.updatedAt), status_since: Number(s.statusSince) }));
   const registry: RegistryView = {
-    params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900 },
+    params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900, maxFutureSkew: 60, maxReportAge: 600 },
     raw: { slots } as unknown as tredio.Registry,
     lastRunId: 5n,
     nextNumber: slots.length + 1,

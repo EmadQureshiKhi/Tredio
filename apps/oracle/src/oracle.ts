@@ -11,8 +11,25 @@ import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } f
 import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
 import { assetClassCode, type NewTrend, type Update } from "./types";
 
-/** Updates per report: what fits a 1,232-byte transaction with the signatures of a 4-of-6 threshold (33 fit with five). */
-export const UPDATES_PER_REPORT = 24;
+/**
+ * Updates per report: what fits a 1,232-byte transaction with a threshold of signatures. Measured:
+ * 24 updates with 4 signatures make 1,190 bytes, each update adds 13 and each signature 110, so 4
+ * signatures take 24 (two to spare), 5 take 16 and 6 take 8.
+ */
+export function updatesPerReport(threshold: number): number {
+  return Math.max(1, Math.min(24, Math.floor((354 - 110 * (threshold - 4)) / 13) - 2));
+}
+export const UPDATES_PER_REPORT = updatesPerReport(4);
+
+/** The item positions signers' refusals name ("update 3: ...", "item 0 does not match ..."). */
+export function refusedItemsOf(reasons: readonly string[]): Set<number> {
+  const out = new Set<number>();
+  for (const r of reasons) {
+    const m = /^(?:update|item) (\d+)\b/.exec(r);
+    if (m) out.add(Number(m[1]));
+  }
+  return out;
+}
 /** The program reads "no surfacer" as the all-zero address. */
 export const NO_SURFACER = "11111111111111111111111111111111" as Address;
 
@@ -50,6 +67,10 @@ export class Oracle {
   private turn = 0;
   /** Each signer's last answer, for /health. */
   signerState = new Map<string, { ok: boolean; reason: string | null; at: number }>();
+  /** The chain's threshold and live trends at the last run, and when a report or listing last landed, for /health. */
+  threshold: number | null = null;
+  liveTrends = 0;
+  lastLandedAt: number | null = null;
 
   constructor(
     private readonly rpc: Rpc<SolanaRpcApi>,
@@ -69,6 +90,11 @@ export class Oracle {
 
   /** Asks every signer; keeps answers whose signature verifies against a key of the registry's set. */
   async collect(proposal: Proposal, bytes: Uint8Array, signers: string[]): Promise<SignerSignature[]> {
+    return (await this.ask(proposal, bytes, signers)).sigs;
+  }
+
+  /** The signatures, and the item positions any refusal named ("update 3: ..."), to drop and ask again. */
+  private async ask(proposal: Proposal, bytes: Uint8Array, signers: string[]): Promise<{ sigs: SignerSignature[]; refusedItems: Set<number> }> {
     const trusted = new Set(signers);
     const enc = getAddressEncoder();
     // The shared token for the signers that hold it, and the submitter's signature over the exact body
@@ -106,14 +132,15 @@ export class Oracle {
       seen.add(k);
       out.push(a.sig);
     }
-    return out;
+    return { sigs: out, refusedItems: refusedItemsOf(refused.map((a) => a.reason)) };
   }
 
-  private async submit(name: string, proposal: Proposal, bytes: Uint8Array, signers: string[], threshold: number, build: () => Promise<Ix>): Promise<string | null> {
-    const sigs = await this.collect(proposal, bytes, signers);
+  /** Submits once a threshold signed; otherwise null, with the items signers named in refusing. */
+  private async submit(name: string, proposal: Proposal, bytes: Uint8Array, signers: string[], threshold: number, build: () => Promise<Ix>): Promise<{ tx: string | null; refusedItems: Set<number> }> {
+    const { sigs, refusedItems } = await this.ask(proposal, bytes, signers);
     if (sigs.length < threshold) {
-      this.log({ name, signatures: sigs.length, threshold }, "below the threshold: not submitted");
-      return null;
+      this.log({ name, signatures: sigs.length, threshold, refusedItems: [...refusedItems] }, "below the threshold: not submitted");
+      return { tx: null, refusedItems };
     }
     // The sender puts two compute-budget instructions first, so the signatures are instruction 2
     // and the signed instruction is 3.
@@ -121,8 +148,15 @@ export class Oracle {
     // with each submission, so the public audit sees every signer's key in use, not the first few.
     const start = this.turn++ % sigs.length;
     const picked = [...sigs.slice(start), ...sigs.slice(0, start)].slice(0, threshold);
-    const sent = await send(this.rpc, this.submitter, [thresholdSignaturesInstruction(picked, 3, bytes.length), await build()], { computeUnits: 250_000 });
-    return sent.signature;
+    // A send that fails (a blockhash that expired, an RPC error) costs this submission, not the run.
+    try {
+      const sent = await send(this.rpc, this.submitter, [thresholdSignaturesInstruction(picked, 3, bytes.length), await build()], { computeUnits: 250_000 });
+      return { tx: sent.signature, refusedItems: new Set() };
+    } catch (e) {
+      this.lastError = (e as Error).message.slice(0, 300);
+      this.log({ name, err: this.lastError }, "submission failed");
+      return { tx: null, refusedItems: new Set() };
+    }
   }
 
   async run(nowSec = Math.floor(Date.now() / 1000)): Promise<RunResult> {
@@ -134,6 +168,8 @@ export class Oracle {
         return { candidates: [], rotating: [] as string[] };
       }),
     ]);
+    this.threshold = chain.threshold;
+    this.liveTrends = chain.trends.filter((t) => t.status !== "retired").length;
     const rotating = new Set(queue.rotating);
     // Perp requests fill only at the next report and expire before a steady trend's heartbeat: a
     // trend with one waiting is due now, as one with a series waiting on its settlement is.
@@ -182,16 +218,25 @@ export class Oracle {
 
     const result: RunResult = { runId: null, sampled: sample.trends.length + listings.length, created: [], updated: 0, txs: [] };
     let runId = chain.lastRunId + 1n > BigInt(observedAt) ? chain.lastRunId + 1n : BigInt(observedAt);
-    for (let i = 0; i < decided.updates.length; i += UPDATES_PER_REPORT) {
-      const batch: Update[] = decided.updates.slice(i, i + UPDATES_PER_REPORT);
-      const bytes = reportBytes(this.registry, runId, BigInt(observedAt), batch.map((u) => ({ slot: u.slot, number: u.number, index: BigInt(u.index) })));
-      const proposal: ReportProposal = { kind: "report", bytes: Buffer.from(bytes).toString("base64"), items: batch.map((u) => ({ slot: u.slot, number: u.number, id: u.id, readings: readingsOf(u.id) })) };
-      const tx = await this.submit("report", proposal, bytes, chain.signers, chain.threshold, () => tredio.getSubmitReportInstructionAsync({ registry: this.registry, report: bytes }));
-      if (tx) {
-        result.txs.push(tx);
-        result.updated += batch.length;
-        result.runId = runId.toString();
-        runId += 1n;
+    const perReport = updatesPerReport(chain.threshold);
+    for (let i = 0; i < decided.updates.length; i += perReport) {
+      let batch: Update[] = decided.updates.slice(i, i + perReport);
+      // A signer refuses a whole batch for one item it computes differently; drop the items a
+      // refusal names and ask once more, so one trend never holds back the rest.
+      for (let attempt = 0; attempt < 2 && batch.length > 0; attempt++) {
+        const bytes = reportBytes(this.registry, runId, BigInt(observedAt), batch.map((u) => ({ slot: u.slot, number: u.number, index: BigInt(u.index) })));
+        const proposal: ReportProposal = { kind: "report", bytes: Buffer.from(bytes).toString("base64"), items: batch.map((u) => ({ slot: u.slot, number: u.number, id: u.id, readings: readingsOf(u.id) })) };
+        const { tx, refusedItems } = await this.submit("report", proposal, bytes, chain.signers, chain.threshold, () => tredio.getSubmitReportInstructionAsync({ registry: this.registry, report: bytes }));
+        if (tx) {
+          result.txs.push(tx);
+          result.updated += batch.length;
+          result.runId = runId.toString();
+          runId += 1n;
+          break;
+        }
+        if (refusedItems.size === 0) break;
+        this.log({ dropped: batch.filter((_, k) => refusedItems.has(k)).map((u) => u.id) }, "dropping refused items and asking again");
+        batch = batch.filter((_, k) => !refusedItems.has(k));
       }
     }
     let number = chain.nextNumber;
@@ -200,7 +245,7 @@ export class Oracle {
       const slot = slots.shift();
       if (slot === undefined) break;
       const pinned = candidates.find((c) => c.identifier === baseOf(n.identifier))?.pinned === true;
-      const tx = await this.list(n, slot, number, observedAt, chain.signers, chain.threshold, readingsOf(n.identifier), pinned);
+      const { tx } = await this.list(n, slot, number, observedAt, chain.signers, chain.threshold, readingsOf(n.identifier), pinned);
       if (tx) {
         result.txs.push(tx);
         result.created.push(n.identifier);
@@ -212,13 +257,14 @@ export class Oracle {
     if (result.txs.length === 0) result.skipped = decided.updates.length + decided.new_trends.length === 0 ? "nothing to report" : "signers below the threshold";
     this.lastRun = { ...result, at: nowSec };
     if (result.txs.length) {
+      this.lastLandedAt = nowSec;
       this.lastError = null;
       this.log({ runId: result.runId, created: result.created, updated: result.updated, txs: result.txs }, "report submitted");
     }
     return result;
   }
 
-  private async list(n: NewTrend, slot: number, number: number, observedAt: number, signers: string[], threshold: number, readings: Readings, pinned: boolean): Promise<string | null> {
+  private async list(n: NewTrend, slot: number, number: number, observedAt: number, signers: string[], threshold: number, readings: Readings, pinned: boolean): Promise<{ tx: string | null }> {
     const hex = (h: string | null) => (h ? Uint8Array.from(Buffer.from(h, "hex")) : new Uint8Array(32));
     const bytes = listingBytes(this.registry, {
       slot,

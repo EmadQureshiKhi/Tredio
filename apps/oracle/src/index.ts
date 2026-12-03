@@ -48,6 +48,8 @@ void (async () => {
   }
 })();
 
+/** Past this with live trends and nothing landed, the oracle is not ready: the registry's staleness limit (900 s). */
+const STALE_ALERT_SEC = 900;
 const app = new Hono();
 app.get("/live", (c) => c.json({ live: true }));
 app.get("/health", async (c) => {
@@ -60,8 +62,15 @@ app.get("/health", async (c) => {
   const answering = signers.filter((s) => s.ok).length;
   const alerts: Record<string, string> = {};
   if (!funded) alerts.balance = `submitter below ${cfg.MIN_BALANCE_SOL} SOL`;
-  if (signers.length && answering < 3) alerts.signers = `${answering} of ${signers.length} signers signed the last proposal`;
-  const ok = funded && recent;
+  // The chain's threshold, not a fixed number: below it nothing lands.
+  const threshold = oracle.threshold ?? 0;
+  if (signers.length && answering < threshold) alerts.signers = `${answering} of ${signers.length} signers signed the last proposal; a report needs ${threshold}`;
+  // Live trends get a report at least every heartbeat, so a long silence means reports stopped landing.
+  const nowSec = Date.now() / 1000;
+  const silentFor = oracle.lastLandedAt === null ? nowSec - STARTED_AT : nowSec - oracle.lastLandedAt;
+  const silent = oracle.liveTrends > 0 && silentFor > STALE_ALERT_SEC;
+  if (silent) alerts.reports = `no report has landed for ${Math.round(silentFor / 60)} minutes`;
+  const ok = funded && recent && !silent;
   return c.json(
     {
       ok,
@@ -73,6 +82,7 @@ app.get("/health", async (c) => {
       alerts,
       lastError: oracle.lastError,
       lastWorkAt: r?.at ?? null,
+      lastLandedAt: oracle.lastLandedAt,
       lastRun: r,
     },
     ok ? 200 : 503,

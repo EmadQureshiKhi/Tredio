@@ -6,6 +6,7 @@ import { boostedPoints, normalizeCount, toIndexUnits } from "../src/index-method
 import { METHOD, measure } from "../src/method";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
 import { type CheckContext, checkListing, checkReport, parseReport, spotCheck } from "../src/proposal";
+import { refusedItemsOf, updatesPerReport } from "../src/oracle";
 import type { Status } from "../src/types";
 
 const NOW = 1_793_900_000;
@@ -131,7 +132,7 @@ describe("planning a run", () => {
 
 const REGISTRY = address("DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc");
 const chain = (over: Partial<RegistryView> = {}): RegistryView => ({
-  params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900 },
+  params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900, maxFutureSkew: 60, maxReportAge: 600 },
   raw: {} as RegistryView["raw"],
   lastRunId: 10n,
   nextNumber: 3,
@@ -165,6 +166,17 @@ describe("a signer's checks", () => {
     expect(checkReport(report(good), ctx({ registry: address("11111111111111111111111111111111") }))).toBe("another registry");
   });
 
+  test("refuses a run id far ahead (the registry would keep it for good), an empty report, and a time the program would refuse", () => {
+    expect(checkReport(report(good, { runId: BigInt(NOW) + 64n }), ctx())).toBeNull();
+    expect(checkReport(report(good, { runId: BigInt(NOW) + 65n }), ctx())).toContain("too far ahead");
+    expect(checkReport(report(good, { runId: 2n ** 64n - 1n }), ctx())).toContain("too far ahead");
+    const empty = { kind: "report" as const, bytes: Buffer.from(reportBytes(REGISTRY, 11n, BigInt(NOW), [])).toString("base64"), items: [] };
+    expect(checkReport(empty, ctx())).toBe("a report with no updates");
+    // The program accepts at most 60 s ahead of its clock: bytes it would refuse are never signed.
+    expect(checkReport(report(good, { at: NOW + 59 }), ctx())).toBeNull();
+    expect(checkReport(report(good, { at: NOW + 90 }), ctx())).toContain("clock");
+  });
+
   test("listings: the next number, a free slot, the method's index, and smart money for crypto", () => {
     const listing = (identifier: string, cls: number, index: bigint, smart = false, number = 3, slot = 1) =>
       Buffer.from(
@@ -178,11 +190,29 @@ describe("a signer's checks", () => {
   });
 
   test("re-fetches a Wikipedia reading that names its article and refuses a mismatch", async () => {
-    const api = (views: number) => (async () => new Response(JSON.stringify({ items: [{ views }] }))) as unknown as typeof fetch;
-    const r = { wikipedia: { ...reading(40_000), ref: { article: "Jensen_Huang" } } };
-    expect((await spotCheck(r, api(41_000))).reason).toBeNull();
-    expect((await spotCheck(r, api(10_000))).reason).toContain("do not match");
+    let calls = 0;
+    const api = (views: number) => (async () => (calls++, new Response(JSON.stringify({ items: [{ views }] })))) as unknown as typeof fetch;
+    const r = (article: string) => ({ wikipedia: { ...reading(40_000), ref: { article } } });
+    expect((await spotCheck(r("Jensen_Huang"), api(41_000))).reason).toBeNull();
+    expect((await spotCheck(r("Lisa_Su"), api(10_000))).reason).toContain("do not match");
     const down = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
-    expect((await spotCheck(r, down)).reason).toBeNull();
+    expect((await spotCheck(r("Satya_Nadella"), down)).reason).toBeNull();
+    // A finished day's views never change: the second check of the same day asks Wikimedia nothing.
+    const before = calls;
+    expect((await spotCheck(r("Jensen_Huang"), api(1))).reason).toBeNull();
+    expect(calls).toBe(before);
+  });
+});
+
+describe("the coordinator", () => {
+  test("a report carries as many updates as fit 1,232 bytes with the threshold's signatures", () => {
+    expect(updatesPerReport(4)).toBe(24);
+    expect(updatesPerReport(5)).toBe(16);
+    expect(updatesPerReport(6)).toBe(8);
+    expect(updatesPerReport(3)).toBe(24);
+  });
+
+  test("it reads which items signers refused, to drop them and ask again", () => {
+    expect([...refusedItemsOf(["update 3: index 1 is not the method's 2", "item 0 does not match its update", "run id not above the chain's", "HTTP 502"])].sort()).toEqual([0, 3]);
   });
 });

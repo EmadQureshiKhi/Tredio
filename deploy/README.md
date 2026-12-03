@@ -52,12 +52,13 @@ Five of the six signers run [signer/docker-compose.yml](signer/docker-compose.ym
 ```bash
 cd deploy/signer
 mkdir -p env keys
-# env/signer.env: SIGNER_TOKEN (the coordinator's), SOLANA_CLUSTER, HELIUS_API_KEYS
+# env/signer.env: COORDINATOR_KEY (the oracle submitter's public key), SOLANA_CLUSTER, HELIUS_API_KEYS
 # keys/oracle-signer.json: this signer's keypair, never copied anywhere else
 SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
 ```
 
-A signer answers only requests that carry `SIGNER_TOKEN` or the coordinator's signature, recomputes every index from the readings and reads the chain itself before it signs.
+A signer answers only requests the coordinator signed over the exact body (checked against `COORDINATOR_KEY`), recomputes every index from the readings and reads the chain itself before it signs.
+No signer holds a secret that opens another: reading one host's settings gives nobody a way to ask the others.
 The registry trusts the keys in `deployments/devnet.json` (`oracle.signers`: the five hosts in `oracle.hosts` and the enclave's) with a threshold of 4; replacing a signer is `set_signers` by the admin.
 
 ## The enclave signer
