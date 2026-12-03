@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
+import type { Address } from "@solana/kit";
 import { band } from "../src/lib/trade/math";
+import { readPosition } from "../src/lib/trade/reads";
 import { installTestWallet, liveSeries, restAsk, seed } from "./devnet";
 
 /**
@@ -46,13 +48,17 @@ test("a wallet opens an account, funds it and trades every market without a prom
   const panel = page.getByTestId("trade-panel");
   await expect(panel.getByTestId("depth-up")).toBeVisible();
   await panel.getByTestId("pairs-toggle").click();
-  // The account persists across runs (e2e/.state), so it may already hold Up from this series.
+  // The account persists across runs (e2e/.state), so it may already hold Up from this series: what
+  // it holds comes from the chain, and the panel must show it before the mint (it loads after the page).
   const upHeld = async () => ((await panel.getByTestId("holding-up").count()) ? Number(await panel.getByTestId("holding-up").textContent()) : 0);
-  const upBefore = await upHeld();
+  const upBefore = Number((await readPosition(account as Address, series.id)).up) / 1e6;
+  // The panel shows two decimals, so a holding matches within a cent.
+  const shows = (want: number) => async () => Math.abs((await upHeld()) - want) <= 0.0101;
+  await expect.poll(shows(upBefore), { timeout: 30_000 }).toBe(true);
   await panel.getByTestId("mint-amount").fill("5");
   await panel.getByTestId("mint-pairs").click();
   await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
-  await expect.poll(upHeld, { timeout: 60_000 }).toBe(upBefore + 5);
+  await expect.poll(shows(upBefore + 5), { timeout: 60_000 }).toBe(true);
 
   await panel.getByTestId("outcome-amount").fill("2");
   await expect(panel.getByTestId("outcome-submit")).toBeEnabled();
