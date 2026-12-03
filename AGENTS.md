@@ -10,11 +10,11 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
   `programs/tests` holds the LiteSVM suite, the fuzzer and the model's differential tests; `programs/idl` the IDLs; `programs/scripts/deploy.sh` the devnet release.
 - `proofs/`: the Lean 4 model of the money rules.
 - `apps/`: Bun services, each with `/health`, `/live`, a `Dockerfile` and a `.env.example`: relayer (4100, the sponsor and the x402 facilitator), keeper (4200), market-maker (4300), autopilot (4400), topup (4500, the fleet refill), oracle (4600, the coordinator; signer servers 4611 to 4615 under `pnpm dev`), indexer (4700), activity (4900, the demo traders the team runs, labelled on chain).
-- `backend/`: the Hono API on Postgres (4000): radar, AI review, sign-in, Autopilot, social, paid signals, deposits, status, x402.
+- `backend/`: the Hono API on Postgres (4000): radar, AI review, sign-in, Autopilot, social, paid signals, deposits, status, x402, the enclave check, and Phoenix market context for trend pages (`src/markets/phoenix.ts`, read only).
 - `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
 - `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
 - `skills/tredio/SKILL.md`: the agent skill for using Tredio.
-- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `x402-demo.ts`, `signals-demo.ts`.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `x402-demo.ts`, `signals-demo.ts`.
 - `deploy/`: Docker Compose for the hosted services and the signer hosts.
 - `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
 - `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
@@ -57,6 +57,9 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Never hardcode a program id or account: read `deployments/<cluster>.json` (through `@tredio/sdk` or each app's config).
 - One switch: `SOLANA_CLUSTER` in every service and `NEXT_PUBLIC_SOLANA_CLUSTER` in the console; the app imports the deployment file in `frontend/src/lib/config.ts`; code that differs on mainnet carries a `#mainnet` comment.
 - Units: USDC, outcome tokens and coins have 6 decimals; the index has 6 decimals (1,000,000 is one point).
+- Each source's reading window lives in one table, `SOURCE_MAX_AGE_SEC` in `packages/sdk/src/sources.ts`; changing it changes what every signer computes, so the coordinator, all five signer hosts and the enclave (a new image, so a new key and `set-signers`) update together.
+- Signer hosts and the enclave authenticate the coordinator by its signature (`COORDINATOR_KEY`); `SIGNER_TOKEN` is only for a local stack.
+- Accounts the team runs (house, bots, test accounts) carry an on-chain label; label new ones with `bun scripts/label-demo.ts set`, and live test runs label theirs when `E2E_LABEL_KEYPAIR` is set.
 - RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, the public endpoint last.
 - Program errors come back as Anchor error names; the app and the SDK map them to messages, so decode the error rather than matching log text.
 - Every service exposes `/health` (detailed) and `/live` (process up).

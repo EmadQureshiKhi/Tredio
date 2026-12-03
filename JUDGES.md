@@ -10,8 +10,9 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
    One approval opens your trading account and a week-long session key; you never need SOL, because Tredio's sponsor pays the fees.
 2. Draw test USDC on the deposit page, open a trend, and buy Up or open a perp.
    The trade needs no second prompt: your session key signs it, within limits the program enforces.
-3. Open the status page to see the oracle's signer set, the last report and the service fleet.
-4. Clone the repository and run `pnpm install && pnpm verify` to check the claims below against devnet.
+3. Open the status page to see the oracle's signer set, the enclave signer's attestation, the last report and the service fleet.
+4. Open the Jensen Huang trend (or any crypto or stock trend) to see its attention index beside the matching Phoenix market's price.
+5. Clone the repository and run `pnpm install && pnpm verify` to check the claims below against devnet.
 
 ## Without any of the team's keys
 
@@ -19,7 +20,8 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
   It sends nothing and needs no key; `HELIUS_API_KEYS` only adds RPC capacity.
 - `pnpm verify` also runs every TypeScript test, the LiteSVM tests, the program unit tests and the Lean model (when `lake` is installed).
   Database tests skip without `TEST_DATABASE_URL`, and the run says so.
-- `pnpm audit:index --hours 24` checks every report and listing of the window from chain data alone.
+- `pnpm audit:index --hours 24` checks every report and listing of the window from chain data alone, each against the signer set in force when it landed.
+- `pnpm verify:enclave` asks the enclave signer for a fresh attestation and checks it against Google's public keys; the image it names is public to pull.
 - `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm security` need nothing else; `pnpm build:programs` then `pnpm test:programs` runs the program tests.
 
 ## Claims and how to check them
@@ -27,7 +29,9 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 | Claim | Where to see it | How to check |
 | --- | --- | --- |
 | The index needs 4 of 6 signers | [`programs/tredio/src/registry.rs`](programs/tredio/src/registry.rs) | `pnpm verify` reads the signer set and threshold from the registry and re-checks the newest report; [`oracle.rs`](programs/tests/tests/oracle.rs) shows a report below threshold, with a repeated signer or over other bytes refused. |
-| Every report is publicly audited | [`scripts/audit-index.ts`](scripts/audit-index.ts), [`.github/workflows/audit.yml`](.github/workflows/audit.yml) | `pnpm audit:index` fetches each report transaction and verifies every Ed25519 signature over the exact bytes the registry received, as the program counts them. |
+| Every report is publicly audited | [`scripts/audit-index.ts`](scripts/audit-index.ts), [`.github/workflows/audit.yml`](.github/workflows/audit.yml) | `pnpm audit:index` fetches each report transaction and verifies every Ed25519 signature over the exact bytes the registry received, as the program counts them, replaying every change of the signer set. |
+| One signer runs in an attested enclave | [`deploy/enclave`](deploy/enclave), [`packages/sdk/src/enclave.ts`](packages/sdk/src/enclave.ts) | `pnpm verify:enclave`; the status page shows the same check, and `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image. |
+| No signer can be asked by another | [`apps/oracle/src/signer-server.ts`](apps/oracle/src/signer-server.ts) | Each signer answers only requests the coordinator signed over the exact body; [`signer-auth.test.ts`](apps/oracle/test/signer-auth.test.ts) refuses unsigned, re-signed, stale, altered and token-only requests. |
 | Perps fill at the next report, not a known price | [`programs/tredio/src/instructions/perps.rs`](programs/tredio/src/instructions/perps.rs) | The test `a_known_next_move_cannot_be_traded`; on devnet a 3x long was requested ([`3aju7wk4`](https://explorer.solana.com/tx/3aju7wk4kVNriQL8YWwARz1VVgiA4mqf142eG6Fn3a7DUygGa8Z8JF5c8DGH4cHEQYo9qwjYpLuvLyCsyR8Mg9vk?cluster=devnet)), the next report landed ([`3vyxdCkL`](https://explorer.solana.com/tx/3vyxdCkLTUcyUpPFj18a9q1hqn7jmpqWNFHLnCLHX5hiyadiCUCjw6E8zTqzwgE6vqACLZdzfVYc74tVeBHhBymW?cluster=devnet)), and the keeper filled it at that report ([`63MLG3pp`](https://explorer.solana.com/tx/63MLG3ppkbvwc9dN9WFvtukYDRSDK5eUNTsQmbG2TkPJoafjvsPYE8vaw41UU6jFnoEDsCokT44ijswa1FpfPcLd?cluster=devnet)). |
 | Up/Down trades on an on-chain order book | [`programs/tredio/src/instructions/book.rs`](programs/tredio/src/instructions/book.rs) | A session buy that swept the book ([`2rhkpx9f`](https://explorer.solana.com/tx/2rhkpx9f2ZiZZEFgQ5ywi96kyhgejqaGEZagF3ZcLyTFWHg7MsAtN6ZvpA2T4Yke3eCbFgFgN8iaENkYPqYYmEv4?cluster=devnet)); each market is one account whose orders anyone can decode with the on-chain IDL. |
 | Every open series is fully backed, and the vault covers what it owes | [`scripts/verify.ts`](scripts/verify.ts) | `pnpm verify` sums every account, series backing, seat, resting order, fee, the perps pool and the coins, and compares the total with the vault's balance; the fuzzer checks the same after every random step. |
@@ -38,10 +42,11 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 | Solflare is supported | [`frontend/src/lib/account/wallets.ts`](frontend/src/lib/account/wallets.ts) | The app lists Wallet Standard wallets with Solflare first. |
 | The deployed programs are this source | [`deployments/devnet.json`](deployments/devnet.json) `builds` | `pnpm verify` compares each deployed executable's sha256 with the reproducible build's; [SECURITY.md](SECURITY.md#the-deployed-code-is-this-source) has the commands to rebuild. |
 | The IDLs are on chain | The program's page on the Solana Explorer | Published through the program metadata program; `anchor idl fetch` returns the same IDL as [`programs/idl`](programs/idl). |
-| The money rules are proved | [`proofs/`](proofs/README.md) | `cd proofs && lake build && lake env lean Axioms.lean`: 12 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program. |
+| The money rules are proved | [`proofs/`](proofs/README.md) | `cd proofs && lake build && lake env lean Axioms.lean`: 13 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program. |
 | Trend coins open with their first buy | [`programs/tredio/src/instructions/coins.rs`](programs/tredio/src/instructions/coins.rs) | A coin's curve created together with a session buy ([`244oKGxy`](https://explorer.solana.com/tx/244oKGxyPrK1PT5UXy7v81imA8m2D8b7ErFHLN6uFEtuy9xvzpvWfJWKGrY2P39zqP9xr3Hg19DapUNkegZwQPSC?cluster=devnet)). |
 | Autopilot trades only through a session the owner grants | [`apps/autopilot`](apps/autopilot), [`packages/autopilot`](packages/autopilot) | A grant to Autopilot's key with a 50 USDC daily cap and Autopilot's actions only ([`4vmBaz7L`](https://explorer.solana.com/tx/4vmBaz7LBAEefnBhcYucxUxdt15yMmwyYdy64qM9uZTnqzgDJvgjLN8Gsdnv4NcAP4SbYV36pbqGvdvwVc54js5K?cluster=devnet)); the executor re-reads the session before every trade and pauses the rule when it ends. |
 | Paid signals are committed before anyone can read them | [`backend/src/signals`](backend/src/signals) | A leader's commitment memo ([`5jvQSuaQ`](https://explorer.solana.com/tx/5jvQSuaQGu9p7nRzGMuT3482gL2W1Xqa41n7wFku8qaFhv3UZtowcvCHakCCecrFeGj4gAHfkAJk5XEYqxmTr8j4?cluster=devnet)) and a buyer's early-access payment ([`5jaH1YZX`](https://explorer.solana.com/tx/5jaH1YZXtMcgwnc7HzWgFxiQvECqGNXjav6QoZGqLEBZv7azUpTHvjVrX2bLrfNm9eQiuP8jEKyim99P8D5ZuymC?cluster=devnet)). |
+| Attention sits beside price | [`backend/src/markets/phoenix.ts`](backend/src/markets/phoenix.ts), [`frontend/src/features/trend/MarketCard.tsx`](frontend/src/features/trend/MarketCard.tsx) | A trend matching a Phoenix perpetual shows its mark price, funding and open interest and both series on one percent axis; read only, from Phoenix's public API. |
 | Agents can verify and pay | [`packages/mcp`](packages/mcp/README.md), [`backend/src/x402`](backend/src/x402) | The MCP server's `verify_index` checks a value's signatures itself; `GET /v1/x402` lists the paid routes, settled as USDC transfers on Solana through the sponsor. |
 
 ## Tracks
@@ -61,10 +66,11 @@ On devnet the program also allows 15-minute test series beside the 24-hour and 7
 
 - The six oracle signer keys are all run by the Tredio team, each on its own Google Cloud machine in a different region (`signer-1` to `signer-6.tredio.bid`).
   The sixth runs in Confidential Space and makes its key in memory: `pnpm verify:enclave` checks Google's attestation that it runs the recorded image on AMD SEV hardware with no operator access, and that its key is in the registry's signer set.
-- The house market maker (label 1) and the team's demo traders (label 2) are labelled on chain, so the app tags their orders and `pnpm verify` counts accounts by label.
+- The house market maker (label 1), the team's demo traders and every test account (label 2) are labelled on chain, so the app tags them and `pnpm verify` counts accounts by label.
 - The upgrade authority and the admin are the deployer key on devnet.
 
 ### By design
 
 - Perps on a trend's underlying asset through Phoenix are not offered: Phoenix's perps run only on mainnet and need its co-signature to open, so they cannot be shown honestly on devnet.
+  Tredio reads Phoenix's public market data instead, to set a trend's attention beside its market's price.
 - Tredio never holds a wallet key or a passkey, and never matches orders off chain.

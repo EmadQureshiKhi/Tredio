@@ -43,6 +43,8 @@ Every balance there is a test asset with no monetary value.
 
 Whoever surfaced a trend first earns 15% of its perp fees and 10% of its coin fees.
 Leaders can sell early access to their trade signals, followers can copy a trader's perps within their own caps, and Autopilot trades rules you write.
+A trend that matches a market on [Phoenix](https://phoenix.trade), the perpetuals exchange on Solana, shows that market's price, funding and open interest beside its attention index, both on one percent axis, so you can see whether attention moved ahead of the price, with it or against it.
+Tredio only reads Phoenix's public market data; an attention perp here is a position on attention alone, which can sit beside a position on the price itself.
 
 <p align="center">
   <img src="assets/readme/site.png" alt="The Tredio website: the headline Trade the World's Attention beside a still of the markets: a 3x attention perp, a Solana Up/Down series, an oracle report signed by 3 of 5 signers, and the order book" width="960">
@@ -55,8 +57,10 @@ Leaders can sell early access to their trade signals, followers can copy a trade
 </p>
 
 1. **Radar.** The backend reads Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
-2. **Oracle.** Five signer servers each recompute every index from the readings and read the chain before signing.
-   The coordinator submits a report once three have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
+   Each source's reading stays in the index for a window that fits what it counts (a GDELT count of a day's articles for 12 hours), from one table every part of the system reads.
+2. **Oracle.** Six signers each recompute every index from the readings and read the chain before signing: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check.
+   Signers answer only requests the coordinator signed over the exact body, so no signer holds a secret that opens another.
+   The coordinator submits a report once four have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
 3. **Registry.** The program counts distinct members of its signer set whose signatures cover exactly the report it received, clamps each move, and keeps a 96-point history for every live trend.
 4. **Markets.** The keeper opens series, fills perp requests at the next report, settles expired series, liquidates, graduates full curves and returns rent from closed accounts.
 5. **Accounts.** A trading account belongs to a wallet or a passkey.
@@ -102,8 +106,8 @@ Leaders can sell early access to their trade signals, followers can copy a trade
 | Test USDC mint | [`3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF`](https://explorer.solana.com/address/3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF?cluster=devnet) |
 
 Every address, the signer set and the build hashes are in [deployments/devnet.json](deployments/devnet.json).
-The oracle's five signer keys are all run by the Tredio team.
-The house market maker and the team's demo traders carry on-chain labels, so the app tags every quote they place.
+The oracle's six signer keys are all run by the Tredio team; the enclave's key exists only inside the enclave.
+The house market maker, the team's demo traders and every test account carry on-chain labels, so the app tags them as house or demo wherever they appear; `bun scripts/label-demo.ts list` shows every trading account and its label.
 
 ## Check it yourself
 
@@ -111,7 +115,11 @@ The house market maker and the team's demo traders carry on-chain labels, so the
 pnpm install
 pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
 pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
+pnpm verify:enclave  # Google's attestation of the enclave signer, from a fresh nonce: hardware, image digest, its key in the signer set
 ```
+
+The audit replays every change of the signer set from the admin's transactions, so each report is judged by the set in force when it landed.
+The enclave's image is public: `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image its attestation names (the digest is in `deployments/devnet.json`).
 
 Both read devnet with no key; `HELIUS_API_KEYS` only adds RPC capacity.
 `pnpm audit:index` also runs every hour in [.github/workflows/audit.yml](.github/workflows/audit.yml).
@@ -119,7 +127,7 @@ To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](
 
 ## Security
 
-The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 12 theorems rest only on Lean's standard axioms.
+The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 13 theorems rest only on Lean's standard axioms.
 No third party has audited them yet.
 [SECURITY.md](SECURITY.md) lists what each check covers, what it found and what is not covered, and how to report an issue.
 
