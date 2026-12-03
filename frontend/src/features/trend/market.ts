@@ -39,14 +39,22 @@ function moved(change: number, steady: number): string {
 }
 
 /**
+ * The start both series share: the window's, or the younger series' first point when it began later
+ * (a trend listed yesterday has no attention to set beside last week's prices).
+ */
+export function sharedStart(windowStart: number, ...series: ReadonlyArray<readonly Point[]>): number {
+  return Math.max(windowStart, ...series.map((s) => s.find((p) => p.t >= windowStart)?.t ?? windowStart));
+}
+
+/**
  * One sentence on the window: how attention and the price each moved. Attention counts as steady
  * under 2% and the price under 0.5%: an index moves in bigger steps than a liquid price.
  */
-export function compareSentence(window: "24h" | "7d", attention: number | null, price: number | null, priceName: string): string | null {
+export function compareSentence(window: "24h" | "7d" | "listed", attention: number | null, price: number | null, priceName: string): string | null {
   if (attention === null || price === null) return null;
-  const span = window === "24h" ? "Over the last day" : "Over the last week";
+  const span = window === "24h" ? "Over the last day" : window === "7d" ? "Over the last week" : "Since the trend listed";
   const a = moved(attention, 2);
   const p = moved(price, 0.5);
-  if (a === "held steady" && p === "held steady") return `${span} attention and the ${priceName} price both held steady.`;
-  return `${span} attention ${a} while the ${priceName} price ${p}.`;
+  if (a === "held steady" && p === "held steady") return `${span}, attention and the ${priceName} price both held steady.`;
+  return `${span}, attention ${a} while the ${priceName} price ${p}.`;
 }

@@ -6,7 +6,7 @@ import { Card, CardHeader, Delta, Segmented } from "@/components/ui";
 import { CompareChart } from "@/components/ui/CompareChart";
 import { type TrendDetail, trends } from "@/lib/api";
 import { compact, pct, price } from "@/lib/format";
-import { changeSince, compareSentence, rebased } from "./market";
+import { changeSince, compareSentence, rebased, sharedStart } from "./market";
 
 type Range = "24h" | "7d";
 
@@ -29,18 +29,22 @@ export default function MarketCard({ detail }: { detail: TrendDetail }) {
     if (!prices.length || m.at > prices[prices.length - 1]!.t) prices.push({ t: m.at, v: m.markPrice });
     // One window for both, ending at the newer of the two readings, so the chart never depends on the render clock.
     const end = Math.max(attention[attention.length - 1]!.t, prices[prices.length - 1]!.t);
-    const since = end - (range === "24h" ? 86_400 : 7 * 86_400);
+    const windowStart = end - (range === "24h" ? 86_400 : 7 * 86_400);
+    // Both lines start together: at the window's start, or where the younger one begins.
+    const since = sharedStart(windowStart, attention, prices);
+    const younger = since > windowStart + 3_600;
     return {
+      span: younger ? ("listed" as const) : range,
       attention: rebased(attention, since),
       price: rebased(prices, since),
       attentionChange: changeSince(attention, since),
-      // Phoenix's own 24-hour change when it has one; the candles otherwise.
-      priceChange: range === "24h" && m.change24h !== null ? m.change24h * 100 : changeSince(prices, since),
+      // Phoenix's own 24-hour change when the window is a full day; the candles otherwise.
+      priceChange: range === "24h" && !younger && m.change24h !== null ? m.change24h * 100 : changeSince(prices, since),
     };
   }, [m, detail.index, updatedAt, index, range]);
 
   if (!m || !view) return null;
-  const sentence = compareSentence(range, view.attentionChange, view.priceChange, m.symbol);
+  const sentence = compareSentence(view.span, view.attentionChange, view.priceChange, m.symbol);
   const stats: Array<[string, ReactNode]> = [
     ["Mark price", <span key="p" className="num">${price(m.markPrice)}</span>],
     ["24h", <Delta key="d" value={m.change24h === null ? null : m.change24h * 100} />],
