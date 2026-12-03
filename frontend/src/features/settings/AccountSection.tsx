@@ -11,7 +11,7 @@ import { useAccount } from "@/lib/account/AccountProvider";
 import { ownerActions } from "@/lib/account/owner";
 import { explorerAddress, USDC_DECIMALS } from "@/lib/config";
 import { sponsorUsage } from "@/lib/solana/sponsor";
-import { countdown, shortAddress, tokenAmount, usdc } from "@/lib/format";
+import { compact, countdown, shortAddress, tokenAmount, usdc } from "@/lib/format";
 import { useUsdcBalance } from "@/lib/hooks/queries";
 import { useCopy } from "@/lib/hooks/useCopy";
 import { parseAmount } from "@/lib/trade/math";
@@ -141,11 +141,16 @@ function AllowanceRow() {
         <span className="text-[13px] text-text-3">Not available right now</span>
       ) : (
         <span className="flex flex-col items-start gap-1 sm:items-end" data-testid="free-transactions">
-          <span className="flex items-center gap-1.5 text-[13.5px] text-text">
-            <Num value={Math.max(0, u.limits.perDay - u.lastDay)} format={{ maximumFractionDigits: 0 }} className="font-strong" testId="free-left" /> of <Num value={u.limits.perDay} format={{ maximumFractionDigits: 0 }} testId="free-limit" /> left today
+          <span className="text-[13.5px] text-text">
+            <Num value={Math.max(0, u.limits.perDay - u.lastDay)} format={{ maximumFractionDigits: 0 }} className="font-strong" testId="free-left" />
+            {" of "}
+            <Num value={u.limits.perDay} format={{ maximumFractionDigits: 0 }} testId="free-limit" />
+            {" left today"}
           </span>
           <span className="text-[12.5px] text-text-3">
-            {u.standing ? `${u.standing.activeDays} ${u.standing.activeDays === 1 ? "day" : "days"} with trades, ${usdc(u.standing.volumeUsdc)} USDC traded` : "Grows as you trade"}
+            {u.standing && u.standing.activeDays > 0
+              ? `${u.standing.activeDays} ${u.standing.activeDays === 1 ? "day" : "days"} with trades, ${compact(u.standing.volumeUsdc)} USDC traded`
+              : "Grows from your first trade"}
           </span>
         </span>
       )}

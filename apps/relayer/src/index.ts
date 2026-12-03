@@ -99,7 +99,9 @@ app.get("/health", async (c) => {
   const facts = [
     { label: "Spent today", value: `${solText(b.spentLastDay)} of ${solText(limits.lamportsPerDay)}`, tone: b.spentLastDay >= limits.lamportsPerDay ? "bad" : b.spentLastDay >= 0.8 * limits.lamportsPerDay ? "warn" : "ok" },
     { label: "Spent this hour", value: `${solText(b.spentLastHour)} of ${solText(limits.lamportsPerHour)}`, tone: b.spentLastHour >= limits.lamportsPerHour ? "bad" : "ok" },
-    { label: "Per signer", value: `${limits.perSignerPerHour.toLocaleString("en-US")} transactions an hour, ${limits.perSignerPerDay.toLocaleString("en-US")} a day, ${solText(limits.lamportsPerSignerPerDay)} a day` },
+    allowances
+      ? { label: "Per account", value: `${ALLOWANCE.start.perDay} to ${ALLOWANCE.max.perDay.toLocaleString("en-US")} transactions a day and ${ALLOWANCE.start.solPerDay} to ${ALLOWANCE.max.solPerDay} SOL, growing with days traded and volume` }
+      : { label: "Per signer", value: `${limits.perSignerPerHour.toLocaleString("en-US")} transactions an hour, ${limits.perSignerPerDay.toLocaleString("en-US")} a day, ${solText(limits.lamportsPerSignerPerDay)} a day` },
     { label: "Sponsored", value: `${sponsor.sponsored} (${sponsor.refused} refused) since start` },
     ...(signerLimits.size ? [{ label: "Own limits", value: `${signerLimits.size} ${signerLimits.size === 1 ? "key" : "keys"}` }] : []),
   ];

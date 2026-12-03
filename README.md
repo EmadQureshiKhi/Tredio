@@ -65,8 +65,11 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 4. **Markets.** The keeper opens series, fills perp requests at the next report, settles expired series, liquidates, graduates full curves and returns rent from closed accounts.
 5. **Accounts.** A trading account belongs to a wallet or a passkey.
    One approval grants a session key on the device, and the program lets that key do only the actions granted, until its end time, within a daily USDC cap.
-6. **Fees.** Tredio's sponsor signs as fee payer for person-facing Tredio instructions only, after simulating them, within hourly and daily budgets per signer.
+6. **Fees.** Tredio's sponsor signs as fee payer for person-facing Tredio instructions only, after simulating them, within hourly and daily budgets.
+   Each account's share starts small and grows with each day it trades and each 100 USDC it trades, counted across all of its keys.
    If a wallet changes a sponsored transaction, the app rebuilds it with the wallet paying its own fee.
+7. **Fake accounts, without asking anyone who they are.** A sponsored account needs an activation ticket, which the API signs only after a short proof of work bound to that account, and within per-network caps; the work doubles for each account a network opens in an hour after its first three.
+   Traders and callers rank only with a record (closed trades on several days; resolved calls and a trading account), and trades between accounts opened from one network do not build one.
 
 ## Why Solana
 

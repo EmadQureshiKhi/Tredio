@@ -49,7 +49,9 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - The registry accepts a listing or report only with Ed25519 signatures, checked by the precompile, from a threshold of distinct members of its signer set over the exact bytes of the registry instruction (signatures and keys inside the precompile instruction, the message at offset 12 of the registry instruction's data).
 - A trading account is a PDA owned by a wallet or a passkey; owner requests from a passkey carry a WebAuthn assertion verified through the secp256r1 precompile over SHA-256 of `tredio/owner/v1` and the request.
 - A session key may do only the actions in its bitmask, until its end, within a daily USDC cap; session orders are anchored within 0.10 USDC of the index's implied value; a session cannot grant, revoke or withdraw.
-- The sponsor signs only as fee payer, for allowlisted person-facing instructions, after simulation and within its budgets; an account opened on the sponsor's rent needs an activation ticket the backend signs.
+- The sponsor signs only as fee payer, for allowlisted person-facing instructions, after simulation and within its budgets; an account opened on the sponsor's rent needs an activation ticket the backend signs, and the backend signs one only for a solved sign-up puzzle bound to that account (`backend/src/activation/puzzle.ts`).
+- What the sponsor pays per account is that account's allowance (`packages/sdk/src/standing.ts`): it starts small and grows with days traded and volume; the sponsor asks the API (`API_URL`) which account a key acts for and counts all of an account's keys together.
+  The same standing gates the rankings (traders and callers rank only with a record) and how many trend links an account may propose a day.
 - API sign-in is a signed message by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
 
 ## Conventions

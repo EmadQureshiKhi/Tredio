@@ -101,14 +101,15 @@ const sections = [
             ],
             [
               <><strong>Faucet and activation records</strong>: account, amount and transaction of test-token drips; the IP address that asked to activate an account.</>,
-              "To share test tokens fairly and stop abuse of sponsored network fees.",
+              "To share test tokens fairly, stop abuse of sponsored network fees, and keep trades between accounts opened from one network from counting toward the rankings. The address is never shown.",
               "Activation records expire; faucet records are kept to enforce limits.",
             ],
           ]}
         />
         <p>
-          The sponsor that pays your network fees also keeps per-signer and per-IP limits in memory. They reset when it
-          restarts.
+          The sponsor that pays your network fees also keeps per-account and per-IP limits in memory. They reset when it
+          restarts. Before an account opens, your browser solves a short puzzle on your device; nothing about you or
+          your device is sent for it.
         </p>
       </>
     ),

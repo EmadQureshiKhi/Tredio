@@ -45,34 +45,9 @@ export async function solvePuzzle(c: PuzzleChallenge, onProgress?: (share: numbe
     }
     return nonces;
   }
-  const workers = Array.from({ length: size }, () => new Worker(new URL("./puzzle.worker.ts", import.meta.url), { type: "module" }));
-  try {
-    await new Promise<void>((resolve, reject) => {
-      let next = 0;
-      const stop = () => reject(signal?.reason ?? new Error("cancelled"));
-      signal?.addEventListener("abort", stop, { once: true });
-      const give = (w: Worker) => {
-        if (next < c.count) w.postMessage({ salt, account, index: next++, bits: c.bits });
-      };
-      for (const w of workers) {
-        w.onmessage = (e: MessageEvent<{ index: number; nonce: number | null }>) => {
-          try {
-            done(e.data.index, e.data.nonce);
-          } catch (err) {
-            reject(err);
-            return;
-          }
-          if (solved === c.count) resolve();
-          else give(w);
-        };
-        w.onerror = (e) => reject(new Error(e.message || "the sign-up check stopped"));
-        give(w);
-      }
-    });
-    return nonces;
-  } finally {
-    for (const w of workers) w.terminate();
-  }
+  const { solveWithWorkers } = await import("./puzzle-pool");
+  await solveWithWorkers({ salt, account, bits: c.bits, count: c.count, size, signal }, done);
+  return nonces;
 }
 
 /**

@@ -92,7 +92,7 @@ function CallerBoard({ rows, stale, onRetry, onCall }: { rows: CallerRow[]; stal
                   <CallerLine c={c} rank={c.ranked ? i + 1 : null} mine={me.known === c.address} />
                 </m.li>
               );
-              return !c.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Not ranked yet" />, line] : [line];
+              return !c.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Not ranked yet" className="md:px-5" />, line] : [line];
             })}
           </AnimatePresence>
         </ol>
@@ -106,9 +106,9 @@ function CallerBoard({ rows, stale, onRetry, onCall }: { rows: CallerRow[]; stal
 }
 
 /** A heading line inside a ranked list, before the rows below the bar. */
-function GroupLine({ title }: { title: string }) {
+function GroupLine({ title, className }: { title: string; className: string }) {
   return (
-    <m.li {...listItem} className="border-b border-line bg-surface-2 px-4 py-2 text-[11.5px] uppercase tracking-[0.08em] text-text-3 md:px-5" data-testid="unranked-group">
+    <m.li {...listItem} className={cn("border-b border-line bg-surface-2 px-4 py-2 text-[11.5px] uppercase tracking-[0.08em] text-text-3", className)} data-testid="unranked-group">
       {title}
     </m.li>
   );
@@ -132,7 +132,7 @@ function CallerLine({ c, rank, mine }: { c: CallerRow; rank: number | null; mine
             {resolved ? `${Math.round(c.hitRate * 100)}% of ${resolved} · score ${(c.score * 100).toFixed(1)}` : "No calls resolved yet"} · {c.open} open
           </span>
           {note ? (
-            <span className="block truncate text-[12px] text-text-3" data-testid="caller-needs">
+            <span className="mt-0.5 block text-[12px] leading-4 text-text-3" data-testid="caller-needs">
               {note}
             </span>
           ) : c.linked_account ? (
@@ -262,7 +262,7 @@ function AllTraders() {
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface shadow-card">
-        <div className="hidden grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] items-center gap-3 border-b border-line px-5 py-3 text-[11.5px] uppercase tracking-[0.08em] text-text-3 md:grid">
+        <div className="hidden grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] items-center gap-3 border-b border-line px-5 py-3 text-[11.5px] uppercase tracking-[0.08em] text-text-3 xl:grid">
           <span>Rank</span>
           <span>Trader</span>
           <span className="text-right">Realized PnL</span>
@@ -280,7 +280,7 @@ function AllTraders() {
               const pnl = t.realizedPnlUsdc;
               const note = t.ranked ? "" : recordNote(t);
               const row = (
-                <m.li key={a} {...listItem} className={cn("grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 md:grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] md:px-5", self ? "bg-primary-soft" : "")} data-testid="trader-row" data-account={a} data-ranked={t.ranked}>
+                <m.li key={a} {...listItem} className={cn("grid grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 xl:grid-cols-[48px_minmax(0,1fr)_120px_120px_90px_80px_96px] xl:px-5", self ? "bg-primary-soft" : "")} data-testid="trader-row" data-account={a} data-ranked={t.ranked}>
                   <span className={cn("num font-strong text-[14px]", t.ranked && i < 3 ? "text-primary" : "text-text-3")}>{t.ranked ? i + 1 : "-"}</span>
                   <Link href={`/c/${a}`} className="flex min-w-0 items-center gap-3 rounded-lg hover:underline hover:underline-offset-4">
                     {isBot(a) ? (
@@ -296,21 +296,21 @@ function AllTraders() {
                         {self ? <Badge tone="primary">You</Badge> : null}
                         <AccountTag label={t.label} size="xs" />
                       </span>
-                      <span className="num block truncate text-[12px] text-text-3 md:hidden">
+                      <span className="num block truncate text-[12px] text-text-3 xl:hidden">
                         {compact(t.volumeUsdc)} USDC volume · {t.closedTrades} closed{t.closedTrades ? ` · ${Math.round(t.winRate * 100)}% wins` : ""}
                       </span>
                       {note ? (
-                        <span className="block truncate text-[12px] text-text-3" data-testid="trader-needs">
+                        <span className="mt-0.5 block text-[12px] leading-4 text-text-3" data-testid="trader-needs">
                           {note}
                         </span>
                       ) : null}
                     </span>
                   </Link>
                   <span className={cn("num text-right font-strong text-[14px]", Math.abs(pnl) < 0.005 ? "text-text" : pnl > 0 ? "text-up" : "text-down")}>{usdc(pnl, { sign: true })}</span>
-                  <span className="num hidden text-right text-[14px] text-text-2 md:block">{compact(t.volumeUsdc)}</span>
-                  <span className="num hidden text-right text-[14px] text-text-2 md:block">{t.closedTrades ? `${Math.round(t.winRate * 100)}%` : "-"}</span>
-                  <span className="num hidden text-right text-[14px] text-text-2 md:block">{t.closedTrades}</span>
-                  <span className="hidden justify-end md:flex">
+                  <span className="num hidden text-right text-[14px] text-text-2 xl:block">{compact(t.volumeUsdc)}</span>
+                  <span className="num hidden text-right text-[14px] text-text-2 xl:block">{t.closedTrades ? `${Math.round(t.winRate * 100)}%` : "-"}</span>
+                  <span className="num hidden text-right text-[14px] text-text-2 xl:block">{t.closedTrades}</span>
+                  <span className="hidden justify-end xl:flex">
                     {self || t.label !== 0 ? null : (
                       <Button size="sm" tone="ghost" className="-my-1" loading={resolving === a} disabled={resolving !== null} onClick={() => void copy(a, name)} data-testid="trader-copy">
                         Copy
@@ -320,7 +320,7 @@ function AllTraders() {
                 </m.li>
               );
               // The first trader below the bar opens the "building a record" group.
-              return !t.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Building a record" />, row] : [row];
+              return !t.ranked && (i === 0 || rows[i - 1]!.ranked) ? [<GroupLine key="building" title="Building a record" className="xl:px-5" />, row] : [row];
             })}
           </AnimatePresence>
         </ol>

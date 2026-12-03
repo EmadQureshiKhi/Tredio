@@ -78,5 +78,5 @@ Generic x402 clients accept Tredio's devnet USDC only when it is listed in `spen
 
 ## The API
 
-When it is reachable: `GET /v1/status`, `/v1/trends` (`?all=1` adds retired ones), `/v1/trends/:identifier`, `/v1/trends/:identifier/stats`, `/v1/accounts/:address` with `/activity`, `/orders` and `/outcomes`, `/v1/leaderboard/traders`, `/v1/reviews/:hash` (the review bodies behind a listing's hashes), and the paid `/v1/x402/...` routes listed at `/v1/x402`.
+When it is reachable: `GET /v1/status`, `/v1/trends` (`?all=1` adds retired ones), `/v1/trends/:identifier`, `/v1/trends/:identifier/stats`, `/v1/accounts/:address` with `/activity`, `/orders`, `/outcomes` and `/standing` (the sponsor's allowance for it and what it needs to be ranked), `/v1/leaderboard/traders`, `/v1/reviews/:hash` (the review bodies behind a listing's hashes), and the paid `/v1/x402/...` routes listed at `/v1/x402`.
 The chain is the source of truth: prefer the MCP tools' on-chain answers when the two differ.
