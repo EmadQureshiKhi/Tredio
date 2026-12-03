@@ -96,7 +96,7 @@ function PillStat({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const KIND_LABEL: Record<PnlShare["kind"], string> = { attention: "Attention perp", assetPerp: "Asset perp", outcome: "Outcome market", coin: "Trend coin" };
+const KIND_LABEL: Record<PnlShare["kind"], string> = { attention: "Attention perp", outcome: "Up/Down market", coin: "Trend coin" };
 
 const fmtAmount = (v: number) => new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(v));
 const fmtLevel = (v: number) => (v >= 1000 ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v) : v >= 1 ? trimZeros(v, 3) : trimZeros(v, 4));

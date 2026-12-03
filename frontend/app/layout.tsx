@@ -12,7 +12,7 @@ import { fontVariables } from "./fonts";
 export const metadata: Metadata = {
   metadataBase: new URL(APP_URL),
   title: { default: "Tredio: trade attention", template: "%s | Tredio" },
-  description: "Trade what the world pays attention to: outcome markets, attention perps and asset perps, from one passkey.",
+  description: "Trade what the world pays attention to: Up/Down markets, attention perps and trend coins on Solana, from Solflare or a passkey, with no SOL needed.",
   applicationName: "Tredio",
   icons: { icon: [{ url: "/tredio-favicon.svg", type: "image/svg+xml" }], apple: "/icons/apple-touch-icon.png" },
   appleWebApp: { capable: true, title: "Tredio", statusBarStyle: "black-translucent" },

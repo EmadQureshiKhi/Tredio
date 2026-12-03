@@ -38,7 +38,7 @@ export const callSharePath = (identifier: string, callId: number | string) => `/
 // PnL results
 // ---------------------------------------------------------------------------------------------
 
-export type PnlKind = "attention" | "assetPerp" | "outcome" | "coin";
+export type PnlKind = "attention" | "outcome" | "coin";
 export type PnlSide = "long" | "short" | "up" | "down" | "hold";
 
 /**
@@ -56,7 +56,7 @@ export interface PnlShare {
   pnl: number;
   /** Return on margin (or cost), percent. */
   roi: number | null;
-  /** Entry and exit: index points for attention, prices for asset perps and coins, USDC per token for outcomes. */
+  /** Entry and exit: index points for attention, prices for coins, USDC per token for outcomes. */
   entry: number | null;
   exit: number | null;
   leverage: number | null;
@@ -67,7 +67,7 @@ export interface PnlShare {
   identifier: string | null;
 }
 
-const KINDS: readonly PnlKind[] = ["attention", "assetPerp", "outcome", "coin"];
+const KINDS: readonly PnlKind[] = ["attention", "outcome", "coin"];
 const SIDES: readonly PnlSide[] = ["long", "short", "up", "down", "hold"];
 
 const round = (v: number, digits: number) => Number(v.toFixed(digits));
@@ -125,8 +125,9 @@ export function parsePnlShare(params: Params): PnlShare | null {
     entry: num(get(params, "e"), 0, 1e12),
     exit: num(get(params, "x"), 0, 1e12),
     leverage: num(get(params, "l"), 0, 1000),
-    tx: tx && /^[1-9A-HJ-NP-Za-km-z]{32,50}$/.test(tx) ? tx : null,
-    account: account && /^[a-z0-9._-]{2,64}$/.test(account) ? account : null,
+    // A Solana transaction signature (64 bytes, about 88 base58 characters) and a Solana address (32 bytes).
+    tx: tx && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(tx) ? tx : null,
+    account: account && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(account) ? account : null,
     identifier: identifier && /^[a-z0-9:._-]+$/.test(identifier) ? identifier : null,
   };
 }

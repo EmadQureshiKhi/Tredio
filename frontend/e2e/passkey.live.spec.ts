@@ -10,17 +10,24 @@ import { addressOf, liveSeries, seed } from "./devnet";
  *
  * The program accepts assertions only for its relying party, so the page runs at
  * http://app.<rp id>:<port>: the test browser maps that name to this machine and treats it as a
- * secure origin. Nothing outside the test browser changes.
+ * secure origin. Nothing outside the test browser changes. Against the live site
+ * (E2E_BASE_URL=https://app.tredio.bid) it runs there as it is.
  */
 
 const base = new URL(process.env.E2E_BASE_URL ?? "http://localhost:3000");
-const host = `app.${DEPLOYMENT.params.passkeyRpId}`;
-const origin = `http://${host}:${base.port || "80"}`;
+const rpId = DEPLOYMENT.params.passkeyRpId;
+// The live site already runs under the passkey domain (https://app.tredio.bid): use it as it is.
+const hosted = base.hostname === rpId || base.hostname.endsWith(`.${rpId}`);
+const host = `app.${rpId}`;
+const origin = hosted ? base.origin : `http://${host}:${base.port || "80"}`;
 const shots = process.env.E2E_SHOTS ?? "test-results/live/shots";
 
 test.use({
   baseURL: origin,
-  launchOptions: { ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}), args: [`--host-resolver-rules=MAP ${host} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${origin}`] },
+  launchOptions: {
+    ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}),
+    args: hosted ? [] : [`--host-resolver-rules=MAP ${host} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${origin}`],
+  },
 });
 
 test("a passkey opens an account, trades from its session, revokes and renews it", async ({ page }) => {

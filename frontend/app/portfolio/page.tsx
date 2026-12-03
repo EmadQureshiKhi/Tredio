@@ -4,7 +4,7 @@ import Portfolio from "@/features/portfolio/Portfolio";
 
 export const metadata: Metadata = {
   title: "Portfolio",
-  description: "Your UP and DOWN tokens, attention perps, asset perps, trend coins and curation earnings, valued live.",
+  description: "Your Up and Down tokens, attention perps, trend coins and curation earnings, valued live.",
 };
 
 export default function Page() {

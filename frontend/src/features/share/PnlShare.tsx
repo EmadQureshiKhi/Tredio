@@ -6,7 +6,7 @@ import { usdc } from "@/lib/format";
 import { ShareActions } from "./ShareActions";
 import { type PnlShare, pnlHeadline, pnlSharePath, trimZeros } from "./share";
 
-const KIND_LABEL: Record<PnlShare["kind"], string> = { attention: "Attention perp", assetPerp: "Asset perp", outcome: "Outcome market", coin: "Trend coin" };
+const KIND_LABEL: Record<PnlShare["kind"], string> = { attention: "Attention perp", outcome: "Up/Down market", coin: "Trend coin" };
 
 const level = (v: number) => (v >= 1000 ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v) : v >= 1 ? trimZeros(v, 3) : trimZeros(v, 4));
 

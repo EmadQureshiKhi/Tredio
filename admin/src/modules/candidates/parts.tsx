@@ -54,9 +54,10 @@ export function AiVerdict({ ai }: { ai: CandidateAi }) {
             ))}
             {ai.trendWorthy === false && <Badge tone="warn">not trend-worthy</Badge>}
             {ai.duplicateOf && (
-              <Badge tone="neutral" title={`Same story as ${ai.duplicateOf}`}>
+              // Not a Badge: an identifier can be long, so this one wraps instead of pushing past the card on a phone.
+              <span title={`Same story as ${ai.duplicateOf}`} className="inline max-w-full rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium leading-4 text-muted [overflow-wrap:anywhere]">
                 duplicate of <span className="font-mono">{ai.duplicateOf}</span>
-              </Badge>
+              </span>
             )}
           </div>
         )}

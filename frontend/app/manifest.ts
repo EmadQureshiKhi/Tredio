@@ -9,7 +9,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: "Tredio",
     short_name: "Tredio",
-    description: "Trade what the world pays attention to: outcome markets, attention perps and asset perps, from one passkey.",
+    description: "Trade what the world pays attention to: Up/Down markets, attention perps and trend coins on Solana, from Solflare or a passkey, with no SOL needed.",
     start_url: "/",
     scope: "/",
     display: "standalone",

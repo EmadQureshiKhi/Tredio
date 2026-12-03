@@ -13,16 +13,16 @@ export default function NotFound() {
       title="This page does not exist"
       actions={
         <>
-          <Link href="/candidates" className={buttonClass("primary")}>
-            Candidates
+          <Link href="/system" className={buttonClass("primary")}>
+            System
           </Link>
-          <Link href="/operations" className={buttonClass("secondary")}>
-            Operations
+          <Link href="/candidates" className={buttonClass("secondary")}>
+            Candidates
           </Link>
         </>
       }
     >
-      The address may be mistyped, or the page moved. The admin panel has two screens.
+      The address may be mistyped, or the page moved. Every screen of the console is in the menu above.
     </Fallback>
   );
 }
