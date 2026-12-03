@@ -6,7 +6,8 @@ import { addressOf, liveSeries, seed } from "./devnet";
  * A passkey's whole path on devnet, with Chromium's virtual authenticator: create the passkey and
  * the account (the sponsor opens it with the API's ticket and the passkey's first request, a
  * session, verified on chain by the secp256r1 precompile), draw and deposit faucet USDC, mint pairs
- * from the session, revoke the session with the passkey, and renew it.
+ * from the session, check its PRF output put the private keys on this device, revoke the session
+ * with the passkey, and renew it.
  *
  * The program accepts assertions only for its relying party, so the page runs at
  * http://app.<rp id>:<port>: the test browser maps that name to this machine and treats it as a
@@ -35,7 +36,7 @@ test("a passkey opens an account, trades from its session, revokes and renews it
   test.skip(!live, "no open series with four minutes left; start the oracle and keeper");
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable", { enableUI: false });
-  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true } } as never);
 
   await page.goto("/");
   await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
@@ -54,8 +55,11 @@ test("a passkey opens an account, trades from its session, revokes and renews it
   await panel.getByTestId("mint-pairs").click();
   await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
 
-  // The passkey revokes this device's session: trading stops until it renews.
+  // The passkey's PRF output brought the caller key and notes key to this device at sign-up.
   await page.goto("/settings");
+  await expect(page.getByTestId("settings-account").getByText("On this device", { exact: true })).toBeVisible({ timeout: 30_000 });
+
+  // The passkey revokes this device's session: trading stops until it renews.
   await page.locator('[data-testid="session-row"][data-mine="true"]').getByTestId("revoke-session").click();
   await page.getByRole("button", { name: /Renew session|Sign in/ }).first().click();
   await page.getByTestId("renew-session").click();
