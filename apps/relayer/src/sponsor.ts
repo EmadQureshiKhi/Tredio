@@ -129,12 +129,16 @@ export interface AccountView {
   sessions: ReadonlyArray<{ key: Address; expires: bigint }>;
 }
 
-/** Reads Tredio accounts and positions on chain (index.ts caches them briefly). */
+/** Reads Tredio accounts and positions on chain (accounts.ts caches them briefly). */
 export interface AccountReader {
-  account(address: Address): Promise<AccountView | null>;
+  /** `fresh` skips the cache: a session granted a moment ago is not in a view read before it. */
+  account(address: Address, fresh?: boolean): Promise<AccountView | null>;
   /** The account a position belongs to. */
   positionAccount(address: Address): Promise<Address | null>;
 }
+
+/** The wait before the sponsor reads an account one last time for a signer it does not show yet. */
+export const REREAD_MS = 1_500;
 
 /** The program's account kinds (programs/tredio/src/state.rs). */
 export const KIND_WALLET = 0;
@@ -389,6 +393,8 @@ export interface SponsorDeps {
    * only a key that may act for that account is sponsored (see `actingFor`); without it, against its first signer.
    */
   accounts?: AccountReader;
+  /** How long to wait before the last fresh read of an account that does not show the signer yet (default `REREAD_MS`). */
+  rereadMs?: number;
   /** Requests handled at once before more are answered 429 (default `MAX_IN_FLIGHT`). */
   maxInFlight?: number;
   now?: () => number;
@@ -496,14 +502,20 @@ export class Sponsor {
     const reader = this.d.accounts;
     if (!reader) return null;
     const nowSec = BigInt(Math.floor((this.d.now ?? Date.now)() / 1000));
+    const mayAct = (view: AccountView | null) => !!view && ((view.kind === KIND_WALLET && c.signers.includes(view.wallet)) || view.sessions.some((s) => s.expires > nowSec && c.signers.includes(s.key)));
+    const named: Address[] = [];
     for (const act of c.acts) {
       if (act.kind === "open" || act.kind === "passkey") return act.account;
       const account = act.kind === "position" ? await reader.positionAccount(act.position) : act.account;
       if (!account) continue;
-      const view = await reader.account(account);
-      if (!view) continue;
-      if (view.kind === KIND_WALLET && c.signers.includes(view.wallet)) return account;
-      if (view.sessions.some((s) => s.expires > nowSec && c.signers.includes(s.key))) return account;
+      if (mayAct(await reader.account(account))) return account;
+      named.push(account);
+    }
+    // A session granted a moment ago (often by the transaction just before this one, whose read is
+    // cached) is not in that view: read each named account again, then once more after the RPC catches up.
+    for (const wait of [0, this.d.rereadMs ?? REREAD_MS]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      for (const account of named) if (mayAct(await reader.account(account, true))) return account;
     }
     return null;
   }

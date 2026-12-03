@@ -498,7 +498,7 @@ describe("whose allowance a transaction counts against", () => {
   }
   const sponsorWith = async (accounts: AccountReader, perHour = 10) => {
     const sponsorKey = await generateKeyPairSigner();
-    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits: { ...limits, perSignerPerHour: perHour, perSignerPerDay: perHour, lamportsPerSignerPerDay: 1e9 }, accounts, now: () => NOW_MS });
+    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits: { ...limits, perSignerPerHour: perHour, perSignerPerDay: perHour, lamportsPerSignerPerDay: 1e9 }, accounts, rereadMs: 5, now: () => NOW_MS });
     return { s, sponsor: sponsorKey.address };
   };
   const deposit = (account: Address, by: Key) => tredio.getDepositInstructionAsync({ account, source: SOURCE, depositor: by, amount: 1_000_000n });
@@ -562,6 +562,24 @@ describe("whose allowance a transaction counts against", () => {
     // The program checks the passkey's assertion; the key carrying it need not be a session (a renewal after revoking the last one).
     const renew = await tredio.getOwnerCallPasskeyInstructionAsync({ account: A, signer: carrier, auth: new Uint8Array(37), clientJson: new Uint8Array(8), action: { __kind: "RevokeSession", session: carrier.address } });
     expect((await s.sponsor(await wire(sponsor, [carrier], [renew]))).signature).toBe("sig");
+  });
+
+  test("a session granted a moment ago is seen: a cached view without it is read again, then once more after a short wait", async () => {
+    const [owner, session] = await keys(2);
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    // The sponsor read the account for the grant itself (cached, no session yet); the RPC shows the session only on the third read.
+    let reads = 0;
+    const lagging: AccountReader = {
+      account: async (_a, fresh) => {
+        reads++;
+        return fresh && reads >= 3 ? wallet(owner.address, [[session.address, LIVE]]) : wallet(owner.address);
+      },
+      positionAccount: async () => null,
+    };
+    const sponsorKey = await generateKeyPairSigner();
+    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits, accounts: lagging, rereadMs: 5, now: () => NOW_MS });
+    expect((await s.sponsor(await wire(sponsorKey.address, [session], [await deposit(A, session)]))).signature).toBe("sig");
+    expect(reads).toBe(3);
   });
 
   test("closing a position counts against the account the position belongs to", async () => {
