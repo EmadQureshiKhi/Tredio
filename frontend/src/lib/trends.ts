@@ -66,12 +66,15 @@ export const SOURCE_MAX_AGE_SEC: Record<SourceName, number> = { elfa: 43_200, bl
 export const staleReading = (source: SourceName, reading: Pick<Reading, "observedAt"> | null, nowSec: number) =>
   reading !== null && nowSec - reading.observedAt > SOURCE_MAX_AGE_SEC[source];
 
+/** "1 post", "1.2K posts". */
+const count = (n: number, one: string, many: string) => `${compact(n)} ${n === 1 ? one : many}`;
+
 export function attentionStory(t: Trend): string[] {
   const out: string[] = [];
   const { elfa, bluesky, gdelt, wikipedia, nansen, hn } = t.readings;
-  if (elfa || bluesky) out.push(`${compact((elfa?.value ?? 0) + (bluesky?.value ?? 0))} posts`);
-  if (gdelt && gdelt.value > 0) out.push(`${compact(gdelt.value)} articles`);
-  if (wikipedia) out.push(`${compact(wikipedia.value)} readers`);
+  if (elfa || bluesky) out.push(count((elfa?.value ?? 0) + (bluesky?.value ?? 0), "post", "posts"));
+  if (gdelt && gdelt.value > 0) out.push(count(gdelt.value, "article", "articles"));
+  if (wikipedia) out.push(count(wikipedia.value, "reader", "readers"));
   if (nansen) out.push(`smart money ${nansen.value >= 0 ? "+" : "-"}$${compact(Math.abs(nansen.value))}`);
   if (hn && hn.value > 0) out.push(`${compact(hn.value)} on Hacker News`);
   return out;

@@ -39,4 +39,8 @@ describe("attention story", () => {
     expect(story({ elfa: r(8), gdelt: r(0), hn: r(0) })).toEqual(["8 posts"]);
     expect(story({ gdelt: r(32), nansen: r(-25_000) })).toEqual(["32 articles", "smart money -$25K"]);
   });
+
+  test("one of a kind reads singular", () => {
+    expect(story({ bluesky: r(1), gdelt: r(1), wikipedia: r(1) })).toEqual(["1 post", "1 article", "1 reader"]);
+  });
 });
