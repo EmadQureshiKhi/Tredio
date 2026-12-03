@@ -3,12 +3,13 @@ import { allowanceOf, linksPerDay, NO_STANDING, rankingNeeds } from "../src/stan
 
 describe("standing", () => {
   test("a new account starts small; days with trades and volume raise the allowance, to a ceiling", () => {
-    expect(allowanceOf(NO_STANDING)).toEqual({ perHour: 30, perDay: 60, solPerDay: 0.015 });
-    expect(allowanceOf({ ...NO_STANDING, activeDays: 4, volumeUsdc: 1_000 })).toEqual({ perHour: 45, perDay: 180, solPerDay: 0.04 });
+    expect(allowanceOf(NO_STANDING)).toEqual({ perHour: 60, perDay: 60, solPerDay: 0.015 });
+    expect(allowanceOf({ ...NO_STANDING, activeDays: 4, volumeUsdc: 1_000 })).toEqual({ perHour: 60, perDay: 180, solPerDay: 0.04 });
+    expect(allowanceOf({ ...NO_STANDING, activeDays: 30, volumeUsdc: 1_000 })).toEqual({ perHour: 208, perDay: 830, solPerDay: 0.17 });
     expect(allowanceOf({ ...NO_STANDING, activeDays: 200, volumeUsdc: 10_000_000 })).toEqual({ perHour: 240, perDay: 2_000, solPerDay: 0.25 });
+    // The team's accounts (house liquidity and demo traders, labelled by the admin) get the ceiling.
     expect(allowanceOf({ ...NO_STANDING, label: 1 })).toEqual({ perHour: 240, perDay: 2_000, solPerDay: 0.25 });
-    // A demo trader earns its allowance like anyone.
-    expect(allowanceOf({ ...NO_STANDING, label: 2 })).toEqual(allowanceOf(NO_STANDING));
+    expect(allowanceOf({ ...NO_STANDING, label: 2 })).toEqual({ perHour: 240, perDay: 2_000, solPerDay: 0.25 });
   });
 
   test("ranking needs list what is missing, and links grow with days of trading", () => {
