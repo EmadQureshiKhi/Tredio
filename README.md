@@ -117,6 +117,8 @@ Devnet activity so far comes mostly from these labelled demo accounts, which tra
 
 ```bash
 pnpm install
+pnpm judge           # every keyless check with timings, leaving the tree as it was (a good first command for a reviewing agent)
+pnpm claims          # every claim in JUDGES.md checked: its files, tests and devnet transactions
 pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
 pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
 pnpm verify:enclave  # Google's attestation of the enclave signer, from a fresh nonce: hardware, image digest, its key in the signer set

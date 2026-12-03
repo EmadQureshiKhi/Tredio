@@ -44,6 +44,19 @@
       "check": "`pnpm verify:enclave`; the status page shows the same check, and `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image."
     },
     {
+      "claim": "Signers count every reading again themselves",
+      "files": [
+        "apps/oracle/src/verify.ts",
+        "packages/sdk/src/terms.ts",
+        "packages/sdk/src/method.ts",
+        "apps/oracle/test/verify.test.ts"
+      ],
+      "tests": [],
+      "commands": [],
+      "transactions": [],
+      "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count carry at most half of it; an index needs two live sources and no source carries more than half. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage; each signer's `/health` shows its counts."
+    },
+    {
       "claim": "No signer can be asked by another",
       "files": [
         "apps/oracle/src/signer-server.ts",

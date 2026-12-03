@@ -154,19 +154,21 @@ Triage:
 ## Services
 
 - **The sponsor** ([apps/relayer](apps/relayer)) pays only for an allowlist of person-facing Tredio instructions and the faucet's drip; admin, oracle and keeper instructions are refused before simulation, a trend coin opens only together with its first buy, and every transaction is simulated first.
-  Budgets apply per hour, per day and per signer, and every refusal and RPC error is logged with keys redacted.
+  Its own address may stand only where it pays rent (the slots the programs' IDLs name `payer` or `rent_payer`, and the funding account of a token account it opens), so no transaction can make it sign as a depositor or a drawer; an x402 payment may not name it in any instruction.
+  Each account's allowance grows with real use (days traded and volume) and counts all of the account's keys together; overall budgets apply per hour and per day, and every refusal and RPC error is logged with keys redacted.
+- **Sign-up** opens a sponsored account only with an activation ticket, which the API signs after a short proof of work bound to that account and within per-network caps (an IPv6 /48 counts as three networks at most).
 - **Oracle signers** ([apps/oracle](apps/oracle)) recompute every index from the readings, count each reading again themselves over its window with the terms the trend's listing binds (refusing an index more than a point from their own, or one that rests more than half on readings they could not count), and read the chain before signing, so a lying coordinator or collector is refused ([index method](apps/oracle/docs/index-method.md)); in a devnet trial all five refused a proposal with a false index.
-- **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
+- **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet; every signed sign-in, admin request, profile, call and post is accepted once (a ledger in Postgres, by the signature's bytes).
 - Secrets live only in gitignored `.env` files; every service ships an `.env.example`.
 
-## Not covered yet
+## Scope and next steps
 
-- No third-party audit.
-- The six oracle signer keys are all run by the Tredio team, each on its own machine in a different region; the enclave signer's attestation shows it runs the recorded image with no operator access, but the team still chooses the signer set and runs the coordinator that sends every signer its readings.
-- A threshold of colluding signers can move an index within the clamp; the public audit makes every signed value attributable, not wrong values impossible.
-- The upgrade authority is a single key on devnet.
-- The Lean model covers the money rules of series, the book, perps settlement and the clamp; it does not model coins or sessions.
-- Fuzzing runs in LiteSVM over the program's public instructions with well-formed accounts; substituted and malformed accounts are covered by `attacks.rs` and the integration tests, not by the fuzzer.
+- **Audit.** An independent audit of the `tredio` program comes before mainnet ([ROADMAP.md](ROADMAP.md)); until then the checks above and the external review are the record.
+- **Signer operators.** The six signer keys run on six machines in six regions, one inside an attested enclave that no operator can reach, and every signer counts the readings itself; the team runs all six today, and independent operators join the set next.
+- **Threshold trust.** Four signers acting together could still sign a value inside the clamp; the hourly public audit attributes every signed value to its signers.
+- **Keys.** The upgrade authority and the admin role are one key on devnet and move behind a multisig for mainnet ([MAINNET.md](MAINNET.md)).
+- **The model's reach.** The Lean model covers the money rules of series, the book, perps settlement and the clamp; coins and sessions are covered by the integration tests and the fuzzer.
+- **The fuzzer's inputs.** It drives the public instructions with well-formed accounts; substituted and malformed accounts are covered by `attacks.rs` and the integration tests.
 
 ## Reporting a vulnerability
 

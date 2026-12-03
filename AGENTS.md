@@ -14,7 +14,7 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 - `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
 - `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
 - `skills/tredio/SKILL.md`: the agent skill for using Tredio.
-- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `x402-demo.ts`, `signals-demo.ts`.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`.
 - `deploy/`: Docker Compose for the hosted services and the signer hosts.
 - `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
 - `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
@@ -23,6 +23,8 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 
 ```bash
 pnpm install
+pnpm judge                     # every keyless read-only check with timings (chain, enclave, audit, tests, typecheck, lint); leaves the tree as it was
+pnpm claims                    # every claim in JUDGES.md: its files, tests and devnet transactions checked (claims.json is the same list as data)
 pnpm test                      # every TypeScript package's tests
 pnpm typecheck
 pnpm lint
