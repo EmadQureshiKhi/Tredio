@@ -20,7 +20,8 @@
     "verify": "bun scripts/verify.ts",
     "audit:index": "bun scripts/audit-index.ts",
     "security": "bun scripts/security.ts",
-    "verify:enclave": "bun scripts/verify-enclave.ts"
+    "verify:enclave": "bun scripts/verify-enclave.ts",
+    "claims": "bun scripts/claims.ts"
   },
   "devDependencies": {
     "@noble/curves": "2.2.0",
