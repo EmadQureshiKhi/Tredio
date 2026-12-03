@@ -106,7 +106,11 @@ function hermeticTypecheck(): () => void {
       const before = existsSync(env) ? { bytes: readFileSync(env), stat: statSync(env) } : null;
       return { env, scratch, aside, before };
     });
+  let undone = false;
+  // Once only: a signal and the step's own end may both ask.
   return () => {
+    if (undone) return;
+    undone = true;
     for (const s of saved) {
       rmSync(s.scratch, { recursive: true, force: true });
       if (s.aside) renameSync(s.aside, s.scratch);
