@@ -1,11 +1,12 @@
 //! Fuzzing the compiled program in LiteSVM: random sequences of mints, redemptions, book orders,
 //! cancels, oracle reports, perp requests, fills, closes, liquidations and added margin, coin buys
-//! and sells on the curve and in its graduated pool, pool deposits, withdrawals and deposits,
-//! across several traders. After every step the invariants must hold:
+//! and sells on the curve and in its graduated pool, pool deposits, withdrawals and deposits, and
+//! outcome tokens taken out to wallets and brought back, across several traders. After every step
+//! the invariants must hold:
 //! - the vault's USDC equals everything the program owes (accounts, series backing, seats, resting
 //!   bids' locks, fees, the pool and its margin, escrowed perp requests, curation rewards, the
 //!   coin curve's reserves and its graduated pool);
-//! - each side's supply equals what positions, seats and resting asks hold;
+//! - each side's supply equals what positions, wallets, seats and resting asks hold;
 //! - the book is never crossed;
 //! - the pool's margin equals the margin of open positions, and each side's open interest equals
 //!   its open positions;
@@ -71,6 +72,13 @@ impl Fuzz {
         for _ in 0..4 {
             let (w, _s, a) = trader(&mut o, 5_000 * USDC, 0);
             traders.push((w, a));
+        }
+        // Each trader's wallet can hold the series' Up and Down tokens as SPL.
+        for (w_, _) in &traders {
+            for m in [pda(&[b"up", &sid(1)], &tredio_id()), pda(&[b"down", &sid(1)], &tredio_id())] {
+                let a = ata(&w_.pubkey(), &m);
+                o.s.w.send(&[], vec![solana_instruction::Instruction::new_with_bytes(ata_program(), &[1], vec![ws(payer.pubkey()), w(a), r(w_.pubkey()), r(m), r(system()), r(token_program())])]).ok();
+            }
         }
         let (hw, ha) = (traders[0].0.insecure_clone(), traders[0].1);
         o.s.w.send(&[&hw], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: 2_000 * USDC }, vec![w(pool), w(ha), rs(hw.pubkey())])]).ok();
@@ -199,9 +207,11 @@ impl Fuzz {
                         .unwrap_or(0)
                 })
                 .sum();
+            let mint = pda(&[if side == 0 { b"up".as_slice() } else { b"down".as_slice() }, &sid(1)], &tredio_id());
+            let in_wallets: u64 = self.traders.iter().map(|(w_, _)| self.o.s.w.token_balance(&ata(&w_.pubkey(), &mint))).sum();
             let seat: u64 = m.seats.iter().map(|x| if side == 0 { x.up } else { x.down }).sum();
             let resting: u64 = m.books[ask_book][..m.len[ask_book] as usize].iter().map(|o| o.size).sum();
-            assert_eq!(supply, held + seat + resting, "step {step} ({what}): side {side} supply equals what is held");
+            assert_eq!(supply, held + in_wallets + seat + resting, "step {step} ({what}): side {side} supply equals what is held");
             let bids = &m.books[ask_book - 1][..m.len[ask_book - 1] as usize];
             let asks = &m.books[ask_book][..m.len[ask_book] as usize];
             if let (Some(b), Some(a)) = (bids.last(), asks.last()) {
@@ -227,7 +237,7 @@ fn random_sequences_keep_the_invariants() {
             let (wallet, acct) = (f.traders[i].0.insecure_clone(), f.traders[i].1);
             let payer = f.o.s.w.payer.insecure_clone();
             let what;
-            let sent = match rng.gen_range(0..17) {
+            let sent = match rng.gen_range(0..18) {
                 0 | 1 => {
                     what = "mint";
                     mint(&mut f.o, f.series, 1, acct, &wallet, rng.gen_range(1..200) * USDC)
@@ -374,6 +384,29 @@ fn random_sequences_keep_the_invariants() {
                         &[&wallet],
                         vec![ix(tredio_id(), tredio::instruction::AddMargin { amount }, vec![w(acct), w(pos), w(f.pool), rs(wallet.pubkey())])],
                     )
+                }
+                17 => {
+                    // Outcome tokens out to the trader's wallet, or back into a position (any
+                    // trader's: anyone holding them may deposit them into an account).
+                    let up = rng.gen_bool(0.5);
+                    let mint = pda(&[if up { b"up".as_slice() } else { b"down".as_slice() }, &sid(1)], &tredio_id());
+                    let tokens = ata(&wallet.pubkey(), &mint);
+                    let amount = rng.gen_range(1..40) * 1_000_000;
+                    if rng.gen_bool(0.5) {
+                        what = "outcome out";
+                        let metas = vec![r(f.o.s.config), r(f.series), w(mint), r(acct), w(position_of(&acct, 1)), w(tokens), rs(wallet.pubkey()), r(token_program())];
+                        f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::WithdrawOutcome { amount }, metas)])
+                    } else {
+                        what = "outcome back";
+                        let held = f.o.s.w.token_balance(&tokens);
+                        if held == 0 {
+                            continue;
+                        }
+                        let amount = (amount.min(held) / 1_000).max(1) * 1_000;
+                        let amount = amount.min(held);
+                        let to = f.traders[rng.gen_range(0..f.traders.len())].1;
+                        f.o.s.w.send(&[&wallet], vec![deposit_outcome_ix(f.series, 1, mint, to, tokens, &wallet.pubkey(), &payer.pubkey(), amount)])
+                    }
                 }
                 _ => {
                     // The keeper's work: fill, close or liquidate a position.
