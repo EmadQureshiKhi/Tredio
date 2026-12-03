@@ -27,6 +27,9 @@ export function readSecret(value: string): string {
   return v;
 }
 
+/** A key given as a file path (any length), or inline as its JSON array or base58 secret (32 characters or more). */
+const keySource = z.string().refine((v) => /^(\/|~\/|\.\.?\/)/.test(v.trim()) || v.trim().length >= 32, "a keypair file's path, its JSON array or a base58 secret");
+
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   LOG_LEVEL: z.string().default("info"),
@@ -161,7 +164,7 @@ const schema = z.object({
    * (the config's ticket signer is this key's address): a keypair file's path, its JSON array or a
    * base58 secret. Without it the API issues none.
    */
-  ACTIVATION_TICKET_KEY: optional(z.string().min(32)),
+  ACTIVATION_TICKET_KEY: optional(keySource),
   /** Sign-up caps: tickets per client address per hour and per day, and for everyone per hour and per day. */
   ACTIVATION_TICKETS_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(3),
   ACTIVATION_TICKETS_PER_IP_PER_DAY: z.coerce.number().int().positive().default(10),
@@ -188,7 +191,7 @@ const schema = z.object({
    * The key that commits each signal on chain in a Memo transaction (it pays the fee, about 5,000
    * lamports): a keypair file's path, its JSON array or a base58 secret. Signals are off without it.
    */
-  SIGNALS_MEMO_KEY: optional(z.string().min(32)),
+  SIGNALS_MEMO_KEY: optional(keySource),
   /**
    * The x402 facilitator: the sponsor service's x402 endpoint (`<sponsor URL>/x402`). The paid
    * routes are off without it. Prices are USDC units (6 decimals), paid to the deployment's treasury.
