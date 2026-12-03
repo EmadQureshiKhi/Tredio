@@ -106,14 +106,24 @@ impl Oracle {
     }
 
     pub fn send_listing(&mut self, signers: &[usize], l: Vec<u8>, number: u32) -> Sent {
+        self.send_listing_after(signers, l, number, None)
+    }
+
+    /// Lists into a slot a retired trend (`previous`) held: the listing names its perp market.
+    pub fn list_reusing(&mut self, signers: &[usize], slot: u8, number: u32, id: &str, index: u64, previous: u32) -> Sent {
+        let l = self.listing(slot, number, id, index, self.now() - 5, 6, false);
+        self.send_listing_after(signers, l, number, Some(previous))
+    }
+
+    pub fn send_listing_after(&mut self, signers: &[usize], l: Vec<u8>, number: u32, previous: Option<u32>) -> Sent {
         let keys: Vec<&SigningKey> = signers.iter().map(|&i| &self.keys[i]).collect();
         let trend = pda(&[b"trend", &number.to_le_bytes()], &tredio_id());
         let payer = self.s.w.payer.insecure_clone();
-        let list = ix(
-            tredio_id(),
-            tredio::instruction::ListTrend { listing: l.clone(), number },
-            vec![r(self.s.config), w(self.registry), w(trend), ws(payer.pubkey()), r(ix_sysvar()), r(system())],
-        );
+        let mut metas = vec![r(self.s.config), w(self.registry), w(trend), ws(payer.pubkey()), r(ix_sysvar()), r(system())];
+        if let Some(p) = previous {
+            metas.push(r(pda(&[b"perp", &p.to_le_bytes()], &tredio_id())));
+        }
+        let list = ix(tredio_id(), tredio::instruction::ListTrend { listing: l.clone(), number }, metas);
         self.s.w.send(&[], vec![sigs(&keys, &l, 2), list])
     }
 

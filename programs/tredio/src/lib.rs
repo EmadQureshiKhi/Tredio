@@ -138,6 +138,11 @@ pub mod tredio {
         book::cancel(ctx, side, dir, seq)
     }
 
+    /// Anyone cancels a resting order the index has left more than 0.25 USDC behind.
+    pub fn prune_order(ctx: Context<PruneOrder>, side: u8, dir: u8, seq: u64) -> Result<()> {
+        book::prune_order(ctx, side, dir, seq)
+    }
+
     pub fn collect(ctx: Context<Collect>) -> Result<()> {
         book::collect(ctx)
     }

@@ -518,8 +518,12 @@ pub struct ExecutePerp<'info> {
     pub system_program: Program<'info, System>,
 }
 
+/// How long after its deadline a pending open may still fill at the report that answered it.
+pub const EXECUTE_GRACE_SECS: i64 = 300;
+
 /// Anyone fills a pending request at the first index a newer report set, or refunds it after its
-/// deadline. Refusals of the order itself refund it instead of failing, so the keeper's call
+/// deadline (an open answered in time but executed more than `EXECUTE_GRACE_SECS` after its
+/// deadline refunds too). Refusals of the order itself refund it instead of failing, so the keeper's call
 /// always clears it.
 pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
@@ -550,6 +554,11 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
         return refund_or_reopen(ctx, 2);
     }
     if p.state == PENDING_OPEN {
+        // Executed long after its deadline (the keeper stalled), an open refunds instead of filling
+        // at an old price: nobody gets to pick when to open at a price already public.
+        if now > p.deadline.saturating_add(EXECUTE_GRACE_SECS) {
+            return refund_or_reopen(ctx, 1);
+        }
         if !active {
             return refund_or_reopen(ctx, 3);
         }

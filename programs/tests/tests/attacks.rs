@@ -55,6 +55,10 @@ fn place(o: &mut Oracle, series: Address, market: Address, id: u64, acct: Addres
     )
 }
 
+fn cost_of(size: u64, tick: u16) -> u64 {
+    size * tick as u64 * 1_000 / 1_000_000
+}
+
 fn read_market(o: &Oracle, market: Address) -> Market {
     let acc = o.s.w.svm.get_account(&market).unwrap();
     unsafe { std::ptr::read_unaligned(acc.data[8..].as_ptr() as *const Market) }
@@ -102,9 +106,9 @@ fn f2_dust_cannot_fill_the_book() {
     assert_eq!(read_market(&o, market).len[0], 0, "orders under the minimum do not rest");
     assert_eq!(usdc(&o, &a), 100 * USDC, "and lock nothing");
 
-    // Bids worth the minimum rest; 128 of them fill the book at the worst tick.
+    // Bids worth the minimum rest; 128 of them fill the book at the worst tick inside the rest band.
     for _ in 0..128 {
-        place(&mut o, series, market, 1, a, &wa, BUY, 1, 100 * TOKEN, GTC).ok();
+        place(&mut o, series, market, 1, a, &wa, BUY, 300, 334_000, GTC).ok();
     }
     assert_eq!(read_market(&o, market).len[0], 128);
     // A better bid takes the place of the worst one, whose lock goes back to its seat.
@@ -113,10 +117,10 @@ fn f2_dust_cannot_fill_the_book() {
     let m = read_market(&o, market);
     assert_eq!(m.len[0], 128);
     assert_eq!(m.books[0][127].tick, 400, "the new bid is the best");
-    assert_eq!(m.seats[0].usdc, 100_000, "the evicted bid's 0.10 USDC lock is in the attacker's seat");
+    assert_eq!(m.seats[0].usdc, cost_of(334_000, 300), "the evicted bid's lock is in the attacker's seat");
     // An order no better than the worst of a full book does not rest, and the call still succeeds.
     let before = usdc(&o, &b);
-    place(&mut o, series, market, 1, b, &wb, BUY, 1, 100 * TOKEN, GTC).ok();
+    place(&mut o, series, market, 1, b, &wb, BUY, 300, 334_000, GTC).ok();
     assert_eq!(usdc(&o, &b), before);
     assert_eq!(read_market(&o, market).len[0], 128);
 }
@@ -248,9 +252,11 @@ fn f5_a_retired_slot_waits_for_its_series() {
     settle(&mut o, series).ok();
     let s: Series = o.s.w.account(&series);
     assert_eq!(s.outcome, tredio::instructions::DOWN);
-    // Ten days after retirement the slot is free again.
+    // Ten days after retirement the slot is free again, once the listing shows the retired trend has
+    // no open perp position (it never had a perp market here).
     o.at(NOW + 7_200 + 10 * 86_400);
-    o.list(&[0, 1, 2], 0, 2, "nvidia", 40 * P).ok();
+    o.list(&[0, 1, 2], 0, 2, "nvidia", 40 * P).fails_with("OpenPerps");
+    o.list_reusing(&[0, 1, 2], 0, 2, "nvidia", 40 * P, 1).ok();
 }
 
 fn graduated() -> (Oracle, Address, Keypair, Address) {

@@ -132,4 +132,8 @@ pub enum TredioError {
     PositionNotEmpty,
     #[msg("the zero address is not allowed here")]
     ZeroAddress,
+    #[msg("the order rests close enough to the attention-implied value")]
+    OrderInBand,
+    #[msg("a perp position of the slot's retired trend is still open")]
+    OpenPerps,
 }

@@ -7,6 +7,7 @@ use anchor_lang::prelude::*;
 use crate::auth;
 use crate::error::TredioError;
 use crate::registry::{self, Params, ParamsChanged, Registry, RegistryParams, Trend, TrendListed, SIGNED_OFFSET};
+use crate::instructions::perps::PerpMarket;
 use crate::state::{pause, Config};
 
 #[derive(Accounts)]
@@ -79,6 +80,22 @@ pub struct ListTrend<'info> {
     pub system_program: Program<'info, System>,
 }
 
+/// A retired trend's slot is listed again only once none of its perp positions is open (they settle
+/// at the final index the slot still holds): the first remaining account must be that trend's perp
+/// market, which does not exist if nobody ever traded it.
+fn require_no_open_perps(remaining: &[AccountInfo], number: u32) -> Result<()> {
+    let m = remaining.first().ok_or(TredioError::OpenPerps)?;
+    let (want, _) = Pubkey::find_program_address(&[b"perp", &number.to_le_bytes()], &crate::ID);
+    require_keys_eq!(m.key(), want, TredioError::OpenPerps);
+    if m.data_is_empty() {
+        return Ok(());
+    }
+    require_keys_eq!(*m.owner, crate::ID, TredioError::OpenPerps);
+    let pm = PerpMarket::try_deserialize(&mut &m.data.borrow()[..])?;
+    require!(pm.long_qty == 0 && pm.short_qty == 0, TredioError::OpenPerps);
+    Ok(())
+}
+
 /// `listing` must stay the first argument: the signers' signatures cover it in place.
 pub fn list_trend(ctx: Context<ListTrend>, listing: Vec<u8>, number: u32) -> Result<()> {
     require!(ctx.accounts.config.paused & pause::REPORTS == 0, TredioError::Paused);
@@ -88,6 +105,10 @@ pub fn list_trend(ctx: Context<ListTrend>, listing: Vec<u8>, number: u32) -> Res
     require!(l.number == number, TredioError::WrongTrendNumber);
     let mut r = ctx.accounts.registry.load_mut()?;
     let signers = threshold_signed(&ctx.accounts.instructions, &r, &listing)?;
+    let old = r.slots.get(l.slot as usize).ok_or(TredioError::UnknownTrend)?;
+    if old.status == registry::STATUS_RETIRED && now.saturating_sub(old.status_since) >= registry::SLOT_REUSE_AFTER {
+        require_no_open_perps(ctx.remaining_accounts, old.number)?;
+    }
     r.list(&l, now)?;
     let t = &mut ctx.accounts.trend;
     t.number = l.number;

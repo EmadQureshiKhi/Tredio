@@ -410,7 +410,6 @@ pub fn buy_coin(mut ctx: Context<CoinTradeAccounts>, usdc_in: u64, min_out: u64)
 pub fn sell_coin(mut ctx: Context<CoinTradeAccounts>, coins_in: u64, min_out: u64) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     init_holding(&mut ctx);
-    ctx.accounts.account.authorize(&ctx.accounts.signer.key(), action::COIN_TRADE, 0, now)?;
     let h = &mut ctx.accounts.holding;
     h.coins = h.coins.checked_sub(coins_in).ok_or(TredioError::InsufficientTokens)?;
     let c = &mut ctx.accounts.curve;
@@ -431,6 +430,8 @@ pub fn sell_coin(mut ctx: Context<CoinTradeAccounts>, coins_in: u64, min_out: u6
         (out, fee, false)
     };
     ctx.accounts.account.credit(u64_of(out)?)?;
+    // What a session sells coins for counts against its daily cap, as what it spends on a buy does.
+    ctx.accounts.account.authorize(&ctx.accounts.signer.key(), action::COIN_TRADE, u64_of(out)?, now)?;
     let c = &ctx.accounts.curve;
     let spot = if graduated { mul_div_floor(c.pool_quote, 1_000_000_000_000_000_000 * 1_000_000, c.pool_coins.max(1))? } else { c.math.spot_wad()? };
     emit!(CoinTrade {

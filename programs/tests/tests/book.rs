@@ -83,6 +83,23 @@ impl Book {
         )
     }
 
+    fn prune(&mut self, dir: u8, seq: u64) -> Sent {
+        let stranger = self.o.s.w.funded();
+        self.o.s.w.send_by(
+            &stranger.insecure_clone(),
+            &[&stranger],
+            vec![ix(tredio_id(), tredio::instruction::PruneOrder { side: SIDE_UP, dir, seq }, vec![r(self.o.s.config), r(self.o.registry), r(self.series), w(self.market)])],
+        )
+    }
+
+    /// Reports `index` for the trend `dt` seconds from now.
+    fn report(&mut self, run: u64, index: u64, dt: i64) {
+        let t = self.o.now() + dt;
+        self.o.at(t);
+        let rep = self.o.report(run, t, &[(0, 1, index)]);
+        self.o.submit(&[0, 1, 2], rep).ok();
+    }
+
     fn market(&self) -> Market {
         let acc = self.o.s.w.svm.get_account(&self.market).unwrap();
         assert!(acc.data.len() >= 8 + std::mem::size_of::<Market>());
@@ -273,4 +290,68 @@ fn an_expired_market_is_cleaned_up_and_closed() {
     assert!(after + 10_000 > before + rent, "the rent came back");
     let s: tredio::instructions::Series = b.o.s.w.account(&b.series);
     assert_eq!(s.market, anchor_lang::prelude::Pubkey::default());
+}
+
+/// An order rests only within 0.25 USDC of the attention-implied value; one the index has left
+/// further behind is cancelled by anyone, and its seat is freed once collected, so far-off orders
+/// cannot hold the book's places or its makers' seats.
+#[test]
+fn far_off_orders_neither_rest_nor_keep_their_seats() {
+    let mut b = setup();
+    let (wa, _, a) = trader(&mut b.o, 100 * USDC, 100 * USDC);
+    // Up is worth about 0.50 at the open: a bid at 0.10 does not rest, one at 0.30 does.
+    b.place(a, &wa, BUY, 100, TOKEN, GTC, 40).ok();
+    assert_eq!(b.market().len[0], 0);
+    assert_eq!(b.usdc(&a), 100 * USDC, "nothing locked");
+    b.place(a, &wa, BUY, 300, TOKEN, GTC, 40).ok();
+    let seq = b.market().books[0][0].seq;
+    b.prune(BUY, seq).fails_with("OrderInBand");
+    // The index climbs until Up is worth well over 0.55: the bid at 0.30 is left behind.
+    let mut index = 40_000_000u64;
+    for run in 1..=12 {
+        index = (index * 13 / 10).min(99_000_000);
+        b.report(run, index, 60);
+    }
+    b.prune(BUY, seq).ok();
+    let m = b.market();
+    assert_eq!(m.len[0], 0);
+    assert_eq!((m.seats[0].owner, m.seats[0].usdc, m.seats[0].orders), (pk(&a), 300_000, 0));
+    // Anyone collects: the lock returns to the account and the seat is free for another maker.
+    b.collect(a).ok();
+    assert_eq!(b.market().seats[0].owner, Default::default());
+    assert_eq!(b.usdc(&a), 100 * USDC);
+}
+
+/// Every order needs a fresh index: when reports stop, nobody trades the series on old data (or
+/// toward a void), while cancelling and collecting still work.
+#[test]
+fn trading_waits_for_a_fresh_index_and_exits_still_work() {
+    let mut b = setup();
+    let (wa, _, a) = trader(&mut b.o, 100 * USDC, 100 * USDC);
+    b.place(a, &wa, BUY, 450, TOKEN, GTC, 40).ok();
+    let seq = b.market().books[0][0].seq;
+    let t = b.o.now();
+    b.o.at(t + 601);
+    b.place(a, &wa, BUY, 460, TOKEN, GTC, 40).fails_with("IndexStale");
+    b.cancel(a, &wa, BUY, seq).ok();
+    b.collect(a).ok();
+    assert_eq!(b.usdc(&a), 100 * USDC);
+}
+
+/// What a session sells counts against its daily cap at the worst case its anchor allows (0.10 USDC
+/// under the implied value a token), so a stolen session key cannot dump the account's tokens.
+#[test]
+fn what_a_session_sells_counts_against_its_daily_cap() {
+    let mut b = setup();
+    let (wa, s, a) = trader(&mut b.o, 100 * USDC, USDC);
+    mint(&mut b.o, b.series, 1, a, &wa, 20 * USDC).ok();
+    let (wb, _, bidder) = trader(&mut b.o, 100 * USDC, 100 * USDC);
+    b.place(bidder, &wb, BUY, 450, 20 * TOKEN, GTC, 40).ok();
+    // Twenty tokens put 2 USDC at risk, over the 1 USDC cap; five put 0.50 under it.
+    b.place(a, &s, SELL, 400, 20 * TOKEN, IOC, 40).fails_with("DailyCapReached");
+    b.place(a, &s, SELL, 400, 5 * TOKEN, IOC, 40).ok();
+    assert_eq!(b.up(&a), 15 * TOKEN);
+    // The owner's own wallet is not capped.
+    b.place(a, &wa, SELL, 400, 15 * TOKEN, IOC, 40).ok();
+    assert_eq!(b.up(&a), 0);
 }

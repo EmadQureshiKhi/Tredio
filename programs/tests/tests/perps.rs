@@ -164,6 +164,27 @@ fn a_known_next_move_cannot_be_traded() {
 }
 
 #[test]
+fn an_open_executed_long_after_its_deadline_refunds_instead_of_filling_at_an_old_price() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let (_, pos) = p.request_open(a, &s, true, 100 * USDC, 20_000, 60 * P);
+    // The next report answers it in time, but nobody executes it until well past its deadline.
+    p.report(50 * P, 30);
+    let deadline = p.o.s.w.account::<PerpPosition>(&pos).deadline;
+    p.o.at(deadline + tredio::instructions::EXECUTE_GRACE_SECS + 1);
+    p.execute(a, pos).ok();
+    assert_eq!(p.usdc(&a), 1_000 * USDC, "refunded in full");
+    assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.data.is_empty() || x.lamports == 0).unwrap_or(true), "the request is gone");
+    // Executed within the grace, the same kind of request fills at the report that answered it.
+    let (_, pos) = p.request_open(a, &s, true, 100 * USDC, 20_000, 60 * P);
+    p.report(50 * P, 30);
+    let deadline = p.o.s.w.account::<PerpPosition>(&pos).deadline;
+    p.o.at(deadline + 60);
+    p.execute(a, pos).ok();
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
+}
+
+#[test]
 fn requests_refund_after_their_deadline_and_cannot_be_cancelled() {
     let mut p = setup(10_000 * USDC);
     let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);

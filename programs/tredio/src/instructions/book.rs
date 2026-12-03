@@ -5,9 +5,13 @@
 //! proceeds land in their seat inside the market, so a fill never needs the maker's accounts and
 //! no crank is needed to trade. Anyone may later move a seat's balance back to its owner.
 //!
-//! Every fill is at the maker's tick; the taker pays a fee on filled USDC only. Orders a session
-//! key places are anchored: they may not fill more than 0.10 USDC away from the attention-implied
-//! value. A sweep that stops at the fill cap never leaves its remainder resting across the book.
+//! Every fill is at the maker's tick; the taker pays a fee on filled USDC only. Every order needs a
+//! fresh index on a live trend. Orders a session key places are anchored: they may not fill more
+//! than 0.10 USDC away from the attention-implied value, and what a session sells counts against
+//! its daily cap at that worst case. A sweep that stops at the fill cap never leaves its remainder
+//! resting across the book. An order rests only within 0.25 USDC of the implied value, and anyone
+//! may cancel one that the index has left further behind, so far-off orders cannot hold the
+//! book's places or its makers' seats.
 //!
 //! The market is a keypair account (too large for a program to create), recorded in its series.
 use anchor_lang::prelude::*;
@@ -26,6 +30,9 @@ pub const MAX_TICK: u16 = 999;
 pub const LOT: u64 = 1_000;
 pub const ONE_USDC: u64 = 1_000_000;
 pub const MAX_DEVIATION: u64 = 100_000;
+/// How far from the attention-implied value an order may rest (0.25 USDC), and beyond which anyone
+/// may cancel it: a bid that far below it, an ask that far above it.
+pub const REST_BAND: u64 = 250_000;
 pub const MAX_FILLS: u8 = 40;
 /// The smallest order that may rest on the book, by what it locks (0.10 USDC): one-lot dust cannot
 /// fill a book's places or its seats.
@@ -346,15 +353,11 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     let signer = ctx.accounts.signer.key();
     let account_key = ctx.accounts.account.key();
 
-    // Session orders are anchored to the attention-implied value of an index that is fresh and
-    // not retired.
+    // Every order needs a fresh index on a live trend: nobody trades a series whose measurement
+    // stopped, on old data or toward a void. Session orders are anchored to the implied value.
+    let fair = fair_value(&ctx.accounts.registry, series, o.side, now)?;
     let mut limit = o.tick;
     if ctx.accounts.account.is_session(&signer) {
-        let r = ctx.accounts.registry.load()?;
-        let t = r.slot_of(series.slot, series.trend_number)?;
-        require!(t.status != STATUS_RETIRED && t.is_fresh(r.params.staleness_limit, now), TredioError::IndexStale);
-        let up = u64::try_from(fair_up_usdc(t.index, series.opening_index, (series.expiry - now) as u64)?).map_err(|_| TredioError::Overflow)?;
-        let fair = if o.side == SIDE_UP { up } else { ONE_USDC - up };
         limit = anchored_limit(o.dir, fair, o.tick);
     }
 
@@ -416,6 +419,9 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     let p = &mut ctx.accounts.position;
     init_position(p, account_key, series.id, ctx.bumps.position, ctx.accounts.payer.key());
     let mut outflow = 0u64;
+    // Tokens a session sells, filled or resting: each may go up to MAX_DEVIATION under the implied
+    // value, so that worst case counts against the session's daily cap.
+    let mut sold = if o.dir == SELL { filled } else { 0 };
     if o.dir == BUY {
         let paid = usdc_total.checked_add(fee_total).ok_or(TredioError::Overflow)?;
         a.debit(paid)?;
@@ -440,6 +446,8 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
             Some(3)
         } else if full && !m.beats_worst(rest_book, limit) {
             Some(4)
+        } else if !within_rest_band(o.dir, fair, limit) {
+            Some(6)
         } else if m.seat_of(&account_key).is_none() && m.seats.iter().all(|s| s.owner != Pubkey::default()) {
             Some(5)
         } else {
@@ -459,6 +467,7 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
             } else {
                 let b = side_bal(p, o.side);
                 *b = b.checked_sub(left).ok_or(TredioError::InsufficientTokens)?;
+                sold = sold.checked_add(left).ok_or(TredioError::Overflow)?;
             }
             let seat = m.take_seat(&account_key)?;
             m.seats[seat].orders += 1;
@@ -468,7 +477,63 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
             emit!(OrderPlaced { series: series.id, side: o.side, dir: o.dir, seq, owner: account_key, tick: limit, size: left });
         }
     }
+    let at_risk = u64::try_from(mul_div_ceil(sold as u128, MAX_DEVIATION as u128, ONE_USDC as u128)?).map_err(|_| TredioError::Overflow)?;
+    outflow = outflow.checked_add(at_risk).ok_or(TredioError::Overflow)?;
     a.authorize(&signer, action::PLACE_ORDER, outflow, now)
+}
+
+/// The attention-implied value of `side` (USDC per token) from a fresh index of a live trend.
+fn fair_value(registry: &AccountLoader<Registry>, series: &Series, side: u8, now: i64) -> Result<u64> {
+    let r = registry.load()?;
+    let t = r.slot_of(series.slot, series.trend_number)?;
+    require!(t.status != STATUS_RETIRED && t.is_fresh(r.params.staleness_limit, now), TredioError::IndexStale);
+    let up = u64::try_from(fair_up_usdc(t.index, series.opening_index, (series.expiry - now) as u64)?).map_err(|_| TredioError::Overflow)?;
+    Ok(if side == SIDE_UP { up } else { ONE_USDC - up })
+}
+
+/// Whether an order at `tick` may rest: a bid no more than `REST_BAND` under the implied value, an
+/// ask no more than `REST_BAND` over it.
+pub fn within_rest_band(dir: u8, fair: u64, tick: u16) -> bool {
+    let price = tick as u64 * TICK;
+    if dir == BUY {
+        price.saturating_add(REST_BAND) >= fair
+    } else {
+        price <= fair.saturating_add(REST_BAND)
+    }
+}
+
+#[derive(Accounts)]
+pub struct PruneOrder<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(address = config.registry)]
+    pub registry: AccountLoader<'info, Registry>,
+    #[account(seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
+    pub series: Box<Account<'info, Series>>,
+    #[account(mut, address = series.market @ TredioError::WrongMarket)]
+    pub market: AccountLoader<'info, Market>,
+}
+
+/// Anyone cancels a resting order (by side, direction and sequence number) that the index has left
+/// more than `REST_BAND` behind; its lock goes back to its seat, and `collect` frees a seat with no
+/// orders left. Before expiry only (after it, `cancel_expired` clears the book).
+pub fn prune_order(ctx: Context<PruneOrder>, side: u8, dir: u8, seq: u64) -> Result<()> {
+    require!(side <= SIDE_DOWN && dir <= SELL, TredioError::BadOrder);
+    let now = Clock::get()?.unix_timestamp;
+    let series = &ctx.accounts.series;
+    require!(series.outcome == OPEN && now < series.expiry, TredioError::SeriesClosed);
+    let fair = fair_value(&ctx.accounts.registry, series, side, now)?;
+    let mut m = ctx.accounts.market.load_mut()?;
+    let b = Market::book_of(side, dir == BUY);
+    let n = m.len[b] as usize;
+    let at = (0..n).find(|&i| m.books[b][i].seq == seq).ok_or(TredioError::UnknownOrder)?;
+    let o = m.books[b][at];
+    require!(!within_rest_band(dir, fair, o.tick), TredioError::OrderInBand);
+    let owner = m.seats[o.seat as usize].owner;
+    m.refund_to_seat(b, &o)?;
+    m.remove(b, at);
+    emit!(OrderCancelled { series: series.id, side, dir, seq, owner, remaining: o.size });
+    Ok(())
 }
 
 #[derive(Accounts)]

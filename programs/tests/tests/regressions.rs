@@ -13,10 +13,15 @@ use tredio_program_tests::series_kit::*;
 
 /// A WebAuthn assertion over `challenge`, as a browser at `origin` makes it (user present and verified).
 fn assertion(key: &SigningKey, challenge: &[u8; 32], origin: &str) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    assertion_with(key, challenge, origin, 0x05)
+}
+
+/// The same with the authenticator data's `flags` byte as given.
+fn assertion_with(key: &SigningKey, challenge: &[u8; 32], origin: &str, flags: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let ch = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(challenge);
     let client_json = format!(r#"{{"type":"webauthn.get","challenge":"{ch}","origin":"{origin}","crossOrigin":false}}"#).into_bytes();
     let mut auth = rp_hash().to_vec();
-    auth.push(0x05);
+    auth.push(flags);
     auth.extend(7u32.to_be_bytes());
     auth.extend(Sha256::digest(&client_json));
     let sig: Signature = key.sign(&auth);
@@ -73,7 +78,7 @@ fn a_passkey_withdrawal_goes_only_where_the_passkey_said() {
     // The owner signs "withdraw 100 USDC to my token account".
     let honest = OwnerAction::Withdraw { amount: 100 * USDC, destination: pk(&owner_ata) };
     let challenge = tredio::instructions::owner_challenge(&pk(&acct), 0, &honest).unwrap();
-    let (auth, json, sig) = assertion(&key, &challenge, "https://app.tredio.bid");
+    let (auth, json, sig) = assertion(&key, &challenge, "http://localhost:3000");
 
     // A relayer keeps the request but names its own token account: refused.
     let stolen = call(honest.clone(), &auth, &json, attacker_ata, &attacker);
@@ -138,4 +143,45 @@ fn wallet_held_winning_tokens_redeem_after_their_position_was_closed() {
     let s: Series = o.s.w.account(&series);
     assert_eq!(s.up_supply, 0, "every winning token redeemed");
     assert_eq!(o.s.w.token_balance(&atas[0]), 0);
+}
+
+/// A passkey request needs user verification (Face ID, a fingerprint or a PIN), not only a tap, and
+/// must come from the app's own origin.
+#[test]
+fn a_passkey_request_needs_user_verification_from_the_apps_origin() {
+    use tredio::state::SessionGrant;
+    let mut s = Setup::new();
+    let key = SigningKey::random(&mut rand::rngs::OsRng);
+    let passkey: [u8; 33] = key.verifying_key().to_encoded_point(true).as_bytes().try_into().unwrap();
+    let acct = pda(&[b"acct", Sha256::digest(passkey).as_slice()], &tredio_id());
+    let payer = s.w.payer.insecure_clone();
+    s.w.send(
+        &[],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::OpenPasskeyAccount { passkey, owner_seed: Sha256::digest(passkey).into(), ticket_expires: 0 },
+            vec![r(s.config), w(acct), ws(payer.pubkey()), r(ix_sysvar()), r(system())],
+        )],
+    )
+    .ok();
+    let session = solana_keypair::Keypair::new();
+    let grant = OwnerAction::GrantSession(SessionGrant { session: pk(&session.pubkey()), expires: NOW + 86_400, allowed: 1, daily_cap: USDC });
+    let challenge = tredio::instructions::owner_challenge(&pk(&acct), 0, &grant).unwrap();
+    let relayer = s.w.funded();
+    let mut send = |auth: Vec<u8>, json: Vec<u8>, sig: Vec<u8>| {
+        let call = ix(
+            tredio_id(),
+            tredio::instruction::OwnerCallPasskey { auth: auth.clone(), client_json: json, action: grant.clone() },
+            vec![r(s.config), w(acct), rs(relayer.pubkey()), r(ix_sysvar()), none(), none(), none()],
+        );
+        s.w.send_by(&relayer.insecure_clone(), &[&relayer], vec![secp256r1_ix(&passkey, &sig, auth.len() as u16), call])
+    };
+    let (auth, json, sig) = assertion_with(&key, &challenge, "http://localhost:3000", 0x01);
+    send(auth, json, sig).fails_with("BadAssertion");
+    let (auth, json, sig) = assertion(&key, &challenge, "https://evil.example");
+    send(auth, json, sig).fails_with("BadAssertion");
+    let (auth, json, sig) = assertion(&key, &challenge, "http://localhost:3000");
+    send(auth, json, sig).ok();
+    let a: TradingAccount = s.w.account(&acct);
+    assert_eq!(a.sessions[0].key, pk(&session.pubkey()));
 }

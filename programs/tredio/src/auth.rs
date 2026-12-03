@@ -101,8 +101,9 @@ pub struct Assertion<'a> {
 }
 
 /// Checks a passkey assertion: the secp256r1 instruction just before this one verified `passkey`'s
-/// signature over `auth` in place; `auth` is for `rp_id_hash` with the user-present flag; its client
-/// data is a `webauthn.get` whose challenge is base64url(`challenge`).
+/// signature over `auth` in place; `auth` is for `rp_id_hash` with the user-present and
+/// user-verified flags (Face ID, a fingerprint or a PIN, not a tap alone); its client data passes
+/// `check_client_data`.
 pub fn require_passkey(ixs: &AccountInfo, passkey: &[u8; 33], rp_id_hash: &[u8; 32], a: &Assertion, challenge: &[u8; 32]) -> Result<()> {
     let current = load_current_index_checked(ixs)?;
     require!(current > 0, TredioError::MissingSignature);
@@ -116,13 +117,47 @@ pub fn require_passkey(ixs: &AccountInfo, passkey: &[u8; 33], rp_id_hash: &[u8; 
     require!(a.auth.len() >= 37 + 32, TredioError::BadAssertion);
     let (auth_data, client_hash) = a.auth.split_at(a.auth.len() - 32);
     require!(auth_data[..32] == rp_id_hash[..], TredioError::BadAssertion);
-    require!(auth_data[32] & 0x01 == 0x01, TredioError::BadAssertion);
+    require!(auth_data[32] & FLAGS_UP_UV == FLAGS_UP_UV, TredioError::BadAssertion);
     require!(client_hash == hash(a.client_json).to_bytes(), TredioError::BadAssertion);
-    require!(contains(a.client_json, b"\"type\":\"webauthn.get\""), TredioError::BadAssertion);
-    let mut needle = b"\"challenge\":\"".to_vec();
-    needle.extend_from_slice(&b64url(challenge));
-    needle.push(b'"');
-    require!(contains(a.client_json, &needle), TredioError::WrongChallenge);
+    check_client_data(a.client_json, challenge, rp_id_hash)
+}
+
+/// The authenticator data flags a passkey request needs: user present (bit 0) and user verified (bit 2).
+pub const FLAGS_UP_UV: u8 = 0x05;
+
+/// What the browser's clientDataJSON must say, read field by field in the order browsers write them
+/// (WebAuthn's limited verification algorithm): a `webauthn.get`, for exactly `challenge`, from an
+/// origin whose host is the relying party itself or its `app.` host (http or https, any port, so
+/// a local build of the app works too), and not from inside a cross-origin frame. Keys after these
+/// are ignored, as browsers may add some (Chrome sometimes appends one on purpose).
+pub fn check_client_data(json: &[u8], challenge: &[u8; 32], rp_id_hash: &[u8; 32]) -> Result<()> {
+    const TYPE: &[u8] = b"{\"type\":\"webauthn.get\",\"challenge\":\"";
+    require!(json.starts_with(TYPE), TredioError::BadAssertion);
+    let rest = &json[TYPE.len()..];
+    let encoded = b64url(challenge);
+    require!(rest.starts_with(&encoded) && rest.get(encoded.len()) == Some(&b'"'), TredioError::WrongChallenge);
+    const ORIGIN: &[u8] = b",\"origin\":\"";
+    let rest = rest[encoded.len() + 1..].strip_prefix(ORIGIN).ok_or(TredioError::BadAssertion)?;
+    let end = rest.iter().position(|&c| c == b'"').ok_or(TredioError::BadAssertion)?;
+    let (origin, after) = (&rest[..end], &rest[end + 1..]);
+    require!(!origin.contains(&b'\\'), TredioError::BadAssertion);
+    if let Some(v) = after.strip_prefix(b",\"crossOrigin\":") {
+        require!(v.starts_with(b"false"), TredioError::BadAssertion);
+    } else {
+        require!(after.first() == Some(&b'}') || after.first() == Some(&b','), TredioError::BadAssertion);
+    }
+    let authority = origin.strip_prefix(b"https://").or_else(|| origin.strip_prefix(b"http://")).ok_or(TredioError::BadAssertion)?;
+    let host = match authority.iter().position(|&c| c == b':') {
+        Some(i) => {
+            let port = &authority[i + 1..];
+            require!(!port.is_empty() && port.len() <= 5 && port.iter().all(u8::is_ascii_digit), TredioError::BadAssertion);
+            &authority[..i]
+        }
+        None => authority,
+    };
+    require!(!host.is_empty() && host.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-'), TredioError::BadAssertion);
+    let ours = hash(host).to_bytes() == *rp_id_hash || host.strip_prefix(b"app.").is_some_and(|h| hash(h).to_bytes() == *rp_id_hash);
+    require!(ours, TredioError::BadAssertion);
     Ok(())
 }
 
@@ -146,6 +181,56 @@ pub fn b64url(input: &[u8]) -> Vec<u8> {
     out
 }
 
-fn contains(hay: &[u8], needle: &[u8]) -> bool {
-    needle.len() <= hay.len() && hay.windows(needle.len()).any(|w| w == needle)
+
+#[cfg(test)]
+mod client_data_tests {
+    use super::*;
+
+    /// Captured from Chromium's virtual authenticator (user verified, flags 0x05) for relying party
+    /// tredio.bid on a local app origin; the second carries the extra key Chrome adds at random.
+    const CHROME: &str = r#"{"type":"webauthn.get","challenge":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE","origin":"http://app.tredio.bid:52169","crossOrigin":false}"#;
+    const CHROME_EXTRA_KEY: &str = r#"{"type":"webauthn.get","challenge":"BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ","origin":"http://app.tredio.bid:52169","crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}"#;
+
+    fn rp() -> [u8; 32] {
+        hash(b"tredio.bid").to_bytes()
+    }
+
+    fn json(challenge: &[u8; 32], origin: &str, tail: &str) -> Vec<u8> {
+        let ch = String::from_utf8(b64url(challenge)).unwrap();
+        format!(r#"{{"type":"webauthn.get","challenge":"{ch}","origin":"{origin}"{tail}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn real_chromium_client_data_passes() {
+        check_client_data(CHROME.as_bytes(), &[1u8; 32], &rp()).unwrap();
+        check_client_data(CHROME_EXTRA_KEY.as_bytes(), &[4u8; 32], &rp()).unwrap();
+        assert!(check_client_data(CHROME.as_bytes(), &[2u8; 32], &rp()).is_err());
+        assert!(check_client_data(CHROME.as_bytes(), &[1u8; 32], &hash(b"localhost").to_bytes()).is_err());
+    }
+
+    #[test]
+    fn only_the_relying_party_and_its_app_host_may_ask() {
+        let c = [7u8; 32];
+        for ok in ["https://app.tredio.bid", "https://tredio.bid", "http://app.tredio.bid:3000"] {
+            check_client_data(&json(&c, ok, r#","crossOrigin":false"#), &c, &rp()).unwrap();
+            check_client_data(&json(&c, ok, ""), &c, &rp()).unwrap();
+        }
+        for bad in ["https://admin.tredio.bid", "https://signer-1.tredio.bid", "https://evil.example", "https://app.tredio.bid.evil.example", "https://app.tredio.bid:x", "ftp://app.tredio.bid", "https://app.tredio.bid/path", "https://app.tredio.bid\\"] {
+            assert!(check_client_data(&json(&c, bad, ""), &c, &rp()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cross_origin_frames_other_types_and_partial_challenges_are_refused() {
+        let c = [9u8; 32];
+        assert!(check_client_data(&json(&c, "https://app.tredio.bid", r#","crossOrigin":true"#), &c, &rp()).is_err());
+        let create = String::from_utf8(json(&c, "https://app.tredio.bid", "")).unwrap().replace("webauthn.get", "webauthn.create");
+        assert!(check_client_data(create.as_bytes(), &c, &rp()).is_err());
+        // The challenge must be the whole value, not a prefix of a longer one.
+        let longer = String::from_utf8(json(&c, "https://app.tredio.bid", "")).unwrap().replacen(r#"","origin""#, r#"AA","origin""#, 1);
+        assert!(check_client_data(longer.as_bytes(), &c, &rp()).is_err());
+        // A challenge field placed later cannot stand in for the first one.
+        let moved = format!(r#"{{"type":"webauthn.get","challenge":"x","origin":"https://app.tredio.bid","challenge":"{}"}}"#, String::from_utf8(b64url(&c)).unwrap());
+        assert!(check_client_data(moved.as_bytes(), &c, &rp()).is_err());
+    }
 }
