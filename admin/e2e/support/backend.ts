@@ -55,6 +55,11 @@ export class AdminApi {
     return this.call<OracleLogView>("GET", "/v1/admin/oracle");
   }
 
+  /** Links a trend to a Phoenix market, to none (null), or back to its ticker's match ("auto"). */
+  setMarket(identifier: string, symbol: string | null): Promise<{ symbol: string | null; linkedBy: string | null }> {
+    return this.call("POST", "/v1/admin/trends/market", { identifier, symbol });
+  }
+
   /** The live board (/v1/admin/rotation). */
   board(): Promise<RotationBoard> {
     return this.call<RotationBoard>("GET", "/v1/admin/rotation");

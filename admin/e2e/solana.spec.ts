@@ -90,6 +90,33 @@ test("retires a live trend from the trends page, and calling the rotation off br
   expect((await api.board()).active).toBeNull();
 });
 
+test("links a live trend to a Phoenix market from the trends page, and puts the link back", async ({ page }) => {
+  const board = await api.board();
+  const target = board.live.find((t) => t.identifier.startsWith("topic:") || t.identifier.startsWith("person:"));
+  test.skip(!target, "no live person or topic trend");
+  const before = target!.market;
+  await signInAsAdmin(page, "/trends");
+  const row = page.locator('[data-testid="board-row"]').filter({ hasText: target!.identifier }).first();
+  await expect(row.getByTestId("market-button")).toHaveText(before.symbol ?? "None");
+  await row.getByTestId("market-button").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("market-current")).toContainText(before.symbol ?? "no market");
+  await expect(dialog.getByTestId("market-select").locator("option")).not.toHaveCount(1);
+  const pick = before.symbol === "SOL" ? "BTC" : "SOL";
+  await dialog.getByTestId("market-select").selectOption(pick);
+  const saved = page.waitForResponse((r) => r.url().endsWith("/v1/admin/trends/market"));
+  await dialog.getByTestId("market-save").click();
+  try {
+    expect((await saved).status()).toBe(200);
+    await expect(dialog).toBeHidden();
+    await expect(row.getByTestId("market-button")).toHaveText(pick);
+    expect((await api.board()).live.find((t) => t.identifier === target!.identifier)?.market).toEqual({ symbol: pick, linkedBy: "admin" });
+  } finally {
+    // Back as it was: an admin's link, or no link (a person or topic matches no ticker).
+    await api.setMarket(target!.identifier, before.linkedBy === "admin" ? before.symbol : "auto");
+  }
+});
+
 test("every screen at desktop and phone, light and dark", async ({ page }) => {
   test.skip(!SHOTS, "set ADMIN_SHOTS_DIR to take screenshots");
   test.setTimeout(240_000);
