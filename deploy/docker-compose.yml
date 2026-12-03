@@ -11,6 +11,9 @@ name: tredio
 x-service: &service
   restart: unless-stopped
   labels: { autoheal: "true" }
+  # Service names (backend, relayer) resolve first, from Docker's own DNS: with the default ndots:1
+  # a dotless name is tried against the host's search domains first, and those lookups can time out.
+  dns_opt: ["ndots:0"]
   depends_on:
     postgres:
       condition: service_healthy
@@ -117,6 +120,7 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    dns_opt: ["ndots:0"]
     depends_on: [backend, relayer]
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
