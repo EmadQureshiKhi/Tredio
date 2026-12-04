@@ -64,13 +64,16 @@ export function pendingCumulative(m: PerpMarketState, now: bigint): { cumLong: b
   if (m.lastTime === 0n || now <= m.lastTime) return { cumLong: cl, cumShort: cs };
   const r = rate(m.longQty, m.shortQty);
   if (r === 0n) return { cumLong: cl, cumShort: cs };
-  const per = mulDivCeil(abs(r) * (now - m.lastTime), m.lastMark * ONE_USDC, INDEX_UNITS);
+  // The larger side pays the rate per contract (rounded up); the smaller side receives the same rate
+  // (rounded down), and the pool keeps the rest (perps.rs pending_cumulative).
+  const paid = mulDivCeil(abs(r) * (now - m.lastTime), m.lastMark * ONE_USDC, INDEX_UNITS);
+  const received = mulDivFloor(abs(r) * (now - m.lastTime), m.lastMark * ONE_USDC, INDEX_UNITS);
   if (r > 0n) {
-    cl += per;
-    if (m.shortQty > 0n) cs -= mulDivFloor(per, m.longQty, m.shortQty);
+    cl += paid;
+    if (m.shortQty > 0n) cs -= received;
   } else {
-    cs += per;
-    if (m.longQty > 0n) cl -= mulDivFloor(per, m.shortQty, m.longQty);
+    cs += paid;
+    if (m.longQty > 0n) cl -= received;
   }
   return { cumLong: cl, cumShort: cs };
 }

@@ -155,6 +155,9 @@ pub struct OpenSeries<'info> {
     pub system_program: Program<'info, System>,
 }
 
+/// The top of the method's 0 to 100 scale, in registry units (the registry itself accepts up to MAX_INDEX).
+pub const SCALE_TOP: u64 = 100 * crate::registry::INDEX_SCALE;
+
 /// Anyone (the keeper) opens a trend's next series once the previous one of that window expired.
 /// The trend must be Active with a fresh index; the opening index is the current index.
 pub fn open_series(ctx: Context<OpenSeries>, slot: u8, trend_number: u32, window: i64) -> Result<()> {
@@ -169,6 +172,9 @@ pub fn open_series(ctx: Context<OpenSeries>, slot: u8, trend_number: u32, window
     let t = r.slot_of_mut(slot, trend_number)?;
     require!(t.status == STATUS_ACTIVE, TredioError::TrendNotActive);
     require!(t.is_fresh(staleness, now), TredioError::IndexStale);
+    // The method's scale ends at 100 points: a series opened there has an Up that can never win
+    // (Up needs the index to close above where it opened), so none opens (review of 2026-12-04).
+    require!(t.index < SCALE_TOP, TredioError::IndexOutOfBounds);
     let expiry = now.checked_add(window).ok_or(TredioError::Overflow)?;
     t.register_expiry(expiry, now)?;
     let opening_index = t.index;

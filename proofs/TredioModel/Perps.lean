@@ -50,13 +50,17 @@ theorem shortfall_only_when_empty (pool margin fee eq : Nat) :
   repeat' split
   all_goals omega
 
-/-- Funding over an interval: the larger side pays `per` per contract (rounded up at the source);
-each contract of the smaller side receives `per * payers / receivers`, rounded down. -/
-def received (per payers receivers : Nat) : Nat := per * payers / receivers * receivers
+/-- Funding over an interval: each contract of the larger side pays `paid` (the rate rounded up);
+each contract of the smaller side receives `perDown` (the same rate rounded down), and the pool keeps
+the rest. -/
+def received (perDown receivers : Nat) : Nat := perDown * receivers
 
-theorem funding_received_le_paid (per payers receivers : Nat) : received per payers receivers ≤ per * payers := by
+/-- The smaller side never receives more than the larger side pays: the pool is never out of pocket
+for funding, and keeps at least the larger side's funding on the contracts the smaller does not match. -/
+theorem funding_received_le_paid (perDown paid payers receivers : Nat) (hRate : perDown ≤ paid) (hSide : receivers ≤ payers) :
+    received perDown receivers ≤ paid * payers := by
   unfold received
-  exact Nat.div_mul_le_self (per * payers) receivers
+  exact Nat.mul_le_mul hRate hSide
 
 /-- The index a close fills at once the first report after it has left the trend's history
 (`late_close_index`): the worse for the trader of the oldest checkpoint still held and the latest. -/

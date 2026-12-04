@@ -254,8 +254,12 @@ pub fn rate(long_qty: u128, short_qty: u128) -> Result<i128> {
     Ok(if long_qty > short_qty { r } else { -r })
 }
 
-/// Cumulative funding up to `now` at the stored mark: the paying side rounds up, the receiving
-/// side down; funding paid while the receiving side is empty stays with the pool.
+/// Cumulative funding up to `now` at the stored mark. Each contract of the larger side pays the rate,
+/// rounded up; each contract of the smaller side receives the same rate, rounded down. The pool carries
+/// the skew between them and keeps the rest (the larger side's funding on contracts the smaller side
+/// does not match), so a tiny position on the smaller side earns the rate on its own size, not the
+/// larger side's whole stream (review of 2026-12-04); funding paid while the smaller side is empty
+/// stays with the pool too.
 pub fn pending_cumulative(m: &PerpMarket, now: i64) -> Result<(i128, i128)> {
     let (mut cl, mut cs) = (m.cum_long, m.cum_short);
     if m.last_time == 0 || now <= m.last_time {
@@ -266,17 +270,19 @@ pub fn pending_cumulative(m: &PerpMarket, now: i64) -> Result<(i128, i128)> {
         return Ok((cl, cs));
     }
     let dt = (now - m.last_time) as u128;
-    let per = mul_div_ceil(r.unsigned_abs().checked_mul(dt).ok_or_else(ov)?, (m.last_mark as u128).checked_mul(ONE_USDC).ok_or_else(ov)?, INDEX_SCALE as u128)?;
-    let per_i = i128::try_from(per).map_err(|_| ov())?;
+    let x = r.unsigned_abs().checked_mul(dt).ok_or_else(ov)?;
+    let y = (m.last_mark as u128).checked_mul(ONE_USDC).ok_or_else(ov)?;
+    let paid = i128::try_from(mul_div_ceil(x, y, INDEX_SCALE as u128)?).map_err(|_| ov())?;
+    let received = i128::try_from(mul_div_floor(x, y, INDEX_SCALE as u128)?).map_err(|_| ov())?;
     if r > 0 {
-        cl = cl.checked_add(per_i).ok_or_else(ov)?;
+        cl = cl.checked_add(paid).ok_or_else(ov)?;
         if m.short_qty > 0 {
-            cs = cs.checked_sub(i128::try_from(mul_div_floor(per, m.long_qty, m.short_qty)?).map_err(|_| ov())?).ok_or_else(ov)?;
+            cs = cs.checked_sub(received).ok_or_else(ov)?;
         }
     } else {
-        cs = cs.checked_add(per_i).ok_or_else(ov)?;
+        cs = cs.checked_add(paid).ok_or_else(ov)?;
         if m.long_qty > 0 {
-            cl = cl.checked_sub(i128::try_from(mul_div_floor(per, m.short_qty, m.long_qty)?).map_err(|_| ov())?).ok_or_else(ov)?;
+            cl = cl.checked_sub(received).ok_or_else(ov)?;
         }
     }
     Ok((cl, cs))
@@ -1000,8 +1006,9 @@ mod tests {
         assert_eq!(rate(m.long_qty, m.short_qty).unwrap(), 250_000_001_251);
         let (cl, cs) = pending_cumulative(&m, 1 + 86_400).unwrap();
         assert_eq!(cl, 1_080_000_005_404_320_000_000_000);
-        assert_eq!(cs, -3_240_000_037_834_560_303_005_105);
+        // The shorts receive the rate on their own contracts; the pool keeps the longs' funding on the skew.
+        assert_eq!(cs, -1_080_000_005_404_320_000_000_000);
         assert_eq!(funding_owed(m.long_qty, cl).unwrap(), 6_473_527);
-        assert_eq!(funding_owed(m.short_qty, cs).unwrap(), -6_473_526);
+        assert_eq!(funding_owed(m.short_qty, cs).unwrap(), -2_157_842);
     }
 }

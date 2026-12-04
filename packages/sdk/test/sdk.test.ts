@@ -242,8 +242,9 @@ describe("perps math matches the program", () => {
     const m = { longQty: 5_994_005_980_000_000_000n, shortQty: 1_998_001_980_000_000_000n, cumLong: 0n, cumShort: 0n, lastTime: 1n, lastMark: 50_000_000n };
     const c = pendingCumulative(m, 86_401n);
     expect(c.cumLong).toBe(1_080_000_005_404_320_000_000_000n);
-    expect(c.cumShort).toBe(-3_240_000_037_834_560_303_005_105n);
+    expect(c.cumShort).toBe(-1_080_000_005_404_320_000_000_000n);
     expect(fundingOwed(m.longQty, c.cumLong)).toBe(6_473_527n);
+    expect(fundingOwed(m.shortQty, c.cumShort)).toBe(-2_157_842n);
     expect(liquidationIndex({ isLong: true, qty: 5_982_053_820_000_000_000n, entryIndex: 50_000_000n, margin: 99_700_897n, entryFunding: 0n })).toBe(37_037_037n);
   });
 });

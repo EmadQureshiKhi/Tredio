@@ -64,6 +64,8 @@ export const BLOCKCHAIN_IDS: Record<"devnet" | "mainnet", string> = {
 /** The fixed buttons: Up or Down for 5 USDC, a 2x perp with 10 USDC of margin. */
 const QUICK = { up: 5, down: 5, long: 10, short: 10 } as const;
 const DAY = 86_400;
+/** The top of the method's 0 to 100 scale (raw units): a series opened there has an Up that cannot win. */
+const SCALE_TOP = 100_000_000n;
 const MAX_TX_BYTES = 1_232;
 
 export interface BlinkTrend {
@@ -167,7 +169,8 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     const trend = await d.chain.trend(identifier);
     if (!trend) return { trend: null, series: null, asks: null } as const;
     const series = trend.status === "Active" || trend.status === "Cooling" ? await d.chain.daySeries(trend.number) : null;
-    const open = series && series.market && series.expiry > now() + 120 ? series : null;
+    // A series opened at the top of the scale is left out: its Up can never win (the program opens none there now).
+    const open = series && series.market && series.expiry > now() + 120 && series.openingIndex < SCALE_TOP ? series : null;
     const asks = open?.market ? await d.chain.bestAsks(open.market) : null;
     return { trend, series: open, asks } as const;
   }

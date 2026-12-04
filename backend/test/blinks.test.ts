@@ -90,6 +90,16 @@ describe("Blinks (Solana Actions)", () => {
     expect(msg.staticAccounts).toContain(position);
   });
 
+  test("a series that opened at the top of the scale is neither offered nor sold: its Up can never win", async () => {
+    const top = chain({ daySeries: async () => ({ id: 120n, address: await pdas.series(120n), market: address("7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e"), expiry: NOW / 1000 + 20 * 3600, openedAt: NOW / 1000 - 3600, openingIndex: 100_000_000n }) });
+    const app = routes(top);
+    const a = (await (await app.request("/trend/person:jensen-huang")).json()) as { links: { actions: Array<{ label: string }> } };
+    expect(a.links.actions.map((x) => x.label)).toEqual(["Long 2x · 10 USDC", "Short 2x · 10 USDC", "Trade"]);
+    const r = await post(app, "/trend/person:jensen-huang/up?amount=5", { account: WALLET });
+    expect(r.status).toBe(422);
+    expect(((await r.json()) as { message: string }).message).toContain("24-hour series is not open");
+  });
+
   test("refusals say what to do: an amount out of range, an unknown kind, no wallet, no SOL, nobody selling, a failing simulation", async () => {
     const app = routes(chain());
     const msg = async (r: Response) => ((await r.json()) as { message: string }).message;
