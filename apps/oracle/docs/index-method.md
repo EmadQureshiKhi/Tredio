@@ -75,7 +75,7 @@ GDELT counts a full day of articles, so a 12-hour-old count still describes the 
 The collector refreshes Bluesky every 30 minutes and Hacker News every hour, so those readings normally never reach their fade.
 
 The value is rounded to 0.01 points and bounded to [0.01, 100] points, which the registry stores as `points * 1,000,000`.
-The registry also clamps each update to `max_move_bps` of the last value (20% on devnet), so a sudden step is spread over a few reports, and a perp request does not fill while the clamp is catching up.
+The registry also clamps each update to `max_move_bps` of the last value (20% on devnet), so a sudden step is spread over a few reports, and while the clamp is catching up a move, perp opens in that move's direction wait.
 
 ### Why these weights
 
