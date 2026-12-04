@@ -2,6 +2,10 @@
 //! skew funding, the pool as counterparty, an open-interest cap scaled by attention, permissionless
 //! liquidation, and a shortfall shared first come, first served.
 //!
+//! Each side's open interest at a fill may reach the pool's cash times `OI_POOL_MULTIPLE`, scaled by
+//! the index over 100 points (never below `MIN_ATTENTION_FACTOR`), and at most the pool's
+//! `max_oi_per_side`, which only the admin sets (`init_pool`, `set_max_oi`).
+//!
 //! One contract (1e18 units of `qty`) is worth 1 USDC per index point.
 //!
 //! Every open and close is two steps, so nobody trades against the pool at a value already known
@@ -37,9 +41,15 @@ pub const BAD_DEBT_REWARD: u128 = 100_000;
 pub const POOL_FEE_SHARE_BPS: u128 = 6_000;
 pub const CURATION_FEE_SHARE_BPS: u128 = 1_500;
 pub const FUNDING_RATE_PER_SEC_AT_FULL_SKEW: u128 = 500_000_000_000;
-pub const OI_POOL_MULTIPLE: u128 = 5;
-pub const ATTENTION_REFERENCE_INDEX: u64 = 25 * INDEX_SCALE;
+/// Each side's open interest may reach this many times the pool's cash, at full attention.
+pub const OI_POOL_MULTIPLE: u128 = 2;
+/// The index at which attention counts in full: the top of the 0 to 100 scale.
+pub const ATTENTION_REFERENCE_INDEX: u64 = 100 * INDEX_SCALE;
+/// The least attention counts for (WAD): a fifth, so a quiet trend keeps a little capacity.
 pub const MIN_ATTENTION_FACTOR: u128 = UWAD / 5;
+/// The bounds of the admin's ceiling on each side's open interest: 1,000 to 100,000,000 USDC.
+pub const MIN_MAX_OI_PER_SIDE: u64 = 1_000 * 1_000_000;
+pub const MAX_MAX_OI_PER_SIDE: u64 = 100_000_000 * 1_000_000;
 pub const MIN_MARGIN: u128 = ONE_USDC;
 pub const MAX_POSITIONS_PER_OWNER: u8 = 32;
 /// How long a request waits for a newer report before it can be refunded.
@@ -197,6 +207,12 @@ pub struct PoolDeposit {
     pub cash: u64,
 }
 
+#[event]
+pub struct MaxOiChanged {
+    pub previous: u64,
+    pub max_oi_per_side: u64,
+}
+
 fn ov() -> Error {
     error!(TredioError::Overflow)
 }
@@ -209,12 +225,12 @@ pub fn notional(qty: u128, index: u64) -> Result<u128> {
     mul_div_floor(qty, (index as u128).checked_mul(ONE_USDC).ok_or_else(ov)?, UWAD * INDEX_SCALE as u128)
 }
 
+/// The most notional (USDC) one side may hold at `index`: `pool` cash times `OI_POOL_MULTIPLE` times
+/// the index over `ATTENTION_REFERENCE_INDEX` (at least `MIN_ATTENTION_FACTOR`, at most the whole),
+/// and never above `max_per_side`.
 pub fn oi_cap(pool: u128, max_per_side: u128, index: u64) -> Result<u128> {
-    let factor = if index >= ATTENTION_REFERENCE_INDEX {
-        UWAD
-    } else {
-        mul_div_floor(index as u128, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR)
-    };
+    let attention = index.min(ATTENTION_REFERENCE_INDEX) as u128;
+    let factor = mul_div_floor(attention, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR);
     Ok(mul_div_floor(pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)?, factor, UWAD)?.min(max_per_side))
 }
 
@@ -353,11 +369,36 @@ pub struct InitPool<'info> {
     pub system_program: Program<'info, System>,
 }
 
+fn check_max_oi(max_oi_per_side: u64) -> Result<()> {
+    require!((MIN_MAX_OI_PER_SIDE..=MAX_MAX_OI_PER_SIDE).contains(&max_oi_per_side), TredioError::BadParams);
+    Ok(())
+}
+
 pub fn init_pool(ctx: Context<InitPool>, max_oi_per_side: u64) -> Result<()> {
-    require!((1_000 * ONE_USDC..=100_000_000 * ONE_USDC).contains(&(max_oi_per_side as u128)), TredioError::BadParams);
+    check_max_oi(max_oi_per_side)?;
     let p = &mut ctx.accounts.pool;
     p.max_oi_per_side = max_oi_per_side;
     p.bump = ctx.bumps.pool;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct AdminPool<'info> {
+    #[account(seeds = [b"config"], bump = config.bump, has_one = admin @ TredioError::NotAdmin)]
+    pub config: Box<Account<'info, Config>>,
+    #[account(mut, seeds = [b"pool"], bump = pool.bump)]
+    pub pool: Box<Account<'info, Pool>>,
+    pub admin: Signer<'info>,
+}
+
+/// The admin changes the ceiling on each side's open interest, within `init_pool`'s bounds. It
+/// applies to opens filled from then on; open positions are never touched.
+pub fn set_max_oi(ctx: Context<AdminPool>, max_oi_per_side: u64) -> Result<()> {
+    check_max_oi(max_oi_per_side)?;
+    let p = &mut ctx.accounts.pool;
+    let previous = p.max_oi_per_side;
+    p.max_oi_per_side = max_oi_per_side;
+    emit!(MaxOiChanged { previous, max_oi_per_side });
     Ok(())
 }
 
@@ -913,14 +954,23 @@ mod tests {
         assert_eq!(late_close_index(false, 58 * P, 52 * P), 58 * P);
     }
 
+    /// Two times the pool, scaled by the index over 100 points, never below a fifth nor above the
+    /// whole, and never above the pool's ceiling (the SDK's `oiCap` test holds the same vectors).
     #[test]
     fn oi_caps() {
         let max = 1_000_000 * ONE_USDC;
-        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 50 * P).unwrap(), 5_000_000_000);
-        assert_eq!(oi_cap(10_000 * ONE_USDC, max, 12_500_000).unwrap(), 25_000_000_000);
-        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 10 * P).unwrap(), 2_000_000_000);
-        assert_eq!(oi_cap(1_000 * ONE_USDC, max, 0).unwrap(), 1_000_000_000);
-        assert_eq!(oi_cap(1_000_000 * ONE_USDC, max, 50 * P).unwrap(), 1_000_000_000_000);
+        let pool = 1_000 * ONE_USDC;
+        assert_eq!(oi_cap(pool, max, 0).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 10 * P).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 20 * P).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 25 * P).unwrap(), 500_000_000);
+        assert_eq!(oi_cap(pool, max, 33_333_333).unwrap(), 666_666_660);
+        assert_eq!(oi_cap(pool, max, 50 * P).unwrap(), 1_000_000_000);
+        assert_eq!(oi_cap(pool, max, 100 * P).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(pool, max, 250 * P).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(10_000 * ONE_USDC, max, 12_500_000).unwrap(), 4_000_000_000);
+        assert_eq!(oi_cap(1_000_000 * ONE_USDC, max, 100 * P).unwrap(), 1_000_000_000_000);
+        assert_eq!(oi_cap(0, max, 50 * P).unwrap(), 0);
     }
 
     #[test]

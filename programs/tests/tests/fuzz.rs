@@ -10,6 +10,9 @@
 //! - the book is never crossed;
 //! - the pool's margin equals the margin of open positions, and each side's open interest equals
 //!   its open positions;
+//! - every open fills only while its side's notional at the fill index stays within the cap: the
+//!   pool's cash times two times the index over 100 points (at least a fifth), and the admin's
+//!   ceiling, which the sequence changes at random (out-of-bounds values must be refused);
 //! - every coin sold is held by someone and the curve can buy all of them back; after graduation,
 //!   holdings plus the pool's coins never change;
 //! - a pending perp close never goes back to open (the fuzzer's closes accept any price), however
@@ -24,7 +27,10 @@ use solana_keypair::Keypair;
 use solana_signer::Signer;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use tredio::instructions::{Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRequest, Pool, Position, Series, SEATS, STAGE_GRADUATED};
+use tredio::instructions::{
+    notional, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionOpened, Series,
+    MAX_MAX_OI_PER_SIDE, MIN_MAX_OI_PER_SIDE, SEATS, STAGE_GRADUATED,
+};
 use tredio::state::{Config, TradingAccount};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -275,6 +281,7 @@ fn random_sequences_keep_the_invariants() {
     let steps: usize = std::env::var("FUZZ_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
     let mut total = 0;
     let mut sent_ok = 0;
+    let (mut opened, mut capped) = (0u32, 0u32);
     let mut by: std::collections::BTreeMap<&str, (u32, u32)> = Default::default();
     for seed in 0..runs {
         let mut f = Fuzz::new();
@@ -362,7 +369,8 @@ fn random_sequences_keep_the_invariants() {
                         trend_number: 1,
                         slot: 0,
                         is_long: long,
-                        margin: rng.gen_range(2..200) * USDC,
+                        // Now and then a size near the open interest cap, so the cap is reached.
+                        margin: if rng.gen_bool(0.2) { rng.gen_range(200..1_000) } else { rng.gen_range(2..200) } * USDC,
                         leverage_bps: rng.gen_range(10_000..=30_000),
                         acceptable_index: if long { u64::MAX } else { 0 },
                     };
@@ -404,6 +412,26 @@ fn random_sequences_keep_the_invariants() {
                         ix(tredio_id(), tredio::instruction::SyncFloor {}, metas)
                     };
                     f.o.s.w.send(&[], vec![i])
+                }
+                14 if rng.gen_bool(0.2) => {
+                    // The admin moves the ceiling on each side's open interest, sometimes out of bounds.
+                    what = "set max oi";
+                    let before: Pool = f.o.s.w.account(&f.pool);
+                    let max_oi_per_side = rng.gen_range(500..6_000) * USDC;
+                    let sent = f.o.s.w.send(
+                        &[],
+                        vec![ix(tredio_id(), tredio::instruction::SetMaxOi { max_oi_per_side }, vec![r(f.o.s.config), w(f.pool), rs(payer.pubkey())])],
+                    );
+                    let after: Pool = f.o.s.w.account(&f.pool);
+                    let in_bounds = (MIN_MAX_OI_PER_SIDE..=MAX_MAX_OI_PER_SIDE).contains(&max_oi_per_side);
+                    assert_eq!(sent.err.is_none(), in_bounds, "step {step}: a ceiling is accepted exactly within its bounds");
+                    assert_eq!(
+                        after.max_oi_per_side,
+                        if in_bounds { max_oi_per_side } else { before.max_oi_per_side },
+                        "step {step}: the ceiling is the one accepted"
+                    );
+                    assert_eq!((after.cash, after.total_margin), (before.cash, before.total_margin), "step {step}: a ceiling moves no USDC");
+                    sent
                 }
                 14 => {
                     what = "pool deposit";
@@ -502,6 +530,7 @@ fn random_sequences_keep_the_invariants() {
                             )
                         }
                     } else {
+                        let pool_before: Pool = f.o.s.w.account(&f.pool);
                         let sent = f.o.s.w.send(
                             &[],
                             vec![ix(
@@ -525,6 +554,15 @@ fn random_sequences_keep_the_invariants() {
                         if d.state == 2 && sent.err.is_none() {
                             assert!(f.o.s.w.svm.get_account(p).is_none_or(|x| x.lamports == 0), "step {step}: an executed pending close completed");
                         }
+                        // An open fills only within its side's cap, at the fill index, on the pool as it stood.
+                        for o in sent.events::<PositionOpened>() {
+                            let mk: PerpMarket = f.o.s.w.account(&market);
+                            let side = if o.is_long { mk.long_qty } else { mk.short_qty };
+                            let cap = oi_cap(pool_before.cash as u128, pool_before.max_oi_per_side as u128, o.entry_index).unwrap();
+                            assert!(notional(side, o.entry_index).unwrap() <= cap, "step {step}: an open filled past its side's cap");
+                            opened += 1;
+                        }
+                        capped += sent.events::<PerpRefunded>().iter().filter(|r| r.reason == 6).count() as u32;
                         sent
                     }
                 }
@@ -542,6 +580,7 @@ fn random_sequences_keep_the_invariants() {
     for (k, (n, ok)) in &by {
         println!("  {k}: {ok} of {n} accepted");
     }
+    println!("  perp opens filled: {opened}, refunded at the open interest cap: {capped}");
     println!("{total} random steps ({sent_ok} accepted by the program) kept every invariant");
 }
 

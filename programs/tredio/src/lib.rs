@@ -167,6 +167,11 @@ pub mod tredio {
         perps::init_pool(ctx, max_oi_per_side)
     }
 
+    /// The admin's ceiling on each side's open interest, in USDC units (6 decimals): 1,000 to 100,000,000 USDC.
+    pub fn set_max_oi(ctx: Context<AdminPool>, max_oi_per_side: u64) -> Result<()> {
+        perps::set_max_oi(ctx, max_oi_per_side)
+    }
+
     pub fn deposit_pool(ctx: Context<DepositPool>, amount: u64) -> Result<()> {
         perps::deposit_pool(ctx, amount)
     }
