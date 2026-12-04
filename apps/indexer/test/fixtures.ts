@@ -310,6 +310,7 @@ export function scenario(): TxRecord[] {
         {
           name: "ExecutePerp",
           events: [
+            ev("LateCloseFilled", { account: ALICE, seq: 0, requestRun: 4, oldestRun: 5, oldestIndex: 90n * M, latestRun: 9, latestIndex: 95n * M, exitIndex: 90n * M }),
             ev("FundingAccrued", { trendNumber: 1, cumLong: 1_000n, cumShort: -900n, mark: 90n * M, at: t(1700) }),
             ev("SocializedLoss", { account: ALICE, seq: 0, shortfall: 1n * M }),
             ev("CurationAccrued", { trendNumber: 1, surfacer: ALICE, amount: 4_500n }),

@@ -329,6 +329,170 @@ fn f7_the_admin_cannot_be_the_zero_address() {
         .fails_with("ZeroAddress");
 }
 
+/// Every USDC the vault holds is owed: account balances, series backing, seats, resting bids' locks
+/// and fees; and the Up supply is what positions, seats and resting asks hold.
+fn assert_book_conserved(o: &Oracle, series: Address, market: Address, accts: &[Address]) {
+    let m = read_market(o, market);
+    let s: Series = o.s.w.account(&series);
+    let c: tredio::state::Config = o.s.w.account(&o.s.config);
+    let accounts: u64 = accts.iter().map(|a| usdc(o, a)).sum();
+    let seats: u64 = m.seats.iter().map(|x| x.usdc).sum();
+    let locks: u64 = [0usize, 2].iter().flat_map(|&b| m.books[b][..m.len[b] as usize].iter().map(|x| cost_of(x.size, x.tick)).collect::<Vec<_>>()).sum();
+    assert_eq!(o.s.w.token_balance(&o.s.vault), accounts + s.backing + seats + locks + m.fees + c.fees, "vault USDC matches what is owed");
+    for (side, supply, asks) in [(0usize, s.up_supply, 1usize), (1, s.down_supply, 3)] {
+        let held: u64 = accts
+            .iter()
+            .map(|a| {
+                o.s.w.svm.get_account(&position_of(a, 1)).map_or(0, |_| {
+                    let p: tredio::instructions::Position = o.s.w.account(&position_of(a, 1));
+                    if side == 0 {
+                        p.up
+                    } else {
+                        p.down
+                    }
+                })
+            })
+            .sum();
+        let seat: u64 = m.seats.iter().map(|x| if side == 0 { x.up } else { x.down }).sum();
+        let resting: u64 = m.books[asks][..m.len[asks] as usize].iter().map(|x| x.size).sum();
+        assert_eq!(supply, held + seat + resting, "side {side} supply matches what is held");
+    }
+}
+
+/// `place` with the accounts of the seat it may take when every seat is taken (the owner's trading
+/// account and position), as clients pass them.
+#[allow(clippy::too_many_arguments)]
+fn place_taking_seat(o: &mut Oracle, series: Address, market: Address, acct: Address, signer: &Keypair, side: u8, dir: u8, tick: u16, size: u64) -> Sent {
+    let payer = o.s.w.payer.insecure_clone();
+    let order = OrderArgs { side, dir, tick, size, tif: GTC, max_fills: 40 };
+    let mut metas =
+        vec![r(o.s.config), r(o.registry), r(series), w(market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
+    if let Some((owner, position, _)) = seat_victim(&read_market(o, market), 1) {
+        metas.extend([w(owner), w(position)]);
+    }
+    o.s.w.send(&[signer], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
+}
+
+/// V4: a seat stays taken while it holds a resting order, so 128 accounts each resting one small
+/// order inside the band held every maker seat and locked every new maker out. A maker whose rest
+/// locks more than the seat holding the least now takes that seat: the seat's orders are cancelled
+/// and everything it held goes back to its owner's account and position, so nobody loses anything.
+#[test]
+fn v4_small_orders_cannot_hold_every_seat() {
+    let mut o = listed(40 * P);
+    let (series, market) = book(&mut o);
+    // 128 accounts each rest one bid of 0.1002 USDC at 0.30, inside the band (Up is worth about 0.50).
+    let mut squatters = vec![];
+    for _ in 0..128 {
+        let (w, a) = holder(&mut o, USDC);
+        place(&mut o, series, market, 1, a, &w, BUY, 300, 334_000, GTC).ok();
+        squatters.push(a);
+    }
+    let m = read_market(&o, market);
+    assert!(m.seats.iter().all(|s| s.owner != Default::default()), "every seat is taken");
+    assert_eq!(m.len[0], 128);
+
+    // A maker resting 10 Up tokens at 0.60 (6 USDC of asks, in the band) takes the weakest seat.
+    let (wm, maker) = holder(&mut o, 100 * USDC);
+    mint(&mut o, series, 1, maker, &wm, 10 * USDC).ok();
+    let (victim, _, lock) = seat_victim(&read_market(&o, market), 1).unwrap();
+    assert_eq!(lock, cost_of(334_000, 300));
+    let sent = place_taking_seat(&mut o, series, market, maker, &wm, SIDE_UP, SELL, 600, 10 * TOKEN);
+    sent.ok();
+    println!("place taking a seat: {} CU, {} bytes", sent.cu, sent.bytes);
+    let m = read_market(&o, market);
+    assert_eq!(m.len[1], 1, "the maker's ask rests");
+    assert!(m.seats.iter().any(|s| s.owner == pk(&maker)), "the maker holds a seat");
+    assert!(m.seats.iter().all(|s| s.owner != pk(&victim)), "the weakest seat is free of its old owner");
+    assert_eq!(m.len[0], 127, "the old owner's bid is cancelled");
+    assert_eq!(usdc(&o, &victim), USDC, "its lock is back in its account, in full");
+    let mut all = squatters.clone();
+    all.push(maker);
+    assert_book_conserved(&o, series, market, &all);
+
+    // A rest that locks no more than the weakest seat does not take it.
+    let (wn, newcomer) = holder(&mut o, 100 * USDC);
+    let before = read_market(&o, market).len[0];
+    place_taking_seat(&mut o, series, market, newcomer, &wn, SIDE_UP, BUY, 300, 334_000).ok();
+    assert_eq!(read_market(&o, market).len[0], before, "an equal lock waits");
+    assert_eq!(usdc(&o, &newcomer), 100 * USDC);
+}
+
+/// V6: a perp close fills at the first report after its request; if nobody executed it while the
+/// trend's 96-checkpoint history still held that report, the position went back to open. The close
+/// now completes, at whichever of the oldest checkpoint still held and the latest one is worse for
+/// the trader, so waiting buys the owner nothing.
+#[test]
+fn v6_a_pending_close_completes_after_its_report_left_the_history() {
+    let mut p = perps(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let pos = p.request_open(a, &s, 100 * USDC);
+    p.report(50 * P, 10);
+    let payer = p.o.s.w.payer.pubkey();
+    p.execute(a, pos, payer).ok();
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
+    p.o.s
+        .w
+        .send(
+            &[&s],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestClose { acceptable_index: 0 },
+                vec![r(p.o.s.config), r(p.o.registry), w(a), w(pos), rs(s.pubkey())],
+            )],
+        )
+        .ok();
+    // 97 reports go by unexecuted: up to 58 points, then down to 52, so the history's oldest entry
+    // (about 50.6) and its latest (52) are both above the first report after the request (50.5).
+    for i in 0..97u64 {
+        let index = if i < 80 { 50 * P + 500_000 + i * 100_000 } else { 58 * P - (i - 80) * 375_000 };
+        p.report(index, 10);
+    }
+    let oldest = p.o.slot(0).history[p.o.slot(0).history_head as usize].index;
+    let latest = p.o.slot(0).index;
+    let sent = p.execute(a, pos, payer);
+    sent.ok();
+    assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.lamports == 0).unwrap_or(true), "the close completed, the position is gone");
+    let closed = sent.events::<tredio::instructions::PositionClosed>();
+    assert_eq!(closed.len(), 1, "closed once");
+    assert_eq!(closed[0].exit_index, oldest.min(latest), "at the worse of the oldest held and the latest index for a long");
+}
+
+/// V8: settlements were kept in a ring of the trend's last 32 captures, and anyone may open a
+/// test-window series every few minutes, so while nobody settled a series for 32 such windows (8
+/// hours on devnet) its capture rolled out and the series voided (0.50 a token) although the oracle
+/// had reported. A capture is now held until every series that registered its expiry has settled.
+#[test]
+fn v8_a_captured_settlement_survives_a_week_without_the_keeper() {
+    let mut o = listed(40 * P);
+    let (sent, series) = open_series(&mut o, 0, 1, 86_400);
+    sent.ok();
+    let (wa, _, a) = trader(&mut o, 100 * USDC, 100 * USDC);
+    mint(&mut o, series, 1, a, &wa, 10 * USDC).ok();
+    // The first report after the expiry captures 45 points: Up wins.
+    let expiry = NOW + 86_400;
+    let mut run = 1;
+    o.at(expiry + 30);
+    o.submit(&[0, 1, 2], o.report(run, expiry + 25, &[(0, 1, 45 * P)])).ok();
+    // The keeper is down. Someone opens a 10-minute series after another (anyone may), and the
+    // oracle captures each one; they settle their own series, never the 24-hour one.
+    let mut t = expiry + 30;
+    for round in 0..40u64 {
+        let (sent, short) = open_series(&mut o, 0, 1, 600);
+        sent.ok();
+        t += 601;
+        run += 1;
+        o.at(t);
+        o.submit(&[0, 1, 2], o.report(run, t - 1, &[(0, 1, 45 * P + round)])).ok();
+        settle(&mut o, short).ok();
+    }
+    // A week after the expiry, the series still settles at the value the oracle captured.
+    o.at(expiry + 7 * 86_400);
+    settle(&mut o, series).ok();
+    let s: Series = o.s.w.account(&series);
+    assert_eq!((s.outcome, s.settlement_index), (tredio::instructions::UP, 45 * P), "settled Up at the captured index, not void");
+}
+
 /// A withdrawal into the vault itself (which would take the amount off the owner's balance and
 /// keep it) is refused by Anchor's duplicate mutable account check.
 #[test]

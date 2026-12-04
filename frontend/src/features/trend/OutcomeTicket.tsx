@@ -84,7 +84,7 @@ export function skipMessage(reason: number, at: string, someFilled: boolean): st
     case 4:
       return `${rest}: the book is full and ${at} is not better than its worst order.`;
     case 5:
-      return `${rest}: every maker seat in this market is taken right now; try again shortly.`;
+      return `${rest}: every maker seat in this market is taken, and an order takes the weakest seat only by locking more than it does. Try a larger order.`;
     case 6:
       return `${rest}: orders rest within 0.25 USDC of the attention-implied price, and ${at} is further away.`;
     default:
@@ -239,7 +239,9 @@ function Trade({ trend, series: s, book, up, down, initialSide, onFilled, onFina
     const at = cents(tick / 1000);
     const r = await tx.run(
       async () => {
-        const sent = await account.trade(placeOrder(s, { side, dir: mode, tick, size, tif: postOnly ? "postOnly" : "gtc" }));
+        // When every maker seat is taken, the order names the weakest one, which it takes by locking more.
+        const seated = book?.seats.some((x) => x.owner === account.address) ?? false;
+        const sent = await account.trade(placeOrder(s, { side, dir: mode, tick, size, tif: postOnly ? "postOnly" : "gtc" }, seated ? null : (book?.weakestSeat ?? null)));
         const skipped = eventsNamed(sent.events, "OrderSkipped")[0];
         if (skipped) throw new NotFilled(skipMessage(skipped.reason, at, eventsNamed(sent.events, "Trade").length > 0), sent.signature);
         return sent;

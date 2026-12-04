@@ -48,6 +48,12 @@ export const perpsHandlers: TredioHandlers = {
         fill_run = excluded.fill_run, opened_at = excluded.opened_at, open_signature = excluded.open_signature`;
   },
 
+  LateCloseFilled: async (c, d) => {
+    // The close's first report had left the history: it filled at the worse of the oldest and latest checkpoints (PositionClosed follows).
+    const { account, seq, ...detail } = d;
+    await history(c, account, seq, "late_close", detail);
+  },
+
   PositionClosed: async (c, d) => {
     const { account, seq, ...detail } = d;
     await history(c, account, seq, "closed", detail);

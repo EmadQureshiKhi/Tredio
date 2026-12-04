@@ -112,7 +112,9 @@ fn wallet_held_winning_tokens_redeem_after_their_position_was_closed() {
     let mut atas = vec![];
     for m in [up, down] {
         let a = ata(&wallet.pubkey(), &m);
-        o.s.w.send(&[], vec![Instruction::new_with_bytes(ata_program(), &[1], vec![ws(payer), w(a), r(wallet.pubkey()), r(m), r(system()), r(token_program())])]).ok();
+        o.s.w
+            .send(&[], vec![Instruction::new_with_bytes(ata_program(), &[1], vec![ws(payer), w(a), r(wallet.pubkey()), r(m), r(system()), r(token_program())])])
+            .ok();
         atas.push(a);
     }
     for (m, a) in [(up, atas[0]), (down, atas[1])] {
@@ -128,7 +130,11 @@ fn wallet_held_winning_tokens_redeem_after_their_position_was_closed() {
     settle(&mut o, series).ok();
     let stranger = o.s.w.funded();
     o.s.w
-        .send_by(&stranger.insecure_clone(), &[&stranger], vec![ix(tredio_id(), tredio::instruction::ClosePosition {}, vec![r(series), w(position_of(&acct, 1)), w(payer)])])
+        .send_by(
+            &stranger.insecure_clone(),
+            &[&stranger],
+            vec![ix(tredio_id(), tredio::instruction::ClosePosition {}, vec![r(series), w(position_of(&acct, 1)), w(payer)])],
+        )
         .ok();
     assert!(o.s.w.svm.get_account(&position_of(&acct, 1)).map(|a| a.lamports == 0 || a.data.is_empty()).unwrap_or(true), "position closed");
 

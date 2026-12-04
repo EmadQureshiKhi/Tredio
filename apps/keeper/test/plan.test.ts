@@ -28,7 +28,7 @@ function slot(number: number, over: Partial<tredio.Slot> = {}): tredio.Slot {
     settledLen: 0,
     pad: new Uint8Array(5),
     pending: new Array(64).fill(0n),
-    settled: new Array(32).fill({ expiry: 0n, value: 0n, state: 0n }),
+    settled: new Array(32).fill({ expiry: 0n, value: 0n, state: 0, held: 0, pad: new Uint8Array(2), refs: 0 }),
     history: [{ at: BigInt(NOW - 60), index: 40_000_000n, run: 5n }, ...new Array(95).fill({ at: 0n, index: 0n, run: 0n })],
     ...over,
   } as tredio.Slot;
@@ -59,6 +59,28 @@ describe("the keeper's plan", () => {
     expect(plan(snap({ positions: [position({ requestRun: 4n })] }), cfg).map((a) => a.kind)).toContain("executePerp");
     expect(plan(snap({ positions: [position({ requestRun: 5n })] }), cfg).map((a) => a.kind)).not.toContain("executePerp");
     expect(plan(snap({ positions: [position({ requestRun: 5n, deadline: BigInt(NOW - 1) })] }), cfg).find((a) => a.kind === "executePerp")?.reason).toBe("deadline passed");
+  });
+
+  test("a pending close has no deadline: it is executed once a newer report exists or its trend retired, never for the deadline alone", () => {
+    const closing = (over: Partial<tredio.PerpPosition>) => position({ state: 2, qty: 1n, ...over });
+    expect(plan(snap({ positions: [closing({ requestRun: 4n })] }), cfg).find((a) => a.kind === "executePerp")?.reason).toBe("a newer report exists");
+    expect(plan(snap({ positions: [closing({ requestRun: 5n, deadline: BigInt(NOW - 1) })] }), cfg).map((a) => a.kind)).not.toContain("executePerp");
+    const retired = plan(snap({ positions: [closing({ requestRun: 5n })] }, [slot(1, { status: 3 })]), cfg);
+    expect(retired.find((a) => a.kind === "executePerp")?.reason).toBe("trend retired");
+  });
+
+  test("a series settles from its held settlement or a retirement; a trend holding 32 unsettled series opens nothing", () => {
+    const entry = (expiry: bigint, state: number, refs: number) => ({ expiry, value: 45_000_000n, state, held: 1, pad: new Uint8Array(2), refs });
+    const series = { address: A("ser"), data: { id: 9n, market: NONE, expiry: BigInt(NOW - 100), outcome: 0, slot: 0, trendNumber: 1, openingIndex: 40_000_000n } as tredio.Series };
+    const store = (entries: ReturnType<typeof entry>[]) => [...entries, ...new Array(32 - entries.length).fill(entry(0n, 0, 0))];
+    const settle = (s: tredio.Slot) => plan(snap({ series: [series] }, [s]), cfg).find((a) => a.kind === "settleSeries")?.reason;
+    // Stored anywhere in the set, not only between a ring's head and length.
+    expect(settle(slot(1, { settled: store([entry(1n, 1, 0), entry(BigInt(NOW - 100), 1, 1)]) }))).toBe("settlement captured");
+    expect(settle(slot(1, { settled: store([entry(BigInt(NOW - 100), 2, 1)]) }))).toBeUndefined();
+    expect(settle(slot(1, { status: 3, statusSince: BigInt(NOW - 200) }))).toBe("settlement captured");
+    const full = slot(1, { settled: store(Array.from({ length: 32 }, (_, i) => entry(BigInt(NOW - 1_000 - i), 1, 1))) });
+    expect(plan(snap({}, [full]), cfg).map((a) => a.kind)).not.toContain("openSeries");
+    expect(plan(snap({}, [slot(1)]), { ...cfg, windows: [600, 86_400] }).filter((a) => a.kind === "openSeries").length).toBe(2);
   });
 
   test("a 3x long below maintenance is liquidated", () => {

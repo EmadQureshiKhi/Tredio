@@ -6,22 +6,41 @@
  * @see https://github.com/codama-idl/codama
  */
 
-import { combineCodec, getI64Decoder, getI64Encoder, getStructDecoder, getStructEncoder, getU64Decoder, getU64Encoder, type FixedSizeCodec, type FixedSizeDecoder, type FixedSizeEncoder } from '@solana/kit';
+import { combineCodec, fixDecoderSize, fixEncoderSize, getBytesDecoder, getBytesEncoder, getI64Decoder, getI64Encoder, getStructDecoder, getStructEncoder, getU32Decoder, getU32Encoder, getU64Decoder, getU64Encoder, getU8Decoder, getU8Encoder, type FixedSizeCodec, type FixedSizeDecoder, type FixedSizeEncoder, type ReadonlyUint8Array } from '@solana/kit';
 
+/**
+ * A captured settlement. The store is a set of `SETTLED_LEN` entries per trend: an entry is held
+ * while a series that registered its expiry has not settled (`refs`), so no number of newer
+ * expiries can push a capture out before its series reads it, however long nobody settles.
+ */
 export type Settled = { expiry: bigint; value: bigint; 
-/** 1 when captured, 2 when the first observation came too late (missed). */
-state: bigint;  };
+/** 0 empty, 1 when captured, 2 when the first observation came too late (missed). */
+state: number; 
+/**
+ * 1 when `refs` counts the series still to settle on this entry; 0 for an entry written
+ * before the count existed (held until `LEGACY_HOLD` after its expiry).
+ */
+held: number; pad: ReadonlyUint8Array; 
+/** Series that registered this expiry and have not settled yet. */
+refs: number;  };
 
 export type SettledArgs = { expiry: number | bigint; value: number | bigint; 
-/** 1 when captured, 2 when the first observation came too late (missed). */
-state: number | bigint;  };
+/** 0 empty, 1 when captured, 2 when the first observation came too late (missed). */
+state: number; 
+/**
+ * 1 when `refs` counts the series still to settle on this entry; 0 for an entry written
+ * before the count existed (held until `LEGACY_HOLD` after its expiry).
+ */
+held: number; pad: ReadonlyUint8Array; 
+/** Series that registered this expiry and have not settled yet. */
+refs: number;  };
 
 export function getSettledEncoder(): FixedSizeEncoder<SettledArgs> {
-    return getStructEncoder([['expiry', getI64Encoder()], ['value', getU64Encoder()], ['state', getU64Encoder()]]);
+    return getStructEncoder([['expiry', getI64Encoder()], ['value', getU64Encoder()], ['state', getU8Encoder()], ['held', getU8Encoder()], ['pad', fixEncoderSize(getBytesEncoder(), 2)], ['refs', getU32Encoder()]]);
 }
 
 export function getSettledDecoder(): FixedSizeDecoder<Settled> {
-    return getStructDecoder([['expiry', getI64Decoder()], ['value', getU64Decoder()], ['state', getU64Decoder()]]);
+    return getStructDecoder([['expiry', getI64Decoder()], ['value', getU64Decoder()], ['state', getU8Decoder()], ['held', getU8Decoder()], ['pad', fixDecoderSize(getBytesDecoder(), 2)], ['refs', getU32Decoder()]]);
 }
 
 export function getSettledCodec(): FixedSizeCodec<SettledArgs, Settled> {

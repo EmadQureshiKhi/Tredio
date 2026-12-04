@@ -77,7 +77,8 @@ export const bookHandlers: TredioHandlers = {
         return;
       case "Place":
       case "CancelExpired":
-        // Self-trade prevention and expiry clean-up return the lock to the owner's seat.
+        // Self-trade prevention, a seat taken by another maker (SeatCollected then empties it into the
+        // owner's account and position) and expiry clean-up return the lock to the owner's seat.
         if (!buy) return addSeat(c.tx, d.series, d.owner, 0n, ...upDown(d.side, d.remaining), c.at);
         if (order) return addSeat(c.tx, d.series, d.owner, cost(d.remaining, order.tick), 0n, 0n, c.at);
         c.log.warn("cancelled bid of an order the indexer never saw: its seat's USDC is not known", { signature: c.e.signature, series: num(d.series), seq: num(d.seq) });

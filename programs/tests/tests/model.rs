@@ -1,12 +1,15 @@
 //! The Lean model of the money maths (`proofs/`) against the compiled program: the same inputs go
-//! to the model's executable and to the program (its host function for the clamp, and the deployed
-//! bytes in LiteSVM for series), and every answer must match. This binds the model's theorems to
-//! the program's behaviour on these inputs; it does not prove the program.
+//! to the model's executable and to the program (its host functions for the clamp, the taker fee
+//! and the late close index, and the deployed bytes in LiteSVM for series and taken seats), and
+//! every answer must match. This binds the model's theorems to the program's behaviour on these
+//! inputs; it does not prove the program.
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use rand::{Rng, SeedableRng};
+use solana_address::Address;
 use solana_keypair::Keypair;
+use solana_signer::Signer;
 use tredio::instructions::{Series, DOWN, OPEN, UP, VOID};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -65,6 +68,108 @@ fn the_taker_fee_matches_the_model() {
         let program = tredio::instructions::fee_on(usdc, bps).unwrap();
         let model: u64 = m.ask(&format!("fee {usdc} {bps}")).parse().unwrap();
         assert_eq!(program, model, "fee_on({usdc}, {bps})");
+    }
+}
+
+#[test]
+fn the_late_close_index_matches_the_model() {
+    let Some(mut m) = Model::start() else { return };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(17);
+    for _ in 0..3_000 {
+        let long = rng.gen_bool(0.5);
+        let (oldest, latest): (u64, u64) = (rng.gen_range(10_000..=1_000_000_000), rng.gen_range(10_000..=1_000_000_000));
+        let program = tredio::instructions::late_close_index(long, oldest, latest);
+        let model: u64 = m.ask(&format!("late {} {oldest} {latest}", long as u8)).parse().unwrap();
+        assert_eq!(program, model, "late_close_index({long}, {oldest}, {latest})");
+    }
+}
+
+/// A seat taken in the compiled program (a maker with random resting bids and asks, partly filled,
+/// whose seat every other maker outbids) leaves its owner exactly what the model's `takeSeat` says.
+#[test]
+fn taking_a_seat_matches_the_model() {
+    use tredio::instructions::{Market, OrderArgs, Position, BUY, GTC, IOC, SELL, SIDE_DOWN, SIDE_UP};
+    use tredio::state::TradingAccount;
+    let Some(mut model) = Model::start() else { return };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(23);
+    for round in 0..6 {
+        let mut o = Oracle::new();
+        o.list(&[0, 1, 2], 0, 1, "model-trend", 40_000_000).ok();
+        let (sent, series) = open_series(&mut o, 0, 1, 86_400);
+        sent.ok();
+        let market = Keypair::new();
+        let size = 8 + std::mem::size_of::<Market>();
+        let payer = o.s.w.payer.insecure_clone();
+        let rent = o.s.w.svm.minimum_balance_for_rent_exemption(size);
+        let create = solana_system_interface::instruction::create_account(&payer.pubkey(), &market.pubkey(), rent, size as u64, &tredio_id());
+        o.s.w.send(&[&market], vec![create, ix(tredio_id(), tredio::instruction::InitMarket {}, vec![w(series), w(market.pubkey()), rs(payer.pubkey())])]).ok();
+        let market = market.pubkey();
+        let place = |o: &mut Oracle,
+                     acct: Address,
+                     signer: &Keypair,
+                     (side, dir): (u8, u8),
+                     tick: u16,
+                     size: u64,
+                     tif: u8,
+                     extra: Vec<solana_instruction::AccountMeta>| {
+            let order = OrderArgs { side, dir, tick, size, tif, max_fills: 40 };
+            let mut metas = vec![
+                r(o.s.config),
+                r(o.registry),
+                r(series),
+                w(market),
+                w(acct),
+                w(position_of(&acct, 1)),
+                rs(signer.pubkey()),
+                ws(payer.pubkey()),
+                r(system()),
+            ];
+            metas.extend(extra);
+            o.s.w.send(&[signer], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
+        };
+        let read = |o: &Oracle| -> Market {
+            let acc = o.s.w.svm.get_account(&market).unwrap();
+            unsafe { std::ptr::read_unaligned(acc.data[8..].as_ptr() as *const Market) }
+        };
+        // The owner: a few bids and asks of 1 to 3 Up, one ask and one bid partly filled.
+        let (wv, victim) = holder(&mut o, 50 * USDC);
+        mint(&mut o, series, 1, victim, &wv, 10 * USDC).ok();
+        for _ in 0..rng.gen_range(1..4) {
+            place(&mut o, victim, &wv, (SIDE_UP, BUY), rng.gen_range(300..480), rng.gen_range(1..4) * USDC, GTC, vec![]).ok();
+        }
+        for _ in 0..rng.gen_range(1..4) {
+            place(&mut o, victim, &wv, (SIDE_UP, SELL), rng.gen_range(520..700), rng.gen_range(1..4) * USDC, GTC, vec![]).ok();
+        }
+        let (wt, taker) = holder(&mut o, 50 * USDC);
+        mint(&mut o, series, 1, taker, &wt, 10 * USDC).ok();
+        place(&mut o, taker, &wt, (SIDE_UP, BUY), 700, rng.gen_range(1..1_000) * 1_000, IOC, vec![]).ok();
+        place(&mut o, taker, &wt, (SIDE_UP, SELL), 300, rng.gen_range(1..1_000) * 1_000, IOC, vec![]).ok();
+        // 127 makers bidding for Down, each locking more than the owner could.
+        for _ in 0..127 {
+            let (w_, a) = holder(&mut o, 25 * USDC);
+            place(&mut o, a, &w_, (SIDE_DOWN, BUY), 490, 40 * USDC, GTC, vec![]).ok();
+        }
+        let m = read(&o);
+        let seat = m.seats.iter().position(|s| s.owner == pk(&victim)).unwrap();
+        let (mut lu, mut lt) = (0u64, 0u64);
+        for b in [0usize, 1] {
+            for x in m.books[b][..m.len[b] as usize].iter().filter(|x| x.seat as usize == seat) {
+                if b == 0 {
+                    lu += x.size / 1_000 * x.tick as u64;
+                } else {
+                    lt += x.size;
+                }
+            }
+        }
+        let (ou, ot) = (o.s.w.account::<TradingAccount>(&victim).usdc, o.s.w.account::<Position>(&position_of(&victim, 1)).up);
+        let s = m.seats[seat];
+        let want = model.ask(&format!("take {ou} {ot} {} {} {lu} {lt}", s.usdc, s.up));
+        // Another maker outbids it and takes the seat.
+        let (wm, maker) = holder(&mut o, 50 * USDC);
+        place(&mut o, maker, &wm, (SIDE_UP, BUY), 500, 40 * USDC, GTC, vec![w(victim), w(position_of(&victim, 1))]).ok();
+        assert!(read(&o).seats.iter().any(|x| x.owner == pk(&maker)), "round {round}: the seat was taken");
+        let got = format!("{} {}", o.s.w.account::<TradingAccount>(&victim).usdc, o.s.w.account::<Position>(&position_of(&victim, 1)).up);
+        assert_eq!(got, want, "round {round}: the owner holds what the model says");
     }
 }
 

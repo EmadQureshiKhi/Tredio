@@ -4,7 +4,7 @@
 // drift from the ladder around the attention-implied value. Series it stops quoting have their
 // quotes pulled; every few cycles it redeems what it holds in ended series.
 import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
-import { fetchCurrent, pdas, programAccounts, send, tredio, upProbability } from "@tredio/sdk";
+import { fetchCurrent, pdas, programAccounts, seatTakingAccounts, send, tredio, upProbability, withRemainingAccounts } from "@tredio/sdk";
 import { bestOther, BUY, ladderOf, ordersOf, POST_ONLY, type RestingOrder, seatOf, SELL, SIDE_DOWN, SIDE_UP, type Side } from "./book";
 import { explain } from "./config";
 import { bidCost, type Candidate, halfSpreadAt, ladders, type Ladder, needsRequote, pickSeries, type QuoteParams, setsToMint, TOKEN, withoutCrossing } from "./quote";
@@ -97,11 +97,15 @@ export class Engine {
     return tredio.getCancelInstruction({ series: s.address, market: s.data.market, account: this.account, position, signer: this.wallet, side: o.side, dir: o.dir, seq: o.seq });
   }
 
-  private async placeIxs(s: SeriesAccount, position: Address, side: Side, l: Ladder): Promise<Instruction[]> {
+  private async placeIxs(s: SeriesAccount, position: Address, side: Side, l: Ladder, market: tredio.Market | null): Promise<Instruction[]> {
     const base = { registry: this.registry, series: s.address, market: s.data.market, account: this.account, position, signer: this.wallet, payer: this.wallet, side, tif: POST_ONLY, maxFills: 1 };
+    // Without a seat in a market whose seats are all taken, each placement names the weakest
+    // seat's owner: the first rest that locks more takes that seat (the rest then use it).
+    const take = market ? await seatTakingAccounts(market, this.account, s.data.id) : [];
+    const place = async (dir: typeof BUY | typeof SELL, tick: number, size: bigint) => withRemainingAccounts(await tredio.getPlaceInstructionAsync({ ...base, dir, tick, size }), take);
     // Asks first: they need no USDC, and a cancelled bid's USDC is already back when the bids go in.
-    const asks = await Promise.all(l.asks.map((a) => tredio.getPlaceInstructionAsync({ ...base, dir: SELL, tick: a.tick, size: a.size })));
-    const bids = await Promise.all(l.bids.map((b) => tredio.getPlaceInstructionAsync({ ...base, dir: BUY, tick: b.tick, size: b.size })));
+    const asks = await Promise.all(l.asks.map((a) => place(SELL, a.tick, a.size)));
+    const bids = await Promise.all(l.bids.map((b) => place(BUY, b.tick, b.size)));
     return [...asks, ...bids];
   }
 
@@ -203,7 +207,7 @@ export class Engine {
           const wanted = withoutCrossing(side === SIDE_UP ? want.up : want.down, other(BUY), other(SELL));
           if (!needsRequote(ladderOf(v.orders, side), wanted, this.cfg.requoteTicks)) continue;
           const mine = v.orders.filter((o) => o.side === side);
-          const ixs = [...mine.map((o) => this.cancelIx(s, v.position, o)), ...(await this.placeIxs(s, v.position, side, wanted))];
+          const ixs = [...mine.map((o) => this.cancelIx(s, v.position, o)), ...(await this.placeIxs(s, v.position, side, wanted, v.market))];
           if (ixs.length && (await this.sendAll("quote", p.id, ixs))) requotes++;
         }
         const placedBids = want.up.bids.concat(want.down.bids).reduce((a, l) => a + bidCost(l.size, l.tick), 0n);

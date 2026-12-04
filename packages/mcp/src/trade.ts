@@ -408,7 +408,8 @@ export function registerTradeTools(server: McpServer, chain: Chain, t: TradingDe
     },
   );
 
-  const fillNote = "Perp orders fill at the next oracle report: the keeper executes the request at the first index a newer report sets (within about 3 minutes); if none comes in time, or the fill index is past acceptableIndex, the margin is refunded. get_account shows the position's state.";
+  const fillNote =
+    "Perp orders fill at the next oracle report: the keeper executes the request at the first index a newer report sets. An open that no report answers within about 3 minutes, or whose fill index is past acceptableIndex, is refunded; a close has no time limit and waits for its report (past acceptableIndex the position stays open). get_account shows the position's state.";
 
   reg(
     "open_perp",

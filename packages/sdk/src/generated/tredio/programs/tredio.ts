@@ -35,7 +35,7 @@ if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Arr
     throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_ACCOUNT, { accountData: data, programName: "tredio" });
 }
 
-export enum TredioEvent { AccountLabelled, AccountOpened, CoinTrade, CoinsMoved, ConfigChanged, CurationAccrued, CurationClaimed, CurveCreated, Deposited, FeesSwept, FeesWithdrawn, FloorRaised, FundingAccrued, Graduated, GraduationReady, IndexUpdated, ItemRejected, MarketClosed, MarketListed, OrderCancelled, OrderPlaced, OrderSkipped, OutcomeMoved, OutcomePositionClosed, ParamsChanged, PerpRefunded, PerpRequested, PoolDeposit, PositionClosed, PositionLiquidated, PositionOpened, ReportProcessed, SeatCollected, SeriesOpened, SeriesSettled, SessionGranted, SessionRevoked, SetsMinted, SetsRedeemed, SettlementCaptured, SignersChanged, SocializedLoss, StatusChanged, Trade, TrendListed, WinningsRedeemed, Withdrawn }
+export enum TredioEvent { AccountLabelled, AccountOpened, CoinTrade, CoinsMoved, ConfigChanged, CurationAccrued, CurationClaimed, CurveCreated, Deposited, FeesSwept, FeesWithdrawn, FloorRaised, FundingAccrued, Graduated, GraduationReady, IndexUpdated, ItemRejected, LateCloseFilled, MarketClosed, MarketListed, OrderCancelled, OrderPlaced, OrderSkipped, OutcomeMoved, OutcomePositionClosed, ParamsChanged, PerpRefunded, PerpRequested, PoolDeposit, PositionClosed, PositionLiquidated, PositionOpened, ReportProcessed, SeatCollected, SeatTaken, SeriesOpened, SeriesSettled, SessionGranted, SessionRevoked, SetsMinted, SetsRedeemed, SettlementCaptured, SignersChanged, SocializedLoss, StatusChanged, Trade, TrendListed, WinningsRedeemed, Withdrawn }
 
 export function identifyTredioEvent(event: { data: ReadonlyUint8Array } | ReadonlyUint8Array): TredioEvent {
     const data = 'data' in event ? event.data : event;
@@ -56,6 +56,7 @@ if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Arr
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([225, 53, 28, 227, 76, 125, 195, 142])), 0)) { return TredioEvent.GraduationReady; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([57, 221, 94, 47, 121, 227, 38, 114])), 0)) { return TredioEvent.IndexUpdated; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([107, 78, 183, 155, 241, 4, 244, 102])), 0)) { return TredioEvent.ItemRejected; }
+if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([238, 10, 171, 205, 172, 2, 169, 212])), 0)) { return TredioEvent.LateCloseFilled; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([86, 91, 119, 43, 94, 0, 217, 113])), 0)) { return TredioEvent.MarketClosed; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([29, 11, 143, 239, 139, 12, 79, 19])), 0)) { return TredioEvent.MarketListed; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([108, 56, 128, 68, 168, 113, 168, 239])), 0)) { return TredioEvent.OrderCancelled; }
@@ -72,6 +73,7 @@ if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Arr
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([237, 175, 243, 230, 147, 117, 101, 121])), 0)) { return TredioEvent.PositionOpened; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([48, 88, 213, 133, 74, 113, 4, 255])), 0)) { return TredioEvent.ReportProcessed; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([182, 197, 150, 178, 173, 51, 48, 235])), 0)) { return TredioEvent.SeatCollected; }
+if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([175, 78, 124, 103, 251, 182, 225, 198])), 0)) { return TredioEvent.SeatTaken; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([203, 170, 78, 184, 137, 221, 220, 207])), 0)) { return TredioEvent.SeriesOpened; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([119, 185, 208, 158, 40, 59, 197, 235])), 0)) { return TredioEvent.SeriesSettled; }
 if (containsBytes(data, fixEncoderSize(getBytesEncoder(), 8).encode(new Uint8Array([55, 209, 122, 154, 221, 227, 139, 221])), 0)) { return TredioEvent.SessionGranted; }

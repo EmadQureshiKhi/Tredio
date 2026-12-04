@@ -83,7 +83,8 @@ fn deposit_session_and_withdraw() {
     s.w.send(&[&wallet], vec![owner_call(&s, acct, &wallet, grant(&session, 50 * USDC, action::ALL), None)]).ok();
     s.drip(&session, USDC).ok();
     let dest = ata(&session.pubkey(), &s.mint);
-    s.w.send(&[&session], vec![owner_call(&s, acct, &session, OwnerAction::Withdraw { amount: 1, destination: pk(&dest) }, Some(dest))]).fails_with("NotAuthorized");
+    s.w.send(&[&session], vec![owner_call(&s, acct, &session, OwnerAction::Withdraw { amount: 1, destination: pk(&dest) }, Some(dest))])
+        .fails_with("NotAuthorized");
     s.w.send(&[&session], vec![owner_call(&s, acct, &session, grant(&session, u64::MAX, action::ALL), None)]).fails_with("NotAuthorized");
     s.w.send(&[&session], vec![owner_call(&s, acct, &session, OwnerAction::RevokeSession { session: pk(&session.pubkey()) }, None)])
         .fails_with("NotAuthorized");
@@ -96,8 +97,10 @@ fn deposit_session_and_withdraw() {
 
     // The owner withdraws to their own token account; more than the balance fails.
     let wallet_ata = ata(&wallet.pubkey(), &s.mint);
-    s.w.send(&[&wallet], vec![owner_call(&s, acct, &wallet, OwnerAction::Withdraw { amount: 301 * USDC, destination: pk(&wallet_ata) }, Some(wallet_ata))]).fails_with("InsufficientFunds");
-    s.w.send(&[&wallet], vec![owner_call(&s, acct, &wallet, OwnerAction::Withdraw { amount: 100 * USDC, destination: pk(&wallet_ata) }, Some(wallet_ata))]).ok();
+    s.w.send(&[&wallet], vec![owner_call(&s, acct, &wallet, OwnerAction::Withdraw { amount: 301 * USDC, destination: pk(&wallet_ata) }, Some(wallet_ata))])
+        .fails_with("InsufficientFunds");
+    s.w.send(&[&wallet], vec![owner_call(&s, acct, &wallet, OwnerAction::Withdraw { amount: 100 * USDC, destination: pk(&wallet_ata) }, Some(wallet_ata))])
+        .ok();
     let a: TradingAccount = s.w.account(&acct);
     assert_eq!(a.usdc, 200 * USDC);
     assert_eq!(s.w.token_balance(&wallet_ata), 300 * USDC);

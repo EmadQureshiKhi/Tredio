@@ -1,5 +1,5 @@
 import { AccountRole, type Address, type Instruction, type TransactionSigner } from "@solana/kit";
-import { faucet, pdas, tredio } from "@tredio/sdk/browser";
+import { faucet, pdas, tredio, withRemainingAccounts } from "@tredio/sdk/browser";
 import { DEPLOYMENT } from "@/lib/config";
 import type { TradeContext } from "@/lib/account/service";
 import { COMMITMENT, rpc } from "@/lib/solana/rpc";
@@ -55,12 +55,18 @@ export interface OrderSpec {
   maxFills?: number;
 }
 
-/** Places an order on a series' book: IOC fills what crosses now; post-only rests only if it would not cross; GTC does both. */
-export const placeOrder = (s: Pick<SeriesView, "id" | "address" | "market">, o: OrderSpec): Build =>
+/**
+ * Places an order on a series' book: IOC fills what crosses now; post-only rests only if it would
+ * not cross; GTC does both. When every maker seat is taken and the account holds none, `takeSeatFrom`
+ * names the weakest seat's owner (`Book.weakestSeat`): the order rests by taking that seat if it
+ * locks more, and the owner gets back everything the seat held.
+ */
+export const placeOrder = (s: Pick<SeriesView, "id" | "address" | "market">, o: OrderSpec, takeSeatFrom: Address | null = null): Build =>
   async ({ account, signer, payer }) => {
     if (!s.market) throw new Error("This series has no order book yet.");
+    const take = takeSeatFrom && takeSeatFrom !== account ? [{ address: takeSeatFrom, role: AccountRole.WRITABLE }, { address: await pdas.position(takeSeatFrom, s.id), role: AccountRole.WRITABLE }] : [];
     return [
-      await tredio.getPlaceInstructionAsync({
+      withRemainingAccounts(await tredio.getPlaceInstructionAsync({
         registry,
         series: s.address,
         market: s.market,
@@ -74,7 +80,7 @@ export const placeOrder = (s: Pick<SeriesView, "id" | "address" | "market">, o: 
         size: o.size,
         tif: TIF[o.tif],
         maxFills: o.maxFills ?? MAX_FILLS,
-      }),
+      }), take),
     ];
   };
 

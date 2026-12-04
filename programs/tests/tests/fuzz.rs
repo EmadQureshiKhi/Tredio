@@ -12,15 +12,19 @@
 //!   its open positions;
 //! - every coin sold is held by someone and the curve can buy all of them back; after graduation,
 //!   holdings plus the pool's coins never change;
+//! - a pending perp close never goes back to open (the fuzzer's closes accept any price), however
+//!   long it waits: bursts of reports roll the trend's history past the report it fills at;
 //!
 //! and no balance ever goes negative (every balance is unsigned and every change is checked).
+//! A second sequence fills all 128 maker seats and lets makers take the weakest seat from each other.
 //! `FUZZ_RUNS` sets the number of sequences (default 6), `FUZZ_STEPS` their length (default 60).
 use rand::{Rng, SeedableRng};
 use solana_address::Address;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use std::cell::Cell;
-use tredio::instructions::{Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRequest, Pool, Position, Series, STAGE_GRADUATED};
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use tredio::instructions::{Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRequest, Pool, Position, Series, SEATS, STAGE_GRADUATED};
 use tredio::state::{Config, TradingAccount};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -38,6 +42,8 @@ struct Fuzz {
     t: i64,
     /// Holdings plus the pool's coins, fixed once the curve graduates.
     coins_after_graduation: Cell<Option<u128>>,
+    /// Perp positions waiting to close at the last check.
+    closing: RefCell<HashSet<Address>>,
 }
 
 fn market_of(o: &Oracle, m: &Address) -> Market {
@@ -77,7 +83,16 @@ impl Fuzz {
         for (w_, _) in &traders {
             for m in [pda(&[b"up", &sid(1)], &tredio_id()), pda(&[b"down", &sid(1)], &tredio_id())] {
                 let a = ata(&w_.pubkey(), &m);
-                o.s.w.send(&[], vec![solana_instruction::Instruction::new_with_bytes(ata_program(), &[1], vec![ws(payer.pubkey()), w(a), r(w_.pubkey()), r(m), r(system()), r(token_program())])]).ok();
+                o.s.w
+                    .send(
+                        &[],
+                        vec![solana_instruction::Instruction::new_with_bytes(
+                            ata_program(),
+                            &[1],
+                            vec![ws(payer.pubkey()), w(a), r(w_.pubkey()), r(m), r(system()), r(token_program())],
+                        )],
+                    )
+                    .ok();
             }
         }
         let (hw, ha) = (traders[0].0.insecure_clone(), traders[0].1);
@@ -95,7 +110,26 @@ impl Fuzz {
                 )],
             )
             .ok();
-        Fuzz { o, series, market: market.pubkey(), pool, curve, traders, run: 0, index: 40_000_000, t: NOW, coins_after_graduation: Cell::new(None) }
+        Fuzz {
+            o,
+            series,
+            market: market.pubkey(),
+            pool,
+            curve,
+            traders,
+            run: 0,
+            index: 40_000_000,
+            t: NOW,
+            coins_after_graduation: Cell::new(None),
+            closing: RefCell::new(HashSet::new()),
+        }
+    }
+
+    /// A report moving the index by up to 15% either way.
+    fn drift(&mut self, rng: &mut rand::rngs::StdRng) {
+        let move_bps: i64 = rng.gen_range(-1500..1500);
+        let next = ((self.index as i64) + (self.index as i64) * move_bps / 10_000).max(10_000) as u64;
+        self.report(next);
     }
 
     fn report(&mut self, index: u64) {
@@ -162,8 +196,15 @@ impl Fuzz {
         let owed = accounts + s.backing + seats + locks + m.fees + c.fees + pool.cash + pool.total_margin + escrow + curation + coin_usdc;
         assert_eq!(self.o.s.w.token_balance(&self.o.s.vault), owed, "step {step} ({what}): vault USDC equals what is owed");
 
+        // A pending close completes (or is liquidated or settled), never goes back to open.
+        let positions = self.positions();
+        for (a, p) in &positions {
+            assert!(!(p.state == 1 && self.closing.borrow().contains(a)), "step {step} ({what}): a pending close went back to open");
+        }
+        *self.closing.borrow_mut() = positions.iter().filter(|(_, p)| p.state == 2).map(|(a, _)| *a).collect();
+
         // The pool holds exactly the open positions' margin, and open interest is their size.
-        let open: Vec<PerpPosition> = self.positions().into_iter().map(|(_, p)| p).filter(|p| p.state == 1 || p.state == 2).collect();
+        let open: Vec<PerpPosition> = positions.into_iter().map(|(_, p)| p).filter(|p| p.state == 1 || p.state == 2).collect();
         assert_eq!(pool.total_margin, open.iter().map(|p| p.margin).sum::<u64>(), "step {step} ({what}): pool margin equals open positions' margin");
         let pm = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
         if self.o.s.w.svm.get_account(&pm).is_some_and(|x| x.lamports > 0) {
@@ -208,7 +249,14 @@ impl Fuzz {
                 })
                 .sum();
             let mint = pda(&[if side == 0 { b"up".as_slice() } else { b"down".as_slice() }, &sid(1)], &tredio_id());
-            let in_wallets: u64 = self.traders.iter().map(|(w_, _)| self.o.s.w.token_balance(&ata(&w_.pubkey(), &mint))).sum();
+            let in_wallets: u64 = self
+                .traders
+                .iter()
+                .map(|(w_, _)| {
+                    let a = ata(&w_.pubkey(), &mint);
+                    self.o.s.w.svm.get_account(&a).map_or(0, |_| self.o.s.w.token_balance(&a))
+                })
+                .sum();
             let seat: u64 = m.seats.iter().map(|x| if side == 0 { x.up } else { x.down }).sum();
             let resting: u64 = m.books[ask_book][..m.len[ask_book] as usize].iter().map(|o| o.size).sum();
             assert_eq!(supply, held + in_wallets + seat + resting, "step {step} ({what}): side {side} supply equals what is held");
@@ -291,9 +339,18 @@ fn random_sequences_keep_the_invariants() {
                     f.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::Collect {}, metas)])
                 }
                 7 => {
-                    let move_bps: i64 = rng.gen_range(-1500..1500);
-                    let next = ((f.index as i64) + (f.index as i64) * move_bps / 10_000).max(10_000) as u64;
-                    f.report(next);
+                    f.drift(&mut rng);
+                    continue;
+                }
+                9 if rng.gen_bool(0.15) => {
+                    // The keeper is away for a while: enough reports to roll the trend's 96-checkpoint
+                    // history past every pending request, which must then refund (opens) or still
+                    // complete (closes).
+                    for _ in 0..97 {
+                        f.drift(&mut rng);
+                    }
+                    f.check(step, "report burst");
+                    total += 1;
                     continue;
                 }
                 8 => {
@@ -394,7 +451,8 @@ fn random_sequences_keep_the_invariants() {
                     let amount = rng.gen_range(1..40) * 1_000_000;
                     if rng.gen_bool(0.5) {
                         what = "outcome out";
-                        let metas = vec![r(f.o.s.config), r(f.series), w(mint), r(acct), w(position_of(&acct, 1)), w(tokens), rs(wallet.pubkey()), r(token_program())];
+                        let metas =
+                            vec![r(f.o.s.config), r(f.series), w(mint), r(acct), w(position_of(&acct, 1)), w(tokens), rs(wallet.pubkey()), r(token_program())];
                         f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::WithdrawOutcome { amount }, metas)])
                     } else {
                         what = "outcome back";
@@ -444,7 +502,7 @@ fn random_sequences_keep_the_invariants() {
                             )
                         }
                     } else {
-                        f.o.s.w.send(
+                        let sent = f.o.s.w.send(
                             &[],
                             vec![ix(
                                 tredio_id(),
@@ -463,7 +521,11 @@ fn random_sequences_keep_the_invariants() {
                                     r(system()),
                                 ],
                             )],
-                        )
+                        );
+                        if d.state == 2 && sent.err.is_none() {
+                            assert!(f.o.s.w.svm.get_account(p).is_none_or(|x| x.lamports == 0), "step {step}: an executed pending close completed");
+                        }
+                        sent
                     }
                 }
             };
@@ -481,4 +543,114 @@ fn random_sequences_keep_the_invariants() {
         println!("  {k}: {ok} of {n} accepted");
     }
     println!("{total} random steps ({sent_ok} accepted by the program) kept every invariant");
+}
+
+/// Every maker seat taken: 128 more accounts rest an order each, then random makers place with the
+/// accounts of the seat they would take (the right one, another seat's, or none), cancel, collect,
+/// mint and trade while the index moves. The invariants above hold after every step, so taking a
+/// seat never loses or makes anyone's USDC or tokens.
+#[test]
+fn random_seat_contests_keep_the_invariants() {
+    let runs: u64 = std::env::var("FUZZ_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let steps: usize = std::env::var("FUZZ_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let (mut total, mut taken) = (0, 0);
+    for seed in 0..runs.div_ceil(4) {
+        let mut f = Fuzz::new();
+        let mut rng = rand::rngs::StdRng::seed_from_u64(1_000 + seed);
+        let payer = f.o.s.w.payer.insecure_clone();
+        let place = |f: &mut Fuzz, wallet: &Keypair, acct: Address, order: OrderArgs, victim: Option<(Address, Address)>| {
+            let mut metas = vec![
+                r(f.o.s.config),
+                r(f.o.registry),
+                r(f.series),
+                w(f.market),
+                w(acct),
+                w(position_of(&acct, 1)),
+                rs(wallet.pubkey()),
+                ws(payer.pubkey()),
+                r(system()),
+            ];
+            if let Some((a, p)) = victim {
+                metas.extend([w(a), w(p)]);
+            }
+            f.o.s.w.send(&[wallet], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
+        };
+        // Bids under 0.49 and asks over 0.51, all inside the band: nothing crosses, every seat fills.
+        for k in 0..SEATS {
+            let (wallet, acct) = holder(&mut f.o, 20 * USDC);
+            mint(&mut f.o, f.series, 1, acct, &wallet, 5 * USDC).ok();
+            let bid = k % 2 == 0;
+            let order = OrderArgs {
+                side: rng.gen_range(0..2),
+                dir: if bid { 0 } else { 1 },
+                tick: if bid { rng.gen_range(300..490) } else { rng.gen_range(511..700) },
+                size: rng.gen_range(1..5) * 1_000_000,
+                tif: 0,
+                max_fills: 1,
+            };
+            place(&mut f, &wallet, acct, order, None).ok();
+            f.traders.push((wallet, acct));
+        }
+        assert!(market_of(&f.o, &f.market).seats.iter().all(|s| s.owner != Default::default()), "every seat is taken");
+        f.check(0, "seats full");
+        for step in 1..=steps {
+            let m = market_of(&f.o, &f.market);
+            // Half the time an account without a seat, which can rest only by taking one.
+            let seatless: Vec<usize> = (0..f.traders.len()).filter(|&k| m.seats.iter().all(|s| s.owner != pk(&f.traders[k].1))).collect();
+            let i = if !seatless.is_empty() && rng.gen_bool(0.5) { seatless[rng.gen_range(0..seatless.len())] } else { rng.gen_range(0..f.traders.len()) };
+            let (wallet, acct) = (f.traders[i].0.insecure_clone(), f.traders[i].1);
+            let what;
+            match rng.gen_range(0..10) {
+                0..=4 => {
+                    what = "place";
+                    let victim = match rng.gen_range(0..4) {
+                        0 => None,
+                        // Another seat's owner, which the program must refuse to empty.
+                        1 => {
+                            let s = m.seats[rng.gen_range(0..SEATS)].owner;
+                            Some((addr(s), position_of(&addr(s), 1)))
+                        }
+                        _ => seat_victim(&m, 1).map(|(a, p, _)| (a, p)),
+                    };
+                    let order = OrderArgs {
+                        side: rng.gen_range(0..2),
+                        dir: rng.gen_range(0..2),
+                        tick: rng.gen_range(250..750),
+                        size: rng.gen_range(1..40) * 1_000_000,
+                        tif: rng.gen_range(0..3),
+                        max_fills: rng.gen_range(1..10),
+                    };
+                    taken += place(&mut f, &wallet, acct, order, victim).events::<tredio::instructions::SeatTaken>().len();
+                }
+                5 => {
+                    what = "cancel";
+                    let mine = m.seats.iter().position(|s| s.owner == pk(&acct));
+                    let Some((b, o)) =
+                        (0..4).flat_map(|b| m.books[b][..m.len[b] as usize].iter().map(move |o| (b, *o))).find(|(_, o)| Some(o.seat as usize) == mine)
+                    else {
+                        continue;
+                    };
+                    let metas = vec![r(f.series), w(f.market), w(acct), w(position_of(&acct, 1)), rs(wallet.pubkey())];
+                    f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::Cancel { side: (b / 2) as u8, dir: (b % 2) as u8, seq: o.seq }, metas)]);
+                }
+                6 => {
+                    what = "collect";
+                    let metas = vec![r(f.series), w(f.market), w(acct), w(position_of(&acct, 1)), ws(payer.pubkey()), r(system())];
+                    f.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::Collect {}, metas)]);
+                }
+                7 => {
+                    what = "mint";
+                    mint(&mut f.o, f.series, 1, acct, &wallet, rng.gen_range(1..20) * USDC);
+                }
+                _ => {
+                    f.drift(&mut rng);
+                    continue;
+                }
+            }
+            f.check(step, what);
+            total += 1;
+        }
+    }
+    println!("{total} random steps with every seat contested ({taken} seats taken) kept every invariant");
+    assert!(runs < 4 || taken > 0, "seats were taken");
 }

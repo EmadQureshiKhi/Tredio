@@ -72,6 +72,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Accounts the team runs (house, bots, test accounts) carry an on-chain label; label new ones with `bun scripts/label-demo.ts set`, and live test runs label theirs when `E2E_LABEL_KEYPAIR` is set.
 - RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, then Tredio's relay when one is given (`relayUrl`), the public endpoint last.
 - Program errors come back as Anchor error names; the app and the SDK map them to messages, so decode the error rather than matching log text.
+- A `place` that may rest names the weakest maker seat's owner (its trading account and position, as remaining accounts; SDK `seatTakingAccounts`) whenever every seat is taken, or it cannot rest; the program takes that seat only for a rest that locks more and credits its owner everything the seat held.
 - Every service exposes `/health` (detailed) and `/live` (process up).
 - Moderation hides calls and posts (`hidden_at`) and never deletes them; every public read filters `hidden_at IS NULL`.
 - Keys live outside the repository (`TREDIO_KEYS`, default `~/.config/tredio-solana/<cluster>`) and are never printed; secrets live only in gitignored `.env` files, and every app ships a `.env.example`.
