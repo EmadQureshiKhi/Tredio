@@ -116,7 +116,7 @@ Any Blink client can open the same action (`solana-action:https://api.tredio.bid
 | The keeper, or anyone | Crank settled work: settle, fill perp requests at the next report, liquidate, cancel expired orders, close empty accounts. | Choose a price: fills use the report the program already holds. |
 | The sponsor | Pay fees and rent for allowlisted Tredio instructions. | Sign for an account, or pay for admin, oracle or keeper instructions. |
 | The upgrade authority: a Squads multisig, 2 of 3 | Deploy a new build, once two members approve its proposal. | Upgrade with one key: on devnet the deployer alone and a single approval were both refused. |
-| The admin (one key on devnet) | Set fees, labels and the signer set, pause areas, withdraw protocol fees to the treasury. | Move USDC out of a trading account through any instruction, or change the program's code; the role moves to the multisig next ([MAINNET.md](MAINNET.md)). |
+| The admin (one key on devnet) | Set fees, labels and the signer set, pause areas, withdraw protocol fees to the treasury. Replacing the signer set needs no other approval, so today the oracle's threshold rests on this key too. | Move USDC out of a trading account through any instruction, or change the program's code; the role moves to the multisig next ([MAINNET.md](MAINNET.md)). |
 
 ## On devnet
 
