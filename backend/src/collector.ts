@@ -122,10 +122,10 @@ export interface CollectorReport {
 }
 
 /** A LunarCrush refusal in words for a trend's page. */
-function missingNote(topic: string, e: LunarcrushLocked | LunarcrushNoReading): string {
-  if (e instanceof LunarcrushLocked) return `LunarCrush keeps "${topic}" for paid plans, so it is left out`;
-  if (e.reason.startsWith("asked for")) return `LunarCrush files "${topic}" under another topic, so it is left out`;
-  return `LunarCrush has no hourly data for "${topic}" yet`;
+function missingNote(e: LunarcrushLocked | LunarcrushNoReading): string {
+  if (e instanceof LunarcrushLocked) return "LunarCrush keeps this topic for paid plans";
+  if (e.reason.startsWith("asked for")) return "LunarCrush files this name under another topic";
+  return "LunarCrush has no hourly data for it yet";
 }
 
 export class Collector {
@@ -385,7 +385,7 @@ export class Collector {
           }
           if (e instanceof LunarcrushLocked || e instanceof LunarcrushNoReading) {
             report.notes.push(`${e.message} (${t.identifier})`);
-            this.lunarcrushMissing.set(t.identifier, missingNote(topic, e));
+            this.lunarcrushMissing.set(t.identifier, missingNote(e));
             continue;
           }
           fail("lunarcrush", t, e);
