@@ -58,7 +58,7 @@
     "faucetDailyLimit": 1000000000
   },
   "builds": {
-    "tredio": "fa355e55f7cbf34466a6d289b3b2c8a6b93e18caf1d2a5dbedeecc396904eeaf",
+    "tredio": "e3cfa2dd703e2eef58497613b2393af3e780578b67d96c571a45f2ac188fee90",
     "tredio_faucet": "4713b25aa7fa1ee11ebfff0b1440df93d27a2f94ea67905a5798147d27d682cb",
     "how": "solana-verify build --arch v3 (Solana Foundation verifiable-build image, platform tools v1.57, SBPF v3); the hash is solana-verify get-executable-hash"
   },
