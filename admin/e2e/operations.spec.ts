@@ -28,7 +28,7 @@ test("shows backend health as /v1/admin/health reports it", async ({ page }) => 
 
   const budgets = card(page, "Data budgets");
   const lc = h.budgets.lunarcrush;
-  await expect(budgets.locator("dl > div").filter({ hasText: "LunarCrush" })).toContainText(!lc ? "no key" : lc.remainingToday !== null ? "calls left today" : "not read yet");
+  await expect(budgets.locator("dl > div").filter({ hasText: "LunarCrush" })).toContainText(!lc ? "no key" : lc.remainingToday !== null ? "calls left" : "not read yet");
   const nansen = h.budgets.nansen;
   await expect(budgets.locator("dl > div").filter({ hasText: "Nansen" })).toContainText(nansen ? `${nansen.keys} ${nansen.keys === 1 ? "key" : "keys"}` : "not configured");
   if (h.budgets.ai !== undefined) await expect(budgets.locator("dl > div").filter({ hasText: "AI calls" })).toContainText(h.budgets.ai ? "left today" : "unlimited");

@@ -12,7 +12,7 @@ const size = (bytes: number) =>
 
 const hours = (sec: number) => `${Math.round((sec / 3600) * 10) / 10} h`;
 
-/** LunarCrush's allowance as the backend last read it: calls left today, the reserve, rests and topics sitting out. Nothing here makes a call. */
+/** LunarCrush's allowance as the backend last read it: calls left, the reserve, rests and topics sitting out. Nothing here makes a call. */
 export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushReport; now: number }) {
   const s = lunarcrush.status;
   if (!lunarcrush.configured || !s) {
@@ -29,9 +29,9 @@ export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushR
     <div data-testid="lunarcrush">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Tile
-          label="Calls left today"
+          label="Calls left"
           value={s.remaining !== null ? formatNumber(s.remaining) : "not read yet"}
-          hint={s.dayLimit !== null ? `of ${formatNumber(s.dayLimit)}; ${formatNumber(s.reserve)} kept for the signers and the radar` : `${formatNumber(s.reserve)} kept for the signers and the radar`}
+          hint={`${formatNumber(s.reserve)} kept for the signers and the radar; a free account's calls do not refill`}
           tone={s.remaining !== null && s.remaining <= s.reserve ? "warn" : undefined}
         />
         <Tile label="Since the backend started" value={formatNumber(s.calls.ok)} hint={`${formatNumber(s.calls.refused)} refused, ${formatNumber(s.calls.failed)} failed`} />

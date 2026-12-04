@@ -261,7 +261,7 @@ function SystemCards({ health }: { health: Health }) {
           <Row label="LunarCrush">
             {health.budgets.lunarcrush ? (
               <span className="tabular-nums">
-                {health.budgets.lunarcrush.remainingToday !== null ? `${formatNumber(health.budgets.lunarcrush.remainingToday)} calls left today` : "not read yet"}
+                {health.budgets.lunarcrush.remainingToday !== null ? `${formatNumber(health.budgets.lunarcrush.remainingToday)} calls left` : "not read yet"}
                 {health.budgets.lunarcrush.resting ? <span className="text-warn"> · {health.budgets.lunarcrush.resting}</span> : null}
               </span>
             ) : (

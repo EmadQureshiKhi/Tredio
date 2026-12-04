@@ -338,7 +338,7 @@ export default function SystemPage() {
           <Section
             id="lunarcrush"
             title="LunarCrush"
-            description="The account's calls left today, the reserve kept for the signers and the radar, rests and topics sitting out. Read from what the backend already tracks; nothing here makes a call."
+            description="The account's calls left, the reserve kept for the signers and the radar, rests and topics sitting out. Read from what the backend already tracks; nothing here makes a call."
           >
             <LunarcrushSection lunarcrush={r.lunarcrush} now={now} />
           </Section>

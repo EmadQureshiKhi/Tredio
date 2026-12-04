@@ -41,7 +41,7 @@ test("shows the whole system report, worst first, with real data in every sectio
   // Oracle.
   await expect(page.getByTestId("oracle-card")).toContainText(/Last report/);
 
-  // LunarCrush: the account's calls left today as the backend last read them; routes by host and port only.
+  // LunarCrush: the account's calls left as the backend last read them; routes by host and port only.
   if (r.lunarcrush.configured && r.lunarcrush.status?.remaining != null) {
     await expect(page.getByTestId("lunarcrush")).toContainText(r.lunarcrush.status.remaining.toLocaleString("en-US"));
   }
