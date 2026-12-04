@@ -103,7 +103,7 @@ export function ServicesTable({ services, now }: { services: ServiceReport[]; no
             <Name s={s} />
             <StateChip state={s.state} />
           </div>
-          {s.reason ? <p className="mt-1.5 text-xs leading-5 text-muted">{s.reason}</p> : null}
+          {s.reason ? <p className="mt-1.5 text-xs leading-5 text-muted [overflow-wrap:anywhere]">{s.reason}</p> : null}
           <div className="mt-2">
             <Line label="Latency">{latency(s)}</Line>
             <Line label="Last success">
