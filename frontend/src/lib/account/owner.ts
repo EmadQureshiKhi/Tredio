@@ -70,7 +70,7 @@ async function exists(address: Address): Promise<boolean> {
  */
 export async function destinationAta(action: OwnerAction, payer: TransactionSigner, destinationOwner: Address | null, present: (a: Address) => Promise<boolean> = exists): Promise<Instruction[]> {
   if (action.__kind !== "Withdraw" || !destinationOwner) return [];
-  if (await present(action.destination)) return [];
+  if (await present(await usdcAccountOf(destinationOwner))) return [];
   return [await getCreateAssociatedTokenIdempotentInstructionAsync({ payer, owner: destinationOwner, mint: DEPLOYMENT.accounts.usdcMint })];
 }
 
