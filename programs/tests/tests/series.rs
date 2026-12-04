@@ -114,6 +114,101 @@ fn ties_go_down_and_missing_values_void() {
     assert_eq!(after.usdc - before.usdc, 1_500_000);
 }
 
+/// A trend holds at most 32 series that may still read a settlement: the 33rd waits until one
+/// settles, so nothing can push a capture out before its series reads it; anyone settling makes room.
+#[test]
+fn a_trend_holds_at_most_32_unsettled_series() {
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "busy-topic", 40_000_000).ok();
+    let mut t = NOW;
+    let mut shorts = vec![];
+    // 32 ten-minute series, each captured by a report and never settled.
+    for run in 1..=32u64 {
+        let (sent, s) = open_series(&mut o, 0, 1, 600);
+        sent.ok();
+        shorts.push(s);
+        t += 601;
+        o.at(t);
+        o.submit(&[0, 1, 2], o.report(run, t - 1, &[(0, 1, 40_000_000 + run)])).ok();
+    }
+    open_series(&mut o, 0, 1, 600).0.fails_with("TooManyExpiries");
+    open_series(&mut o, 0, 1, 86_400).0.fails_with("TooManyExpiries");
+    // Anyone settles one of them, and the next series opens.
+    settle(&mut o, shorts[0]).ok();
+    open_series(&mut o, 0, 1, 86_400).0.ok();
+    // Every one of them still settles at its own capture.
+    for (k, s) in shorts.iter().enumerate().skip(1) {
+        settle(&mut o, *s).ok();
+        let v: Series = o.s.w.account(s);
+        assert_eq!(v.settlement_index, 40_000_000 + k as u64 + 1);
+    }
+}
+
+/// A retired trend's slot is listed again only once every one of its series has settled: the
+/// expiries still waiting at the retirement are held for them.
+#[test]
+fn a_retired_slot_waits_for_its_series_to_settle() {
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "fading", 40_000_000).ok();
+    let (_, series) = open_series(&mut o, 0, 1, 7 * 86_400);
+    // Reports stop; anyone retires the trend after the stale window.
+    o.at(NOW + 7_200);
+    o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::PokeLifecycle { slot: 0, number: 1 }, vec![r(o.s.config), w(o.registry)])]).ok();
+    // Ten days later the series (expired three days ago) has not been settled: the slot waits.
+    o.at(NOW + 7_200 + 10 * 86_400);
+    o.list_reusing(&[0, 1, 2], 0, 2, "nvidia", 40_000_000, 1).fails_with("UnsettledSeries");
+    settle(&mut o, series).ok();
+    let s: Series = o.s.w.account(&series);
+    assert_eq!((s.outcome, s.settlement_index), (DOWN, 40_000_000), "at the final index (a tie goes Down)");
+    o.list_reusing(&[0, 1, 2], 0, 2, "nvidia", 40_000_000, 1).ok();
+}
+
+/// A registry whose settlements were written before the hold existed (the bytes the program wrote
+/// until now: state as a u64, no count) keeps working: each such settlement still settles its
+/// series, is kept for nine days after its expiry, then makes room; new captures are held.
+#[test]
+fn settlements_written_before_the_hold_still_settle() {
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "steady", 40_000_000).ok();
+    let (_, series) = open_series(&mut o, 0, 1, 86_400);
+    let expiry = NOW + 86_400;
+    o.at(expiry + 30);
+    o.submit(&[0, 1, 2], o.report(1, expiry + 25, &[(0, 1, 44_000_000)])).ok();
+    // Rewrite the slot's store as the program wrote it before: 32 entries of (expiry, value, state
+    // as u64), the series' among them, with no count.
+    let mut acc = o.s.w.svm.get_account(&o.registry).unwrap();
+    let registry = std::mem::size_of::<tredio::registry::Registry>();
+    let slot = std::mem::size_of::<tredio::registry::Slot>();
+    let slots_at = 8 + registry - 64 * slot;
+    let settled_at = slots_at + 72 + 64 * 8;
+    for k in 0..32usize {
+        let e = if k == 31 { expiry } else { expiry - 86_400 * (k as i64 + 1) };
+        let at = settled_at + k * 24;
+        acc.data[at..at + 8].copy_from_slice(&e.to_le_bytes());
+        acc.data[at + 8..at + 16].copy_from_slice(&(if k == 31 { 44_000_000u64 } else { 1 }).to_le_bytes());
+        acc.data[at + 16..at + 24].copy_from_slice(&1u64.to_le_bytes());
+    }
+    acc.data[slots_at + 66] = 32; // settled_len
+    o.s.w.svm.set_account(o.registry, acc).unwrap();
+    assert_eq!(o.slot(0).settled[31].held, 0);
+    // Nine of them are within their hold; the rest made room long ago.
+    let (sent, short) = open_series(&mut o, 0, 1, 600);
+    sent.ok();
+    o.at(expiry + 30 + 601);
+    o.submit(&[0, 1, 2], o.report(2, expiry + 30 + 600, &[(0, 1, 45_000_000)])).ok();
+    // A week later the series settles at the value captured before.
+    o.at(expiry + 7 * 86_400);
+    settle(&mut o, series).ok();
+    let s: Series = o.s.w.account(&series);
+    assert_eq!((s.outcome, s.settlement_index), (UP, 44_000_000));
+    settle(&mut o, short).ok();
+    let s: Series = o.s.w.account(&short);
+    assert_eq!((s.outcome, s.settlement_index), (UP, 45_000_000));
+    // Both entries are released by their series: nothing holds the slot any more.
+    let held: Vec<_> = o.slot(0).settled.iter().filter(|e| e.expiry == expiry || e.expiry == expiry + 630).map(|e| (e.held, e.refs)).collect();
+    assert_eq!(held, vec![(1, 0), (1, 0)]);
+}
+
 #[test]
 fn new_risk_needs_an_active_fresh_trend() {
     let mut o = Oracle::new();

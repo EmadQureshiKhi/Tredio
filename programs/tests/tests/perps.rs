@@ -203,6 +203,51 @@ fn requests_refund_after_their_deadline_and_cannot_be_cancelled() {
     assert_eq!(p.usdc(&a), 1_000 * USDC);
 }
 
+/// A close has no deadline: with no report after it, it waits (it does not go back to open); it
+/// fills at the first report after it; a short whose report left the history buys back at the
+/// higher of the oldest and latest checkpoints; and a trend that retires first settles it.
+#[test]
+fn a_pending_close_waits_for_its_report_and_never_reopens() {
+    use tredio::instructions::{LateCloseFilled, PositionClosed, PENDING_CLOSE};
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let open = |p: &mut Perps, is_long: bool| {
+        let (_, pos) = p.request_open(a, &s, is_long, 100 * USDC, 10_000, if is_long { u64::MAX } else { 0 });
+        p.report(50 * P, 30);
+        p.execute(a, pos).ok();
+        pos
+    };
+    let long = open(&mut p, true);
+    p.request_close(a, long, &s, 0).ok();
+    let t = p.o.now();
+    p.o.at(t + 600);
+    p.execute(a, long).fails_with("NotYet");
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&long).state, PENDING_CLOSE, "still closing, not open again");
+    p.report(51 * P, 1);
+    let closed = p.execute(a, long).events::<PositionClosed>();
+    assert_eq!(closed[0].exit_index, 51 * P);
+
+    // A short whose first report rolled out of the history: the higher of oldest (52.0) and latest (51.1).
+    let short = open(&mut p, false);
+    p.request_close(a, short, &s, u64::MAX).ok();
+    for i in 0..97u64 {
+        p.report(if i < 50 { 52 * P - i * 20_000 } else { 51 * P + (i - 50) * 2_000 }, 10);
+    }
+    let sent = p.execute(a, short);
+    let late = sent.events::<LateCloseFilled>();
+    assert_eq!((late[0].oldest_index, late[0].latest_index, late[0].exit_index), (51_980_000, 51_092_000, 51_980_000));
+    assert_eq!(sent.events::<PositionClosed>()[0].exit_index, 51_980_000);
+
+    // A trend that retires before any report answers the close settles it at the final index.
+    let long = open(&mut p, true);
+    p.request_close(a, long, &s, 0).ok();
+    let t = p.o.now();
+    p.o.at(t + 7_200);
+    p.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::PokeLifecycle { slot: 0, number: 1 }, vec![r(p.o.s.config), w(p.o.registry)])]).ok();
+    let closed = p.execute(a, long).events::<PositionClosed>();
+    assert_eq!((closed[0].exit_index, closed[0].retired), (p.o.slot(0).index, true));
+}
+
 #[test]
 fn liquidation_pays_the_keeper_not_the_owner() {
     let mut p = setup(10_000 * USDC);

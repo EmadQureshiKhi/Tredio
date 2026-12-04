@@ -38,26 +38,18 @@ impl Book {
     // One argument per field of the order the program takes.
     #[allow(clippy::too_many_arguments)]
     fn place(&mut self, acct: Address, signer: &Keypair, dir: u8, tick: u16, tokens: u64, tif: u8, max_fills: u8) -> Sent {
+        self.place_with(acct, signer, dir, tick, tokens, tif, max_fills, vec![])
+    }
+
+    /// `place` with remaining accounts (the owner of the seat it would take).
+    #[allow(clippy::too_many_arguments)]
+    fn place_with(&mut self, acct: Address, signer: &Keypair, dir: u8, tick: u16, tokens: u64, tif: u8, max_fills: u8, extra: Vec<solana_instruction::AccountMeta>) -> Sent {
         let payer = self.o.s.w.payer.insecure_clone();
         let order = OrderArgs { side: SIDE_UP, dir, tick, size: tokens, tif, max_fills };
-        self.o.s.w.send(
-            &[signer],
-            vec![ix(
-                tredio_id(),
-                tredio::instruction::Place { order },
-                vec![
-                    r(self.o.s.config),
-                    r(self.o.registry),
-                    r(self.series),
-                    w(self.market),
-                    w(acct),
-                    w(position_of(&acct, 1)),
-                    rs(signer.pubkey()),
-                    ws(payer.pubkey()),
-                    r(system()),
-                ],
-            )],
-        )
+        let mut metas =
+            vec![r(self.o.s.config), r(self.o.registry), r(self.series), w(self.market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
+        metas.extend(extra);
+        self.o.s.w.send(&[signer], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
     }
 
     fn cancel(&mut self, acct: Address, signer: &Keypair, dir: u8, seq: u64) -> Sent {
@@ -320,6 +312,55 @@ fn far_off_orders_neither_rest_nor_keep_their_seats() {
     b.collect(a).ok();
     assert_eq!(b.market().seats[0].owner, Default::default());
     assert_eq!(b.usdc(&a), 100 * USDC);
+}
+
+/// When every seat is taken, a maker takes only the seat whose resting orders lock the least, only
+/// by locking more, and only with that seat's owner named: the owner gets back everything the seat
+/// held (resting asks' tokens, unclaimed fills), and a wrong or read-only owner leaves the book as
+/// it was.
+#[test]
+fn taking_a_seat_returns_everything_the_old_owner_held() {
+    let mut b = setup();
+    // The weakest seat: an ask of 1 Up at 0.55, half filled (0.275 USDC unclaimed in its seat).
+    let (wv, victim) = holder(&mut b.o, 10 * USDC);
+    mint(&mut b.o, b.series, 1, victim, &wv, 2 * USDC).ok();
+    b.place(victim, &wv, SELL, 550, TOKEN, GTC, 40).ok();
+    let (wt, taker) = holder(&mut b.o, 10 * USDC);
+    b.place(taker, &wt, BUY, 550, TOKEN / 2, IOC, 40).ok();
+    assert_eq!(b.market().seats[0].usdc, 275_000);
+    // 127 more seats, each a bid locking 0.30 USDC.
+    let mut all = vec![victim, taker];
+    for _ in 0..127 {
+        let (w_, a) = holder(&mut b.o, USDC);
+        b.place(a, &w_, BUY, 300, TOKEN, GTC, 40).ok();
+        all.push(a);
+    }
+    let (wm, maker) = holder(&mut b.o, 100 * USDC);
+    all.push(maker);
+    let seated = |b: &Book, a: &Address| b.market().seats.iter().any(|s| s.owner == pk(a));
+    // No owner named, another seat's owner, or the right one read-only: the bid does not rest.
+    let other = all[5];
+    for extra in [vec![], vec![w(other), w(position_of(&other, 1))], vec![r(victim), r(position_of(&victim, 1))]] {
+        let sent = b.place_with(maker, &wm, BUY, 450, 10 * TOKEN, GTC, 40, extra);
+        sent.ok();
+        assert_eq!(sent.events::<tredio::instructions::OrderSkipped>()[0].reason, 5);
+        assert!(!seated(&b, &maker));
+    }
+    // A rest of 0.26 USDC locks less than the weakest seat (0.275): it waits too.
+    let sent = b.place_with(maker, &wm, BUY, 260, TOKEN, GTC, 40, vec![w(victim), w(position_of(&victim, 1))]);
+    assert_eq!(sent.events::<tredio::instructions::OrderSkipped>()[0].reason, 5);
+    assert!(!seated(&b, &maker));
+    // 4.5 USDC of bids takes it: the half-filled ask is cancelled, its 0.5 Up and the 0.275 USDC go back.
+    let up_before = b.up(&victim);
+    let usdc_before = b.usdc(&victim);
+    let sent = b.place_with(maker, &wm, BUY, 450, 10 * TOKEN, GTC, 40, vec![w(victim), w(position_of(&victim, 1))]);
+    sent.ok();
+    let taken = sent.events::<tredio::instructions::SeatTaken>();
+    assert_eq!((taken.len(), taken[0].lock, taken[0].rest_lock), (1, 275_000, 4_500_000));
+    assert!(seated(&b, &maker) && !seated(&b, &victim));
+    assert_eq!((b.up(&victim) - up_before, b.usdc(&victim) - usdc_before), (TOKEN / 2, 275_000));
+    assert_eq!(b.market().len[1], 0, "the ask is gone");
+    b.assert_conserved(&all);
 }
 
 /// Every order needs a fresh index: when reports stop, nobody trades the series on old data (or
