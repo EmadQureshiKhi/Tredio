@@ -9,8 +9,9 @@ import { Badge, Button, ButtonLink, Card, CardHeader, cn, Delta, Empty, ErrorNot
 import { Chart } from "@/components/ui/Chart";
 import { ApiError, history, type SourceName, type Trend, type TrendDetail } from "@/lib/api";
 import { Morph, morphName } from "@/features/home/TrendCard";
+import { appOrigin } from "@/features/share/share";
 import { ShareMenu } from "@/features/share/ShareActions";
-import { BACKEND_URL, DEPLOYMENT, explorerAddress } from "@/lib/config";
+import { DEPLOYMENT, explorerAddress } from "@/lib/config";
 import { ago, assetClassLabel, usdc, compact, countdown, integer, points, shortAddress } from "@/lib/format";
 import { useTrend, useTrends } from "@/lib/hooks/queries";
 import { useSheets } from "@/lib/sheets";
@@ -26,13 +27,12 @@ import TradePanel from "./TradePanel";
 import { useNow } from "./ticket";
 
 /**
- * A trend's Blink: its Solana Action (backend api/blinks.ts) in Dialect's Blink viewer, on the
- * deployment's cluster (#mainnet: the cluster parameter goes). Anyone who opens it trades the trend
- * from their own wallet.
+ * A trend's Blink: its Solana Action (backend api/blinks.ts) in the app's Blink viewer, where anyone
+ * trades the trend from their own wallet in one transaction. (Dialect's public viewer, dial.to, was
+ * paused by its owner on 2026-12-04, so the app carries its own.)
  */
 export function blinkLink(identifier: string): string {
-  const action = `${BACKEND_URL}/v1/actions/trend/${encodeURIComponent(identifier)}`;
-  return `https://dial.to/?action=${encodeURIComponent(`solana-action:${action}`)}&cluster=${DEPLOYMENT.cluster}`;
+  return `${appOrigin()}/blink/${encodeURIComponent(identifier)}`;
 }
 
 /** Smart money netflow (USD, 24 hours) at which it confirms or contradicts the attention. */
