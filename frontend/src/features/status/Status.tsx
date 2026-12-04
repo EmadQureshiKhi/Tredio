@@ -319,6 +319,10 @@ function ProgramsCard({ s }: { s: SystemStatus }) {
     { name: "USDC vault", address: DEPLOYMENT.accounts.vault, note: "Holds every account's USDC" },
     { name: "Perps pool", address: DEPLOYMENT.accounts.pool, note: "The perps' counterparty" },
     { name: s.cluster === "devnet" ? "Test USDC" : "USDC", address: s.usdcMint || DEPLOYMENT.accounts.usdcMint, note: "Mint" },
+    // Who can change the programs: no single key, a release needs the multisig's members.
+    ...(DEPLOYMENT.squads
+      ? [{ name: "Upgrade authority", address: DEPLOYMENT.squads.multisig, note: `A Squads multisig: a release needs ${DEPLOYMENT.squads.threshold} of its ${DEPLOYMENT.squads.members.length} members` }]
+      : []),
   ];
   return (
     <Card className="overflow-hidden" data-testid="status-programs">
