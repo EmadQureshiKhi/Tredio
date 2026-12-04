@@ -132,7 +132,7 @@ Accepted by design:
 | Rule | Result |
 | --- | --- |
 | Release builds check arithmetic overflow | `overflow-checks = true`: an overflow reverts the transaction. |
-| No `unsafe` code | 0 in 4,982 lines. |
+| No `unsafe` code | 0 in 5,226 lines. |
 | A `/// CHECK:` note on every unchecked account | 9 unchecked accounts, each explained. |
 | Every `init_if_needed` reviewed | 11 uses, each filling the account only while it is empty, listed in [scripts/security.ts](scripts/security.ts). |
 | Every handler that takes a trading account and a signer authorises it | 20 handlers call `authorize()` or `is_owner()`, or carry a reviewed check (opening one's own account, owner calls, deposits). |
@@ -140,12 +140,12 @@ Accepted by design:
 
 ### Clippy's security lints
 
-Counted for information: `arithmetic_side_effects` 142, `as_conversions` 134, `indexing_slicing` 71, `integer_division` 51, `cast_possible_truncation` 11.
+Counted for information: `arithmetic_side_effects` 148, `as_conversions` 145, `indexing_slicing` 104, `integer_division` 52, `cast_possible_truncation` 14.
 With overflow checks on, an overflowing operation or an out-of-range index reverts the transaction instead of corrupting state, and integer division rounds in the program's favour where it matters (`mul_div_floor` and `mul_div_ceil` in `math.rs`).
 
 ### Solana Fender
 
-[Solana Fender](https://crates.io/crates/solana_fender) 0.5.4 reports, for `tredio`: Account Initialization 11, Initialization Frontrunning 4, Duplicate Mutable Accounts 3, Signer Authorization 53, Integer Overflow 132, Precision Loss 1; for `tredio_faucet`: Initialization Frontrunning 1, Duplicate Mutable Accounts 2, Signer Authorization 1, Integer Overflow 1.
+[Solana Fender](https://crates.io/crates/solana_fender) 0.5.4 reports, for `tredio`: Account Initialization 11, Initialization Frontrunning 4, Duplicate Mutable Accounts 3, Signer Authorization 55, Integer Overflow 160, Precision Loss 1; for `tredio_faucet`: Initialization Frontrunning 1, Duplicate Mutable Accounts 2, Signer Authorization 1, Integer Overflow 1.
 Triage:
 
 - **Initialization frontrunning: one real finding, fixed.** Anyone could have called `initialize` first on a fresh deployment.
