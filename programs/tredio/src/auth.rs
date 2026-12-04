@@ -5,8 +5,15 @@
 //! instruction it reads, requires the key and signature to sit inside that precompile instruction,
 //! and requires the signed message to be exact bytes of the calling instruction (or bytes this
 //! program rebuilds and compares), so a valid signature over anything else never counts.
+//!
+//! The instructions sysvar holds only a transaction's own (top-level) instructions. A program reached
+//! through another program's CPI would read its caller's instruction as the current one: a caller
+//! carrying bytes someone once signed, and passing different bytes down, would have those signatures
+//! counted for bytes nobody signed. So the checks that point a signature at the current instruction
+//! run only when this program is that instruction (`this_instruction`), and compare the bytes.
 use anchor_lang::compat::solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
 use anchor_lang::prelude::*;
+use anchor_lang::solana_program::instruction::get_stack_height;
 use solana_sha256_hasher::{hash, hashv};
 
 use crate::error::TredioError;
@@ -50,6 +57,19 @@ pub fn entries<'a>(data: &'a [u8], key_len: usize) -> Result<Vec<SigEntry<'a>>> 
     Ok(out)
 }
 
+/// The stack height of a transaction's own instructions (solana-instruction's TRANSACTION_LEVEL_STACK_HEIGHT).
+pub const TRANSACTION_LEVEL_STACK_HEIGHT: usize = 1;
+
+/// The current instruction's index and data, from the instructions sysvar: only when this program
+/// runs as that transaction-level instruction itself, not through another program's CPI.
+fn this_instruction(ixs: &AccountInfo) -> Result<(u16, Vec<u8>)> {
+    require!(get_stack_height() == TRANSACTION_LEVEL_STACK_HEIGHT, TredioError::NotTopLevel);
+    let current = load_current_index_checked(ixs)?;
+    let ix = load_instruction_at_checked(current as usize, ixs)?;
+    require!(ix.program_id == crate::ID, TredioError::NotTopLevel);
+    Ok((current, ix.data))
+}
+
 /// Checks that the instruction just before this one is an Ed25519 precompile with one signature by
 /// `signer` over exactly `message` (carried inline in the precompile instruction).
 pub fn require_ed25519_before(ixs: &AccountInfo, signer: &Pubkey, message: &[u8]) -> Result<()> {
@@ -64,10 +84,14 @@ pub fn require_ed25519_before(ixs: &AccountInfo, signer: &Pubkey, message: &[u8]
     Ok(())
 }
 
-/// Counts distinct keys from `set` that signed exactly the bytes `[offset, offset + len)` of the
-/// current instruction, across every Ed25519 precompile instruction before it.
-pub fn count_ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, len: u16) -> Result<u8> {
-    let current = load_current_index_checked(ixs)?;
+/// Counts distinct keys from `set` that signed `signed`, which must be exactly the bytes
+/// `[offset, offset + signed.len())` of this instruction, across every Ed25519 precompile instruction
+/// before it.
+pub fn count_ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, signed: &[u8]) -> Result<u8> {
+    let (current, data) = this_instruction(ixs)?;
+    let len = u16::try_from(signed.len()).map_err(|_| TredioError::WrongMessage)?;
+    let end = (offset as usize).checked_add(signed.len()).ok_or(TredioError::WrongMessage)?;
+    require!(data.get(offset as usize..end) == Some(signed), TredioError::WrongMessage);
     let mut seen = [false; 16];
     require!(set.len() <= seen.len(), TredioError::BadSignerSet);
     let mut valid = 0u8;
@@ -105,7 +129,9 @@ pub struct Assertion<'a> {
 /// user-verified flags (Face ID, a fingerprint or a PIN, not a tap alone); its client data passes
 /// `check_client_data`.
 pub fn require_passkey(ixs: &AccountInfo, passkey: &[u8; 33], rp_id_hash: &[u8; 32], a: &Assertion, challenge: &[u8; 32]) -> Result<()> {
-    let current = load_current_index_checked(ixs)?;
+    let (current, data) = this_instruction(ixs)?;
+    let end = (a.auth_offset as usize).checked_add(a.auth.len()).ok_or(TredioError::WrongMessage)?;
+    require!(data.get(a.auth_offset as usize..end) == Some(a.auth), TredioError::WrongMessage);
     require!(current > 0, TredioError::MissingSignature);
     let ix = load_instruction_at_checked(current as usize - 1, ixs)?;
     require!(ix.program_id == SECP256R1_PROGRAM, TredioError::MissingSignature);

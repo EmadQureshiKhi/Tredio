@@ -29,8 +29,8 @@ pnpm claims                    # every claim in JUDGES.md: its files, tests and 
 pnpm test                      # every TypeScript package's tests
 pnpm typecheck
 pnpm lint
-pnpm build:programs            # both programs, to programs/target/deploy
-pnpm test:programs             # LiteSVM suite, fuzzing and the model's differential tests (needs the built programs)
+pnpm build:programs            # both programs and the CPI test fixture (programs/tests/cpi-proxy, never deployed), to programs/target/deploy
+pnpm test:programs             # LiteSVM suite, fuzzing and the model's differential tests (needs the built programs and `cd proofs && lake build`; TREDIO_SKIP_MODEL=1 skips the model's tests on purpose)
 pnpm security                  # the programs' static rules, Clippy security lints, Solana Fender, cargo-deny, cargo-audit
 pnpm verify                    # devnet: programs, build hashes, signers, the newest report, solvency, settled series, then every test
 pnpm verify --chain-only       # the devnet checks alone

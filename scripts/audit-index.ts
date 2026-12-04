@@ -165,7 +165,9 @@ for (const r of reports) {
 const runs = explained();
 const covered = checkpoints.filter((c) => runs.has(c.run)).length;
 const unexplained = checkpoints.filter((c) => !runs.has(c.run)).map((c) => `trend ${c.trend} checkpoint at ${c.at} (run ${c.run})`);
-failures.push(...unexplained.map((u) => `${u} matches no report found`));
+// A report recorded through another program's CPI would leave such a checkpoint (the program refuses those since the
+// 2026-12-04 release: auth.rs this_instruction); scripts/cpi-history.ts looks for any in the registry's history.
+failures.push(...unexplained.map((u) => `${u} matches no report found (a report sent through another program would look like this)`));
 failures.push(...unreadable);
 
 const signerCounts = new Map<string, number>();

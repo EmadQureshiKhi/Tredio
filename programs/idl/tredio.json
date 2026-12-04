@@ -5412,6 +5412,11 @@
       "code": 6067,
       "name": "UnsettledSeries",
       "msg": "a series of the slot's retired trend has not settled yet"
+    },
+    {
+      "code": 6068,
+      "name": "NotTopLevel",
+      "msg": "this instruction checks signatures in its own transaction, so it must be called directly, not through another program"
     }
   ],
   "types": [

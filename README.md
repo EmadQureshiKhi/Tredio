@@ -171,7 +171,7 @@ You need Node 22, pnpm, Bun, Rust with the Agave 4.1.2 CLI and Anchor 1.2.2 (pla
 ```bash
 pnpm install
 pnpm build:programs     # both programs, to programs/target/deploy
-pnpm test:programs      # LiteSVM flows, fuzzing and the model's differential test (loads the built programs)
+pnpm test:programs      # LiteSVM flows, fuzzing and the model's differential test (the built programs, and the Lean model: cd proofs && lake build)
 pnpm test               # every TypeScript package
 pnpm typecheck && pnpm lint
 pnpm security           # the programs' static checks

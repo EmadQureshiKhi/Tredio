@@ -138,4 +138,6 @@ pub enum TredioError {
     OpenPerps,
     #[msg("a series of the slot's retired trend has not settled yet")]
     UnsettledSeries,
+    #[msg("this instruction checks signatures in its own transaction, so it must be called directly, not through another program")]
+    NotTopLevel,
 }

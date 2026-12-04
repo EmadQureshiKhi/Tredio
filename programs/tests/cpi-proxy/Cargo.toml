@@ -1,0 +1,22 @@
+[package]
+name = "cpi_proxy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test fixture, never deployed: a pass-through program that calls Tredio by CPI, for the tests that refuse signature checks reached that way (tests/cpi.rs)."
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+solana-program-entrypoint = "=3.1.1"
+solana-cpi = "=3.1.0"
+solana-account-info = "=3.2.0"
+solana-instruction = "=3.5.1"
+solana-program-error = "=3.0.1"
+solana-pubkey = "=3.0.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[workspace]

@@ -57,8 +57,8 @@ pub fn set_params(ctx: Context<AdminRegistry>, params: RegistryParams) -> Result
 }
 
 fn threshold_signed(ixs: &AccountInfo, r: &Registry, signed: &[u8]) -> Result<u8> {
-    let len = u16::try_from(signed.len()).map_err(|_| TredioError::BadReport)?;
-    let valid = auth::count_ed25519_signers(ixs, r.signer_set(), SIGNED_OFFSET, len)?;
+    u16::try_from(signed.len()).map_err(|_| TredioError::BadReport)?;
+    let valid = auth::count_ed25519_signers(ixs, r.signer_set(), SIGNED_OFFSET, signed)?;
     require!(valid >= r.threshold, TredioError::BelowThreshold);
     Ok(valid)
 }

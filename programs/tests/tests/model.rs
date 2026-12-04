@@ -25,8 +25,13 @@ impl Model {
     fn start() -> Option<Self> {
         let bin = format!("{}/../../proofs/.lake/build/bin/model", env!("CARGO_MANIFEST_DIR"));
         if !std::path::Path::new(&bin).exists() {
-            eprintln!("skipping: build the model first (cd proofs && lake build)");
-            return None;
+            // A test that compares nothing must not pass as if it had: without the model, fail, unless
+            // the run says it skips the model on purpose (TREDIO_SKIP_MODEL=1, as pnpm verify does without lake).
+            if std::env::var("TREDIO_SKIP_MODEL").as_deref() == Ok("1") {
+                eprintln!("skipping the model's differential tests (TREDIO_SKIP_MODEL=1)");
+                return None;
+            }
+            panic!("the Lean model is not built: cd proofs && lake build (or set TREDIO_SKIP_MODEL=1 to skip these tests)");
         }
         let mut child = Command::new(bin).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
         let stdin = child.stdin.take()?;

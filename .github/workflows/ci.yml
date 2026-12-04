@@ -121,6 +121,8 @@ jobs:
           for p in tredio tredio-faucet; do
             (cd "$p" && cargo-build-sbf --tools-version "$PLATFORM_TOOLS" --arch v3 --sbf-out-dir ../target/deploy)
           done
+          # The pass-through test fixture (never deployed) for the CPI tests.
+          (cd tests/cpi-proxy && cargo-build-sbf --tools-version "$PLATFORM_TOOLS" --arch v3 --sbf-out-dir ../../target/deploy)
           ls -l target/deploy/*.so
       - name: Program unit tests
         working-directory: programs

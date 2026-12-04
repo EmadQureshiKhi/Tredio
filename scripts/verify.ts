@@ -229,15 +229,17 @@ if (!process.argv.includes("--chain-only")) {
     check(name, r.status === 0, r.error ? `could not run: ${r.error.message}` : tail.trim().slice(0, 110));
   };
   run("TypeScript tests (pnpm test)", ["pnpm", "test"]);
-  if (existsSync(join(ROOT, "programs/target/deploy/tredio.so"))) run("Program tests in LiteSVM (programs/tests)", ["cargo", "test", "--release", "--quiet"], join(ROOT, "programs/tests"));
-  else info("Program tests", "skipped: build the programs first (programs/target/deploy)");
-  run("Program unit tests", ["cargo", "test", "--release", "--quiet", "-p", "tredio", "--lib"], join(ROOT, "programs"));
   // elan installs lake under ~/.elan/bin, which is often not on PATH.
   const elanLake = join(homedir(), ".elan/bin/lake");
   const lakeBin = spawnSync("lake", ["--version"], { encoding: "utf8" }).error ? (existsSync(elanLake) ? elanLake : null) : "lake";
-  if (!lakeBin) info("Lean model (proofs/)", "skipped: lake is not installed");
+  // The model is built before the program tests, whose differential tests run it; without lake they are skipped, and say so.
+  if (lakeBin) run("Lean model builds (proofs/)", [lakeBin, "build"], join(ROOT, "proofs"));
+  if (existsSync(join(ROOT, "programs/target/deploy/tredio.so"))) {
+    run(`Program tests in LiteSVM (programs/tests)${lakeBin ? "" : ", without the model's differential tests"}`, ["cargo", "test", "--release", "--quiet"], join(ROOT, "programs/tests"), lakeBin ? {} : { TREDIO_SKIP_MODEL: "1" });
+  } else info("Program tests", "skipped: build the programs first (programs/target/deploy)");
+  run("Program unit tests", ["cargo", "test", "--release", "--quiet", "-p", "tredio", "--lib"], join(ROOT, "programs"));
+  if (!lakeBin) info("Lean model (proofs/)", "skipped: lake is not installed, so were the model's differential tests");
   else {
-    run("Lean model builds (proofs/)", [lakeBin, "build"], join(ROOT, "proofs"));
     // A sorry only warns at build time; the axioms each theorem rests on show it.
     const ax = spawnSync(lakeBin, ["env", "lean", "Axioms.lean"], { cwd: join(ROOT, "proofs"), encoding: "utf8" });
     const printed = `${ax.stdout}${ax.stderr}`;
