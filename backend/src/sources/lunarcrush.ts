@@ -13,7 +13,8 @@ export { LunarcrushNoReading } from "@tredio/sdk";
  * allowance (its terms forbid spreading calls over accounts or keys to get around it), and each
  * answer says how many calls the account has left today (`x-rate-limit-day-remaining`) and when the
  * day resets. The client keeps `reserve` calls for the signers and the radar: at or below it, it
- * stops asking until the reset. Calls go out one at a time, a jittered 1.5 to 3 seconds apart.
+ * stops asking until the reset. Calls go out one at a time, a jittered 1.5 to 3 seconds apart; a
+ * caller waits its turn (a tick's eight readings take about 20 seconds).
  *
  * - 429: the client rests for its Retry-After or a backoff doubling from 2 seconds to 2 minutes
  *   (LunarCrush asks for exponential backoff; refused calls are not counted).
@@ -273,7 +274,7 @@ export class Lunarcrush {
       } catch {
         throw new Error(`lunarcrush: response is not JSON: ${body.slice(0, 120)}`);
       }
-    }, false);
+    }, true);
   }
 
   private readAllowance(h: Headers) {
