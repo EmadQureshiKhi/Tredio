@@ -16,7 +16,7 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 | --- | --- | --- |
 | Settlement asset | Tredio's test USDC from the `tredio_faucet` program. | Circle's USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`); the faucet program is not deployed. |
 | Oracle signers | Six keys, all run by the team, each on its own machine in a different region; one in a Confidential Space enclave with an attestation anyone can check; 4 of 6 must sign. | The same, with signers run by independent operators as well as the team. |
-| Upgrade authority | A Squads v4 multisig, 2 of 3, whose three member keys the team holds (`scripts/squads.ts`); the admin is one key. | The same multisig structure with independent members and a time lock; the admin key that sets fees, the signer set and pauses moves to the same multisig. |
+| Upgrade authority | A Squads v4 multisig, 2 of 3, whose three member keys the team holds (`scripts/squads.ts`); its vault is also the program's admin, and an operator key labels and pauses. | The same multisig structure with independent members and a time lock, holding both the upgrade authority and the admin. |
 | Sponsor | 3 SOL a day, 0.5 SOL an hour, 0.05 SOL a day per signer. | Budgets sized from devnet's measured cost per sign-up and per trade, with alerts on the fee payer's balance; the per-instruction allowlist stays as it is. |
 | Series | 24-hour and 7-day series, plus 15-minute test series (`seriesTestWindow` 900). | 24-hour and 7-day series only (`seriesTestWindow` 0). |
 | House market maker | Funded from the faucet. | Funded with real USDC by hand, with its own loss limits. |

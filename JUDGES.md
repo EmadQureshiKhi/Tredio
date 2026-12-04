@@ -80,7 +80,7 @@ On devnet the program also allows 15-minute test series beside the 24-hour and 7
 - The six oracle signer keys are all run by the Tredio team, each on its own Google Cloud machine in a different region (`signer-1` to `signer-6.tredio.bid`).
   The sixth runs in Confidential Space and makes its key in memory: `pnpm verify:enclave` checks Google's attestation that it runs the recorded image on AMD SEV hardware with no operator access, and that its key is in the registry's signer set.
 - The house market maker (label 1), the team's demo traders and every test account (label 2) are labelled on chain, so the app tags them and `pnpm verify` counts accounts by label.
-- The upgrade authority is a Squads multisig that needs 2 of 3 members, whose keys the team holds on devnet; the admin is the deployer key, which rotates the enclave's key in and moves to the multisig next.
+- The upgrade authority and the program's admin are a Squads multisig's vault that needs 2 of 3 members, whose keys the team holds on devnet; replacing the signer set, changing parameters or resuming a paused area is a proposal two members approve (`bun scripts/roles.ts` shows who holds each role).
   Until then that one key can replace the oracle's signer set, so the 4-of-6 threshold rests on it as well.
 
 ### By design
