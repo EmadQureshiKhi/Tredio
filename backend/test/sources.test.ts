@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { KeyRing, THROTTLED_KEY_MS } from "../src/budget";
 import type { Sql } from "../src/db";
 import { Elfa } from "../src/sources/elfa";
-import { GDELT_FIRST_REST_MS, GDELT_FIRST_SOURCE_REST_MS, GDELT_MAX_GAP_MS, GDELT_MAX_REST_MS, Gdelt, GdeltEmpty, gdeltDate, gdeltQuery, parseTimeline } from "../src/sources/gdelt";
+import { GDELT_FIRST_REST_MS, GDELT_FIRST_SOURCE_REST_MS, GDELT_MAX_GAP_MS, GDELT_MAX_REST_MS, Gdelt, GdeltEmpty, gdeltDate, gdeltQuery, gdeltSourceStrikes, parseTimeline } from "../src/sources/gdelt";
 import { BudgetError } from "../src/sources/http";
 import { Nansen, netflowBody, parseNetflow } from "../src/sources/nansen";
 import { hasContact, Wikipedia } from "../src/sources/wikipedia";
@@ -311,6 +311,27 @@ describe("GDELT", () => {
     // A reading ends the streak; until then each further streak rests the source twice as long.
     for (let i = 0; i < 3; i++) await expect(g.articles(["Starlink"])).rejects.toThrow("429");
     expect(g.restingUntil - c.t).toBeGreaterThanOrEqual(GDELT_FIRST_SOURCE_REST_MS * 2 - GDELT_MAX_GAP_MS * 3);
+  });
+  test("with many lanes, refusals on fewer than half of them leave the source going, so a throttled shared address does not stop the others", async () => {
+    const { sleep, now } = clock();
+    const used: string[] = [];
+    const lane = (id: string) => ({
+      id,
+      fetch: async () => {
+        used.push(id);
+        return id === "l4" ? ok() : plea();
+      },
+    });
+    const lanes = ["direct", ...Array.from({ length: 10 }, (_, i) => `l${i + 1}`)].map(lane);
+    expect(gdeltSourceStrikes(lanes.length)).toBe(6);
+    expect(gdeltSourceStrikes(4)).toBe(3);
+    const g = new Gdelt(undefined, sleep, now, { random: () => 0, lanes });
+    // Four addresses refuse in a row (three would have rested the source with the old rule); the fifth answers.
+    const outcomes: string[] = [];
+    for (let i = 0; i < 5; i++) outcomes.push(await g.articles(["Starlink"]).then(() => "ok", (e: Error) => (e.message.includes("429") ? "429" : e.message)));
+    expect(outcomes).toEqual(["429", "429", "429", "429", "ok"]);
+    expect(used).toEqual(["direct", "l1", "l2", "l3", "l4"]);
+    expect(g.available).toBe(true);
   });
   test("a lane that fails (no answer, a timeout, a 403 or a 5xx) rests without a strike against the source, and the next request takes another lane", async () => {
     const { c, sleep, now } = clock();

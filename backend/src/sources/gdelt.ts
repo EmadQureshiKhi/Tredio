@@ -15,10 +15,11 @@ export { GDELT_STALE_SEC, GdeltEmpty, gdeltDate, gdeltQuery, parseTimeline } fro
  * and an answer can take many seconds). A refusal (a 429, the plain-text plea GDELT sometimes
  * sends with a 200, or empty answers) rests the lane that got it for its Retry-After or a backoff
  * that doubles from 2 minutes to an hour, and the next request takes another lane. So does a lane
- * that failed: no answer (a network error or a timeout), a 403 or 407, or a 5xx. Refusals on
- * several lanes in a row mean GDELT itself is shedding load, so the whole source then rests too,
- * from 5 minutes doubling to an hour, until a reading comes back; a failure does not count toward
- * that, since it may be the lane's own route. A lane is a Fetch with an optional readiness check;
+ * that failed: no answer (a network error or a timeout), a 403 or 407, or a 5xx. GDELT throttles
+ * each address on its own, and shared proxy addresses often arrive already throttled, so only
+ * refusals on half the lanes in a row (at least three) mean GDELT itself is shedding load; the whole
+ * source then rests too, from 5 minutes doubling to an hour, until a reading comes back. A failure
+ * does not count toward that, since it may be the lane's own route. A lane is a Fetch with an optional readiness check;
  * the default is a single direct one.
  */
 
@@ -26,8 +27,9 @@ export const GDELT_MIN_GAP_MS = 6_000;
 export const GDELT_MAX_GAP_MS = 10_000;
 export const GDELT_FIRST_REST_MS = 120_000;
 export const GDELT_MAX_REST_MS = 3_600_000;
-/** Refusals in a row, on any lanes, that rest the whole source. */
+/** Refusals in a row, on any lanes, that rest the whole source: this many, or half the lanes when there are more. */
 export const GDELT_SOURCE_STRIKES = 3;
+export const gdeltSourceStrikes = (lanes: number) => Math.max(GDELT_SOURCE_STRIKES, Math.ceil(lanes / 2));
 export const GDELT_FIRST_SOURCE_REST_MS = 300_000;
 /** Empty answers in a row on one lane before they count as a refusal. */
 export const GDELT_EMPTY_STRIKES = 2;
@@ -193,7 +195,7 @@ export class Gdelt {
   private refuse(state: LaneState, retryAfter?: number): void {
     this.counts.refused++;
     this.rest(state, retryAfter);
-    if (++this.strikes >= GDELT_SOURCE_STRIKES) {
+    if (++this.strikes >= gdeltSourceStrikes(this.lanes.length)) {
       this.sourceRestUntil = this.now() + this.sourceRestMs;
       this.sourceRestMs = Math.min(this.sourceRestMs * 2, GDELT_MAX_REST_MS);
       this.strikes = 0;
