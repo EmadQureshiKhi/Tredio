@@ -3340,15 +3340,35 @@
           }
         },
         {
+          "name": "operator",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  112,
+                  101,
+                  114,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "account",
           "writable": true
         },
         {
-          "name": "admin",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
+          "name": "authority",
+          "docs": [
+            "The admin or the operator."
+          ],
+          "signer": true
         }
       ],
       "args": [
@@ -3425,6 +3445,82 @@
       ]
     },
     {
+      "name": "set_operator",
+      "discriminator": [
+        238,
+        153,
+        101,
+        169,
+        243,
+        131,
+        36,
+        1
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "operator",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  112,
+                  101,
+                  114,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "key",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
       "name": "set_params",
       "discriminator": [
         27,
@@ -3475,6 +3571,70 @@
               "name": "RegistryParams"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "set_paused",
+      "discriminator": [
+        91,
+        60,
+        125,
+        192,
+        176,
+        225,
+        166,
+        218
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "operator",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  112,
+                  101,
+                  114,
+                  97,
+                  116,
+                  111,
+                  114
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "u32"
         }
       ]
     },
@@ -3942,6 +4102,41 @@
       "args": []
     },
     {
+      "name": "upgrade_account",
+      "discriminator": [
+        210,
+        14,
+        70,
+        243,
+        180,
+        118,
+        117,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "account",
+          "docs": [
+            "below (this program's, the trading account discriminator, the first layout's size, the PDA of its owner)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the rent for the larger layout."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "withdraw_coins",
       "discriminator": [
         127,
@@ -4303,6 +4498,19 @@
       ]
     },
     {
+      "name": "Operator",
+      "discriminator": [
+        219,
+        31,
+        188,
+        145,
+        69,
+        139,
+        204,
+        117
+      ]
+    },
+    {
       "name": "PerpMarket",
       "discriminator": [
         10,
@@ -4445,6 +4653,19 @@
         119,
         126,
         63
+      ]
+    },
+    {
+      "name": "AccountUpgraded",
+      "discriminator": [
+        60,
+        150,
+        189,
+        4,
+        249,
+        81,
+        82,
+        12
       ]
     },
     {
@@ -4692,6 +4913,19 @@
         180,
         152,
         22
+      ]
+    },
+    {
+      "name": "OperatorSet",
+      "discriminator": [
+        187,
+        242,
+        164,
+        221,
+        208,
+        246,
+        180,
+        178
       ]
     },
     {
@@ -5417,6 +5651,16 @@
       "code": 6068,
       "name": "NotTopLevel",
       "msg": "this instruction checks signatures in its own transaction, so it must be called directly, not through another program"
+    },
+    {
+      "code": 6069,
+      "name": "ResumeNeedsAdmin",
+      "msg": "the operator may pause areas; only the admin resumes them"
+    },
+    {
+      "code": 6070,
+      "name": "NotFirstLayout",
+      "msg": "not a trading account of the first layout"
     }
   ],
   "types": [
@@ -5469,6 +5713,25 @@
           {
             "name": "sponsored",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccountUpgraded",
+      "docs": [
+        "A trading account of the first layout rewritten in the current one, balance and owner unchanged."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc",
+            "type": "u64"
           }
         ]
       }
@@ -6341,6 +6604,38 @@
       }
     },
     {
+      "name": "Operator",
+      "docs": [
+        "The operator: a key that labels the team's accounts and may pause areas, never resume them (the",
+        "admin does). It keeps those routine, low-risk calls off the admin, which is a multisig. PDA `[\"operator\"]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "key",
+            "type": "pubkey"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OperatorSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "operator",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "Order",
       "serialization": "bytemuck",
       "repr": {
@@ -6824,7 +7119,8 @@
             "name": "reason",
             "docs": [
               "1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;",
-              "5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move."
+              "5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move;",
+              "8 the trend's slot was listed again before the open was answered."
             ],
             "type": "u8"
           },

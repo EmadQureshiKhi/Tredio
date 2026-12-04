@@ -156,6 +156,12 @@ impl Oracle {
         self.s.w.set_time(t);
     }
 
+    /// Trends sharing the perps pool (Active or Cooling), as the program counts them.
+    pub fn live_count(&self) -> u32 {
+        let acc = self.s.w.svm.get_account(&self.registry).unwrap();
+        bytemuck_cast(&acc.data[8..]).live_count()
+    }
+
     pub fn slot(&self, i: usize) -> tredio::registry::Slot {
         let acc = self.s.w.svm.get_account(&self.registry).unwrap();
         let r: &Registry = bytemuck_cast(&acc.data[8..]);

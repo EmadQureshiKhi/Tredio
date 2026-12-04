@@ -352,3 +352,51 @@ fn only_the_admin_sets_the_open_interest_ceiling() {
     p.execute(a, pos).ok();
     assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
 }
+
+/// A pending open nobody executed before its retired trend's slot was listed again could never be
+/// executed or refunded (its trend is no longer in the slot). It is refunded now.
+#[test]
+fn a_pending_open_is_refunded_once_its_slot_holds_another_trend() {
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let t0 = p.o.now();
+    let (sent, pos) = p.request_open(a, &s, true, 100 * USDC, 20_000, 60 * P);
+    sent.ok();
+    // No report: the trend goes stale, anyone retires it, and ten days later the slot takes another trend.
+    p.o.at(t0 + 7_200);
+    p.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::PokeLifecycle { slot: 0, number: 1 }, vec![r(p.o.s.config), w(p.o.registry)])]).ok();
+    p.o.at(t0 + 7_200 + 10 * 86_400 + 1);
+    p.o.list_reusing(&[0, 1, 2], 0, 2, "nvidia", 40 * P, 1).ok();
+    let sent = p.execute(a, pos);
+    sent.ok();
+    assert_eq!(sent.events::<PerpRefunded>()[0].reason, 8);
+    assert_eq!(p.usdc(&a), 1_000 * USDC, "the margin is back");
+    assert!(p.o.s.w.svm.get_account(&pos).is_none_or(|x| x.lamports == 0), "the request is closed");
+}
+
+/// Every trend's open interest was capped against the whole pool, with no total across trends, so
+/// many trends together could ask the pool for many times its cash (third review, G2). The live
+/// trends now share it: one side of one trend may hold the pool times 2 over the live trends,
+/// scaled by attention.
+#[test]
+fn live_trends_share_the_pool_so_each_side_together_stays_within_twice_its_cash() {
+    let mut p = setup(10_000 * USDC);
+    for (slot, number, id) in [(1u8, 2u32, "nvidia"), (2, 3, "openai"), (3, 4, "spotify")] {
+        p.o.list(&[0, 1, 2], slot, number, id, 50 * P).ok();
+    }
+    assert_eq!(p.o.live_count(), 4);
+    // At 50 points with four live trends, one side of one trend may hold 10,000 x 2 / 4 x 0.5 = 2,500 USDC.
+    let (_w, s, a) = trader(&mut p.o, 5_000 * USDC, 5_000 * USDC);
+    let (sent, too_big) = p.request_open(a, &s, true, 1_000 * USDC, 30_000, 60 * P);
+    sent.ok();
+    p.report(50 * P, 30);
+    let sent = p.execute(a, too_big);
+    sent.ok();
+    assert_eq!(sent.events::<PerpRefunded>()[0].reason, 6, "about 3,000 USDC of notional is past the shared cap");
+    let (sent, fits) = p.request_open(a, &s, true, 700 * USDC, 30_000, 60 * P);
+    sent.ok();
+    p.report(50 * P, 30);
+    p.execute(a, fits).ok();
+    let pp: PerpPosition = p.o.s.w.account(&fits);
+    assert_eq!(pp.state, OPEN_POSITION, "about 2,090 USDC of notional fits");
+}

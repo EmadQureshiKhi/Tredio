@@ -27,6 +27,18 @@ pub struct AccountLabelled {
 }
 
 #[event]
+pub struct OperatorSet {
+    pub operator: Pubkey,
+}
+
+/// A trading account of the first layout rewritten in the current one, balance and owner unchanged.
+#[event]
+pub struct AccountUpgraded {
+    pub account: Pubkey,
+    pub usdc: u64,
+}
+
+#[event]
 pub struct SessionGranted {
     pub account: Pubkey,
     pub session: Pubkey,

@@ -11,10 +11,10 @@
  * the program checks the bounds and refuses values outside them.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Address } from "@solana/kit";
-import { createRpc, Identifiers, keysFrom, loadKeypair, readRegistry, send, tredio } from "@tredio/sdk";
+import { createRpc, Identifiers, keysFrom, readRegistry, tredio } from "@tredio/sdk";
+import { asAdmin } from "./lib/admin";
 
 const ROOT = join(import.meta.dir, "..");
 const FILE = join(ROOT, "deployments/devnet.json");
@@ -46,9 +46,8 @@ if (!args.includes("--send")) {
   console.log("\nnothing sent; add --send to change these on chain");
   process.exit(0);
 }
-const admin = await loadKeypair(process.env.ADMIN_KEYPAIR ?? join(homedir(), ".config/tredio-solana/devnet/deployer.json"));
-const sent = await send(rpc, admin, [await tredio.getSetParamsInstructionAsync({ registry: D.accounts.registry as Address, admin, params: next })]);
-console.log(`\nparameters changed (${changed.join(", ")}): ${sent.signature}`);
+const signature = await asAdmin(`registry parameters: ${changed.join(", ")}`, async (admin) => [await tredio.getSetParamsInstructionAsync({ registry: D.accounts.registry as Address, admin, params: next })]);
+console.log(`\nparameters changed (${changed.join(", ")}): ${signature}`);
 if (D.params?.registry && typeof D.params.registry === "object") {
   for (const f of changed) D.params.registry[f] = Number(next[f]);
   writeFileSync(FILE, `${JSON.stringify(D, null, 2)}\n`);

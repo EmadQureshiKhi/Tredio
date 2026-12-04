@@ -140,7 +140,8 @@ describe("get_perp_market", () => {
       now: () => NOW,
       deployment: { cluster: "devnet", programs: { tredio: "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" }, accounts: { registry: ACCOUNT, config: ACCOUNT, pool, vault: ACCOUNT, usdcMint: ACCOUNT } },
       trend: async () => ({ identifier: "topic:test", number: 1, status: "active", slotData: { index: 50_000_000n, updatedAt: BigInt(NOW - 30) } }),
-      registry: async () => ({ params: { stalenessLimit: 600n } }),
+      // One live trend: it has the whole pool's share.
+      registry: async () => ({ params: { stalenessLimit: 600n }, slots: [{ status: 1 }, { status: 3 }, { status: 0 }] }),
       rpc: { getAccountInfo: (a: string) => ({ send: async () => ({ value: info(a) }) }) },
     } as unknown as Chain;
     const server = createServer({ chain, api: null });

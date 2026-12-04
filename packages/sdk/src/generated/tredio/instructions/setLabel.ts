@@ -8,15 +8,15 @@
 
 import { combineCodec, fixDecoderSize, fixEncoderSize, getBytesDecoder, getBytesEncoder, getStructDecoder, getStructEncoder, getU8Decoder, getU8Encoder, SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, SolanaError, transformEncoder, type AccountMeta, type AccountSignerMeta, type Address, type FixedSizeCodec, type FixedSizeDecoder, type FixedSizeEncoder, type Instruction, type InstructionWithAccounts, type InstructionWithData, type ReadonlyAccount, type ReadonlySignerAccount, type ReadonlyUint8Array, type WritableAccount } from '@solana/kit';
 import { getAccountMetaFactory, type InstructionAccountInput, type InstructionAccountInputAddress, type InstructionSignerInput, type ResolvedInstructionAccount, type ResolvedInstructionAccountMeta } from '@solana/program-client-core';
-import { findConfigPda } from '../pdas';
+import { findConfigPda, findOperatorPda } from '../pdas';
 import { TREDIO_PROGRAM_ADDRESS } from '../programs';
 
 export const SET_LABEL_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([73, 237, 115, 116, 255, 219, 9, 17]);
 
 export function getSetLabelDiscriminatorBytes(): ReadonlyUint8Array { return fixEncoderSize(getBytesEncoder(), 8).encode(SET_LABEL_DISCRIMINATOR); }
 
-export type SetLabelInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountConfig extends string | AccountMeta<string> = string, TAccountAccount extends string | AccountMeta<string> = string, TAccountAdmin extends string | AccountMeta<string> = string, TRemainingAccounts extends readonly AccountMeta<string>[] = []> =
-Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountConfig extends string ? ReadonlyAccount<TAccountConfig> : TAccountConfig, TAccountAccount extends string ? WritableAccount<TAccountAccount> : TAccountAccount, TAccountAdmin extends string ? ReadonlySignerAccount<TAccountAdmin> & AccountSignerMeta<TAccountAdmin> : TAccountAdmin, ...TRemainingAccounts]>;
+export type SetLabelInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountConfig extends string | AccountMeta<string> = string, TAccountOperator extends string | AccountMeta<string> = string, TAccountAccount extends string | AccountMeta<string> = string, TAccountAuthority extends string | AccountMeta<string> = string, TRemainingAccounts extends readonly AccountMeta<string>[] = []> =
+Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountConfig extends string ? ReadonlyAccount<TAccountConfig> : TAccountConfig, TAccountOperator extends string ? ReadonlyAccount<TAccountOperator> : TAccountOperator, TAccountAccount extends string ? WritableAccount<TAccountAccount> : TAccountAccount, TAccountAuthority extends string ? ReadonlySignerAccount<TAccountAuthority> & AccountSignerMeta<TAccountAuthority> : TAccountAuthority, ...TRemainingAccounts]>;
 
 export type SetLabelInstructionData = { discriminator: ReadonlyUint8Array; label: number;  };
 
@@ -34,14 +34,16 @@ export function getSetLabelInstructionDataCodec(): FixedSizeCodec<SetLabelInstru
     return combineCodec(getSetLabelInstructionDataEncoder(), getSetLabelInstructionDataDecoder());
 }
 
-export type SetLabelAsyncInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountAdmin extends InstructionSignerInput = InstructionSignerInput> =  {
+export type SetLabelAsyncInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountOperator extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountAuthority extends InstructionSignerInput = InstructionSignerInput> =  {
   config?: TAccountConfig;
+operator?: TAccountOperator;
 account: TAccountAccount;
-admin: TAccountAdmin;
+/** The admin or the operator. */
+authority: TAccountAuthority;
 label: SetLabelInstructionDataArgs["label"];
 }
 
-export async function getSetLabelInstructionAsync<TAccountConfig extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountAdmin extends InstructionSignerInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: SetLabelAsyncInput<TAccountConfig, TAccountAccount, TAccountAdmin>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): Promise<SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAdmin, InstructionAccountInputAddress<TAccountAdmin>>>> {
+export async function getSetLabelInstructionAsync<TAccountConfig extends InstructionAccountInput, TAccountOperator extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountAuthority extends InstructionSignerInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: SetLabelAsyncInput<TAccountConfig, TAccountOperator, TAccountAccount, TAccountAuthority>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): Promise<SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountOperator, InstructionAccountInputAddress<TAccountOperator>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAuthority, InstructionAccountInputAddress<TAccountAuthority>>>> {
   // Program address.
 const programAddressInput = config?.programAddress ?? TREDIO_PROGRAM_ADDRESS;
 const programAddress = typeof programAddressInput === 'string' ? programAddressInput : programAddressInput.address;
@@ -50,7 +52,7 @@ const programAddress = typeof programAddressInput === 'string' ? programAddressI
 const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
 
  // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, account: { value: input.account ?? null, isSigner: false, isWritable: true }, admin: { value: input.admin ?? null, isSigner: true, isWritable: false } }
+const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, operator: { value: input.operator ?? null, isSigner: false, isWritable: false }, account: { value: input.account ?? null, isSigner: false, isWritable: true }, authority: { value: input.authority ?? null, isSigner: true, isWritable: false } }
 const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
 
 
@@ -62,18 +64,23 @@ const args = { ...input,  };
 if (!accounts.config.value) {
 accounts.config.value = await findConfigPda({ programAddress });
 }
-
-return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("account", accounts.account), getAccountMeta("admin", accounts.admin)], data: getSetLabelInstructionDataEncoder().encode(args as SetLabelInstructionDataArgs), programAddress } as SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAdmin, InstructionAccountInputAddress<TAccountAdmin>>>);
+if (!accounts.operator.value) {
+accounts.operator.value = await findOperatorPda({ programAddress });
 }
 
-export type SetLabelInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountAdmin extends InstructionSignerInput = InstructionSignerInput> =  {
+return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("operator", accounts.operator), getAccountMeta("account", accounts.account), getAccountMeta("authority", accounts.authority)], data: getSetLabelInstructionDataEncoder().encode(args as SetLabelInstructionDataArgs), programAddress } as SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountOperator, InstructionAccountInputAddress<TAccountOperator>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAuthority, InstructionAccountInputAddress<TAccountAuthority>>>);
+}
+
+export type SetLabelInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountOperator extends InstructionAccountInput = InstructionAccountInput, TAccountAccount extends InstructionAccountInput = InstructionAccountInput, TAccountAuthority extends InstructionSignerInput = InstructionSignerInput> =  {
   config: TAccountConfig;
+operator: TAccountOperator;
 account: TAccountAccount;
-admin: TAccountAdmin;
+/** The admin or the operator. */
+authority: TAccountAuthority;
 label: SetLabelInstructionDataArgs["label"];
 }
 
-export function getSetLabelInstruction<TAccountConfig extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountAdmin extends InstructionSignerInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: SetLabelInput<TAccountConfig, TAccountAccount, TAccountAdmin>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAdmin, InstructionAccountInputAddress<TAccountAdmin>>> {
+export function getSetLabelInstruction<TAccountConfig extends InstructionAccountInput, TAccountOperator extends InstructionAccountInput, TAccountAccount extends InstructionAccountInput, TAccountAuthority extends InstructionSignerInput, TProgramAddress extends Address = typeof TREDIO_PROGRAM_ADDRESS>(input: SetLabelInput<TAccountConfig, TAccountOperator, TAccountAccount, TAccountAuthority>, config?: { programAddress?: TProgramAddress | { readonly address: TProgramAddress } } ): SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountOperator, InstructionAccountInputAddress<TAccountOperator>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAuthority, InstructionAccountInputAddress<TAccountAuthority>>> {
   // Program address.
 const programAddressInput = config?.programAddress ?? TREDIO_PROGRAM_ADDRESS;
 const programAddress = typeof programAddressInput === 'string' ? programAddressInput : programAddressInput.address;
@@ -82,7 +89,7 @@ const programAddress = typeof programAddressInput === 'string' ? programAddressI
 const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
 
  // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, account: { value: input.account ?? null, isSigner: false, isWritable: true }, admin: { value: input.admin ?? null, isSigner: true, isWritable: false } }
+const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, operator: { value: input.operator ?? null, isSigner: false, isWritable: false }, account: { value: input.account ?? null, isSigner: false, isWritable: true }, authority: { value: input.authority ?? null, isSigner: true, isWritable: false } }
 const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
 
 
@@ -92,20 +99,22 @@ const args = { ...input,  };
 
 
 
-return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("account", accounts.account), getAccountMeta("admin", accounts.admin)], data: getSetLabelInstructionDataEncoder().encode(args as SetLabelInstructionDataArgs), programAddress } as SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAdmin, InstructionAccountInputAddress<TAccountAdmin>>>);
+return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), getAccountMeta("operator", accounts.operator), getAccountMeta("account", accounts.account), getAccountMeta("authority", accounts.authority)], data: getSetLabelInstructionDataEncoder().encode(args as SetLabelInstructionDataArgs), programAddress } as SetLabelInstruction<TProgramAddress, ResolvedInstructionAccountMeta<TAccountConfig, InstructionAccountInputAddress<TAccountConfig>>, ResolvedInstructionAccountMeta<TAccountOperator, InstructionAccountInputAddress<TAccountOperator>>, ResolvedInstructionAccountMeta<TAccountAccount, InstructionAccountInputAddress<TAccountAccount>>, ResolvedInstructionAccountMeta<TAccountAuthority, InstructionAccountInputAddress<TAccountAuthority>>>);
 }
 
 export type ParsedSetLabelInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountMetas extends readonly AccountMeta[] = readonly AccountMeta[]> = { programAddress: Address<TProgram>;
 accounts: {
 config: TAccountMetas[0];
-account: TAccountMetas[1];
-admin: TAccountMetas[2];
+operator: TAccountMetas[1];
+account: TAccountMetas[2];
+/** The admin or the operator. */
+authority: TAccountMetas[3];
 };
 data: SetLabelInstructionData; };
 
 export function parseSetLabelInstruction<TProgram extends string, TAccountMetas extends readonly AccountMeta[]>(instruction: Instruction<TProgram> & InstructionWithAccounts<TAccountMetas> & InstructionWithData<ReadonlyUint8Array>): ParsedSetLabelInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 3) {
-  throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, { actualAccountMetas: instruction.accounts.length, expectedAccountMetas: 3 });
+  if (instruction.accounts.length < 4) {
+  throw new SolanaError(SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS, { actualAccountMetas: instruction.accounts.length, expectedAccountMetas: 4 });
 }
 let accountIndex = 0;
 const getNextAccount = () => {
@@ -113,5 +122,5 @@ const getNextAccount = () => {
   accountIndex += 1;
   return accountMeta;
 }
-  return { programAddress: instruction.programAddress, accounts: { config: getNextAccount(), account: getNextAccount(), admin: getNextAccount() }, data: getSetLabelInstructionDataDecoder().decode(instruction.data) };
+  return { programAddress: instruction.programAddress, accounts: { config: getNextAccount(), operator: getNextAccount(), account: getNextAccount(), authority: getNextAccount() }, data: getSetLabelInstructionDataDecoder().decode(instruction.data) };
 }

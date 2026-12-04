@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Address } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { equity, liquidationIndex, notional, oiCap, pdas, rate, tredio } from "@tredio/sdk";
+import { equity, liquidationIndex, liveTrendCount, notional, oiCap, pdas, rate, tredio } from "@tredio/sdk";
 import { z } from "zod";
 import type { TredioApi } from "./api";
 import {
@@ -153,10 +153,10 @@ export function createServer(d: ServerDeps): McpServer {
   );
 
   async function perpMarketJson(trendNumber: number, index: bigint) {
-    const [m, pool] = await Promise.all([tredio.fetchMaybePerpMarket(chain.rpc, await pdas.perpMarket(trendNumber)), tredio.fetchMaybePool(chain.rpc, dep.accounts.pool as Address)]);
-    // Each side may hold, at a fill, the pool's cash times 2 times the index over 100 points (at least
-    // a fifth), and at most the pool's ceiling; an open past it is refunded (reason 6).
-    const cap = pool.exists ? oiCap(pool.data.cash, pool.data.maxOiPerSide, index) : null;
+    const [m, pool, reg] = await Promise.all([tredio.fetchMaybePerpMarket(chain.rpc, await pdas.perpMarket(trendNumber)), tredio.fetchMaybePool(chain.rpc, dep.accounts.pool as Address), chain.registry()]);
+    // Each side may hold, at a fill, the pool's cash times 2 shared by the live trends, times the index
+    // over 100 points (at least a fifth), and at most the pool's ceiling; an open past it is refunded (reason 6).
+    const cap = pool.exists ? oiCap(pool.data.cash, pool.data.maxOiPerSide, index, liveTrendCount(reg.slots)) : null;
     const poolJson = pool.exists
       ? { cashUsdc: usdc(pool.data.cash), totalMarginUsdc: usdc(pool.data.totalMargin), maxOpenInterestPerSideUsdc: usdc(pool.data.maxOiPerSide), openInterestCapPerSideUsdc: usdc(cap!) }
       : null;

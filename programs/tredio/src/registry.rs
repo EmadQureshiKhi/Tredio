@@ -503,6 +503,11 @@ impl Registry {
         Ok(())
     }
 
+    /// Trends that may hold perp positions (Active or Cooling): the perps pool's open interest is shared among them.
+    pub fn live_count(&self) -> u32 {
+        self.slots.iter().filter(|s| s.status == STATUS_ACTIVE || s.status == STATUS_COOLING).count() as u32
+    }
+
     /// The slot holding trend `number`, if it is still there.
     pub fn slot_of(&self, slot: u8, number: u32) -> Result<&Slot> {
         let s = self.slots.get(slot as usize).ok_or(TredioError::UnknownTrend)?;

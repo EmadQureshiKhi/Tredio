@@ -136,7 +136,8 @@ pub struct PerpRefunded {
     pub account: Pubkey,
     pub seq: u64,
     /// 1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;
-    /// 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move.
+    /// 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move;
+    /// 8 the trend's slot was listed again before the open was answered.
     pub reason: u8,
     pub margin: u64,
 }
@@ -225,13 +226,16 @@ pub fn notional(qty: u128, index: u64) -> Result<u128> {
     mul_div_floor(qty, (index as u128).checked_mul(ONE_USDC).ok_or_else(ov)?, UWAD * INDEX_SCALE as u128)
 }
 
-/// The most notional (USDC) one side may hold at `index`: `pool` cash times `OI_POOL_MULTIPLE` times
-/// the index over `ATTENTION_REFERENCE_INDEX` (at least `MIN_ATTENTION_FACTOR`, at most the whole),
-/// and never above `max_per_side`.
-pub fn oi_cap(pool: u128, max_per_side: u128, index: u64) -> Result<u128> {
+/// The most notional (USDC) one side of one trend's market may hold at `index`, with `live` trends
+/// sharing the pool: `pool` cash times `OI_POOL_MULTIPLE` over `live`, times the index over
+/// `ATTENTION_REFERENCE_INDEX` (at least `MIN_ATTENTION_FACTOR`, at most the whole), and never above
+/// `max_per_side`. So each side's open interest across every trend together stays within
+/// `OI_POOL_MULTIPLE` times the pool's cash at the fills, however many trends are listed.
+pub fn oi_cap(pool: u128, max_per_side: u128, index: u64, live: u32) -> Result<u128> {
     let attention = index.min(ATTENTION_REFERENCE_INDEX) as u128;
     let factor = mul_div_floor(attention, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR);
-    Ok(mul_div_floor(pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)?, factor, UWAD)?.min(max_per_side))
+    let share = pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)? / (live.max(1) as u128);
+    Ok(mul_div_floor(share, factor, UWAD)?.min(max_per_side))
 }
 
 /// The fee to close `qty` at `index`, rounded up.
@@ -602,6 +606,14 @@ pub struct LateCloseFilled {
 /// the keeper's call always clears it.
 pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
+    // A pending open whose trend's slot was listed again (a retired slot takes a new trend after 10 days):
+    // nothing can fill it any more, so it is refunded. A close cannot be stranded: its position
+    // keeps open interest, and a slot is listed again only once its perp market holds none.
+    let gone = ctx.accounts.registry.load()?.slot_of(ctx.accounts.position.slot, ctx.accounts.position.trend_number).is_err();
+    if gone {
+        require!(ctx.accounts.position.state == PENDING_OPEN, TredioError::UnknownTrend);
+        return refund_or_reopen(ctx, 8);
+    }
     let (fill, retired, gap_long, gap_short, active, final_index, retired_at) = {
         let reg = ctx.accounts.registry.load()?;
         let p = &ctx.accounts.position;
@@ -694,7 +706,8 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     }
     let m = &ctx.accounts.market;
     let side_qty = if p.is_long { m.long_qty } else { m.short_qty }.checked_add(qty).ok_or_else(ov)?;
-    if notional(side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index)? {
+    let live = ctx.accounts.registry.load()?.live_count();
+    if notional(side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index, live)? {
         return refund_or_reopen(ctx, 6);
     }
     let m = &mut ctx.accounts.market;
@@ -966,17 +979,24 @@ mod tests {
     fn oi_caps() {
         let max = 1_000_000 * ONE_USDC;
         let pool = 1_000 * ONE_USDC;
-        assert_eq!(oi_cap(pool, max, 0).unwrap(), 400_000_000);
-        assert_eq!(oi_cap(pool, max, 10 * P).unwrap(), 400_000_000);
-        assert_eq!(oi_cap(pool, max, 20 * P).unwrap(), 400_000_000);
-        assert_eq!(oi_cap(pool, max, 25 * P).unwrap(), 500_000_000);
-        assert_eq!(oi_cap(pool, max, 33_333_333).unwrap(), 666_666_660);
-        assert_eq!(oi_cap(pool, max, 50 * P).unwrap(), 1_000_000_000);
-        assert_eq!(oi_cap(pool, max, 100 * P).unwrap(), 2_000_000_000);
-        assert_eq!(oi_cap(pool, max, 250 * P).unwrap(), 2_000_000_000);
-        assert_eq!(oi_cap(10_000 * ONE_USDC, max, 12_500_000).unwrap(), 4_000_000_000);
-        assert_eq!(oi_cap(1_000_000 * ONE_USDC, max, 100 * P).unwrap(), 1_000_000_000_000);
-        assert_eq!(oi_cap(0, max, 50 * P).unwrap(), 0);
+        assert_eq!(oi_cap(pool, max, 0, 1).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 10 * P, 1).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 20 * P, 1).unwrap(), 400_000_000);
+        assert_eq!(oi_cap(pool, max, 25 * P, 1).unwrap(), 500_000_000);
+        assert_eq!(oi_cap(pool, max, 33_333_333, 1).unwrap(), 666_666_660);
+        assert_eq!(oi_cap(pool, max, 50 * P, 1).unwrap(), 1_000_000_000);
+        assert_eq!(oi_cap(pool, max, 100 * P, 1).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(pool, max, 250 * P, 1).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(10_000 * ONE_USDC, max, 12_500_000, 1).unwrap(), 4_000_000_000);
+        assert_eq!(oi_cap(1_000_000 * ONE_USDC, max, 100 * P, 1).unwrap(), 1_000_000_000_000);
+        assert_eq!(oi_cap(0, max, 50 * P, 1).unwrap(), 0);
+        // No live trend counts as one; the pool is shared among the live ones.
+        assert_eq!(oi_cap(pool, max, 100 * P, 0).unwrap(), 2_000_000_000);
+        assert_eq!(oi_cap(pool, max, 100 * P, 4).unwrap(), 500_000_000);
+        assert_eq!(oi_cap(pool, max, 50 * P, 25).unwrap(), 40_000_000);
+        assert_eq!(oi_cap(pool, max, 0, 25).unwrap(), 16_000_000);
+        // Across 25 trends at full attention, each side together holds at most twice the pool.
+        assert!(oi_cap(pool, max, 100 * P, 25).unwrap() * 25 <= 2 * pool);
     }
 
     #[test]

@@ -443,6 +443,9 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     let fee_bps = ctx.accounts.config.taker_fee_bps;
     let signer = ctx.accounts.signer.key();
     let account_key = ctx.accounts.account.key();
+    // The signer is authorised before anything else, so no path (a post-only order that would cross
+    // returns early) runs for someone who may not place here; what the order moves is counted below.
+    ctx.accounts.account.authorize(&signer, action::PLACE_ORDER, 0, now)?;
 
     // Every order needs a fresh index on a live trend: nobody trades a series whose measurement
     // stopped, on old data or toward a void. Session orders are anchored to the implied value.

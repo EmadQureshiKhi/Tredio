@@ -39,16 +39,24 @@ export const notional = (qty: bigint, index: bigint) => mulDivFloor(qty, index *
 
 /**
  * The most notional (USDC) one side of a trend's perp may hold at `index`, as `execute_perp` checks an
- * open (perps.rs `oi_cap`): the pool's cash times 2 times the index over 100 points, at least a fifth
- * and at most the whole, and never above the pool's `maxOiPerSide`. An open fills only if its side's
- * notional after it, at the fill index, is at most this; otherwise it is refunded (reason 6).
+ * open (perps.rs `oi_cap`): the pool's cash times 2, shared by the `live` trends (Active or Cooling, at
+ * least one), times the index over 100 points (at least a fifth, at most the whole), and never above the
+ * pool's `maxOiPerSide`. So each side's open interest across every trend stays within twice the pool's
+ * cash. An open fills only if its side's notional after it, at the fill index, is at most this;
+ * otherwise it is refunded (reason 6).
  */
-export function oiCap(poolCash: bigint, maxOiPerSide: bigint, index: bigint): bigint {
+export function oiCap(poolCash: bigint, maxOiPerSide: bigint, index: bigint, live: number): bigint {
   const capped = index < ATTENTION_REFERENCE_INDEX ? index : ATTENTION_REFERENCE_INDEX;
   let factor = mulDivFloor(capped, UWAD, ATTENTION_REFERENCE_INDEX);
   if (factor < MIN_ATTENTION_FACTOR) factor = MIN_ATTENTION_FACTOR;
-  const cap = mulDivFloor(poolCash * OI_POOL_MULTIPLE, factor, UWAD);
+  const share = (poolCash * OI_POOL_MULTIPLE) / BigInt(Math.max(1, Math.floor(live)));
+  const cap = mulDivFloor(share, factor, UWAD);
   return cap < maxOiPerSide ? cap : maxOiPerSide;
+}
+
+/** Trends sharing the perps pool, as the program counts them (`Registry::live_count`): slots Active (1) or Cooling (2). */
+export function liveTrendCount(slots: ReadonlyArray<{ status: number }>): number {
+  return slots.filter((s) => s.status === 1 || s.status === 2).length;
 }
 
 export function rate(longQty: bigint, shortQty: bigint): bigint {

@@ -15,14 +15,16 @@ export function getPerpRefundedEventDiscriminatorBytes(): ReadonlyUint8Array { r
 export type PerpRefundedEvent = { account: Address; seq: bigint; 
 /**
  * 1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;
- * 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move.
+ * 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move;
+ * 8 the trend's slot was listed again before the open was answered.
  */
 reason: number; margin: bigint;  };
 
 export type PerpRefundedEventArgs = { account: Address | HasAddress; seq: number | bigint; 
 /**
  * 1 no newer report in time; 2 price not acceptable; 3 trend not active; 4 margin too small;
- * 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move.
+ * 5 size too small; 6 open interest cap; 7 the index is still catching up a clamped move;
+ * 8 the trend's slot was listed again before the open was answered.
  */
 reason: number; margin: number | bigint;  };
 

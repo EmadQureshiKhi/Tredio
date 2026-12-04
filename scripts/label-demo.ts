@@ -72,7 +72,7 @@ if (command === "list") {
     // A few labels per transaction: each instruction is small, and one failure stops only its batch.
     for (let i = 0; i < todo.length; i += 6) {
       const batch = todo.slice(i, i + 6);
-      const ixs: Instruction[] = await Promise.all(batch.map((account) => tredio.getSetLabelInstructionAsync({ account, admin, label })));
+      const ixs: Instruction[] = await Promise.all(batch.map((account) => tredio.getSetLabelInstructionAsync({ account, authority: admin, label })));
       const sent = await send(rpc, admin, ixs);
       console.log(`labelled ${batch.length} as ${LABELS[label]}: ${sent.signature}`);
     }

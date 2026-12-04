@@ -140,4 +140,8 @@ pub enum TredioError {
     UnsettledSeries,
     #[msg("this instruction checks signatures in its own transaction, so it must be called directly, not through another program")]
     NotTopLevel,
+    #[msg("the operator may pause areas; only the admin resumes them")]
+    ResumeNeedsAdmin,
+    #[msg("not a trading account of the first layout")]
+    NotFirstLayout,
 }

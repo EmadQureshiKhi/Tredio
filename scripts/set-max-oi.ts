@@ -13,10 +13,10 @@
  * ADMIN_KEYPAIR names the admin's keypair file (default ~/.config/tredio-solana/devnet/deployer.json).
  */
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Address } from "@solana/kit";
-import { createRpc, keysFrom, loadKeypair, oiCap, send, tredio } from "@tredio/sdk";
+import { createRpc, keysFrom, liveTrendCount, oiCap, tredio } from "@tredio/sdk";
+import { asAdmin } from "./lib/admin";
 
 const ROOT = join(import.meta.dir, "..");
 const D = JSON.parse(readFileSync(join(ROOT, "deployments/devnet.json"), "utf8"));
@@ -40,10 +40,11 @@ for (let i = 0; i < args.length; i++) {
 const usdc = (u: bigint) => (Number(u) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 6 });
 const rpc = createRpc({ cluster: "devnet", heliusKeys: keysFrom(process.env.HELIUS_API_KEYS) });
 const pool = (await tredio.fetchPool(rpc, D.accounts.pool as Address)).data;
-const show = (ceiling: bigint) => [20n, 50n, 100n].map((p) => `${p} points ${usdc(oiCap(pool.cash, ceiling, p * 1_000_000n))}`).join(", ");
+const live = liveTrendCount((await tredio.fetchRegistry(rpc, D.accounts.registry as Address)).data.slots);
+const show = (ceiling: bigint) => [20n, 50n, 100n].map((p) => `${p} points ${usdc(oiCap(pool.cash, ceiling, p * 1_000_000n, live))}`).join(", ");
 console.log(`pool cash            ${usdc(pool.cash)} USDC`);
 console.log(`ceiling per side     ${usdc(pool.maxOiPerSide)} USDC${next !== null && next !== pool.maxOiPerSide ? `  ->  ${usdc(next)} USDC` : ""}`);
-console.log(`cap per side         ${show(pool.maxOiPerSide)}`);
+console.log(`cap per side         ${show(pool.maxOiPerSide)} (one trend's side, with ${live} live trends sharing the pool)`);
 if (next === null || next === pool.maxOiPerSide) process.exit(0);
 if (next < MIN || next > MAX) {
   console.log(`\n${usdc(next)} USDC is outside the program's bounds (1,000 to 100,000,000 USDC); nothing sent`);
@@ -54,6 +55,6 @@ if (!args.includes("--send")) {
   console.log("\nnothing sent; add --send to change the ceiling on chain");
   process.exit(0);
 }
-const admin = await loadKeypair(process.env.ADMIN_KEYPAIR ?? join(homedir(), ".config/tredio-solana/devnet/deployer.json"));
-const sent = await send(rpc, admin, [await tredio.getSetMaxOiInstructionAsync({ admin, maxOiPerSide: next })]);
-console.log(`\nceiling changed: ${sent.signature}`);
+const ceiling = next;
+const signature = await asAdmin(`perps pool ceiling ${usdc(ceiling)} USDC`, async (admin) => [await tredio.getSetMaxOiInstructionAsync({ admin, maxOiPerSide: ceiling })]);
+console.log(`\nceiling changed: ${signature}`);

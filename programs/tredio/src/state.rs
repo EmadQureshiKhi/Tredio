@@ -35,6 +35,15 @@ pub struct Config {
     pub vault_bump: u8,
 }
 
+/// The operator: a key that labels the team's accounts and may pause areas, never resume them (the
+/// admin does). It keeps those routine, low-risk calls off the admin, which is a multisig. PDA `["operator"]`.
+#[account]
+#[derive(InitSpace)]
+pub struct Operator {
+    pub key: Pubkey,
+    pub bump: u8,
+}
+
 pub mod pause {
     pub const ACCOUNTS: u32 = 1 << 0;
     pub const SERIES: u32 = 1 << 1;

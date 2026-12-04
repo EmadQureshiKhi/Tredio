@@ -69,6 +69,13 @@ describe("the keeper's plan", () => {
     expect(retired.find((a) => a.kind === "executePerp")?.reason).toBe("trend retired");
   });
 
+  test("a pending open whose slot holds another trend now is executed (the program refunds it); a pending close there is left alone", () => {
+    const relisted = [slot(2)];
+    const open = plan(snap({ positions: [position({ requestRun: 5n })] }, relisted), cfg).find((a) => a.kind === "executePerp");
+    expect(open?.reason).toBe("its trend's slot holds another trend");
+    expect(plan(snap({ positions: [position({ state: 2, qty: 1n, requestRun: 5n })] }, relisted), cfg).map((a) => a.kind)).not.toContain("executePerp");
+  });
+
   test("a series settles from its held settlement or a retirement; a trend holding 32 unsettled series opens nothing", () => {
     const entry = (expiry: bigint, state: number, refs: number) => ({ expiry, value: 45_000_000n, state, held: 1, pad: new Uint8Array(2), refs });
     const series = { address: A("ser"), data: { id: 9n, market: NONE, expiry: BigInt(NOW - 100), outcome: 0, slot: 0, trendNumber: 1, openingIndex: 40_000_000n } as tredio.Series };

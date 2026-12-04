@@ -555,10 +555,11 @@ fn random_sequences_keep_the_invariants() {
                             assert!(f.o.s.w.svm.get_account(p).is_none_or(|x| x.lamports == 0), "step {step}: an executed pending close completed");
                         }
                         // An open fills only within its side's cap, at the fill index, on the pool as it stood.
+                        let live = f.o.live_count();
                         for o in sent.events::<PositionOpened>() {
                             let mk: PerpMarket = f.o.s.w.account(&market);
                             let side = if o.is_long { mk.long_qty } else { mk.short_qty };
-                            let cap = oi_cap(pool_before.cash as u128, pool_before.max_oi_per_side as u128, o.entry_index).unwrap();
+                            let cap = oi_cap(pool_before.cash as u128, pool_before.max_oi_per_side as u128, o.entry_index, live).unwrap();
                             assert!(notional(side, o.entry_index).unwrap() <= cap, "step {step}: an open filled past its side's cap");
                             opened += 1;
                         }

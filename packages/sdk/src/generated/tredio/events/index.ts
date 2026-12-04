@@ -8,6 +8,7 @@
 
 export * from './accountLabelled';
 export * from './accountOpened';
+export * from './accountUpgraded';
 export * from './coinsMoved';
 export * from './coinTrade';
 export * from './configChanged';
@@ -27,6 +28,7 @@ export * from './lateCloseFilled';
 export * from './marketClosed';
 export * from './marketListed';
 export * from './maxOiChanged';
+export * from './operatorSet';
 export * from './orderCancelled';
 export * from './orderPlaced';
 export * from './orderSkipped';

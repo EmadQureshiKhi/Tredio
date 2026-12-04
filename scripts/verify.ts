@@ -120,7 +120,14 @@ console.log("\nConfig and roles");
 const config = (await tredio.fetchConfig(rpc, D.accounts.config)).data;
 check("Config names the vault, registry and test USDC of the deployment", config.vault === D.accounts.vault && config.registry === D.accounts.registry && config.usdcMint === D.accounts.usdcMint, `vault ${config.vault}, registry ${config.registry}`);
 check("Admin, sponsor, ticket signer and treasury match the deployment", config.admin === D.roles.admin && config.sponsor === D.roles.sponsor && config.ticketSigner === D.roles.ticketSigner && config.treasury === D.roles.treasury, `admin ${config.admin}`);
-info("Trading paused", config.paused === 0 ? "no" : `flags ${config.paused}`);
+if (D.squads?.vault) {
+  // The admin sets the signer set and the registry's parameters, so no single key should hold it.
+  check("The admin is the multisig's vault: changing the signer set or parameters needs two members", config.admin === D.squads.vault, `admin ${config.admin}`);
+}
+const operator = await tredio.fetchMaybeOperator(rpc, (await tredio.findOperatorPda())[0]);
+info("Operator (labels, and pausing without resuming)", operator.exists ? operator.data.key : "not set");
+const AREAS = ["accounts", "series", "book", "perp opens", "reports"];
+info("Paused", config.paused === 0 ? "nothing" : AREAS.filter((_, i) => config.paused & (1 << i)).join(", "));
 
 console.log("\nOracle");
 const ids = new Identifiers(rpc);

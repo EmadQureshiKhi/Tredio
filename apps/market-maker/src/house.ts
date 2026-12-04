@@ -13,7 +13,7 @@ export async function ensureHouse(rpc: Rpc<SolanaRpcApi>, wallet: KeyPairSigner,
   const account = await pdas.walletAccount(wallet.address);
   const signatures: string[] = [];
   const existing = await tredio.fetchMaybeTradingAccount(rpc, account);
-  const label = async () => tredio.getSetLabelInstructionAsync({ account, admin: admin!, label: LABEL_HOUSE });
+  const label = async () => tredio.getSetLabelInstructionAsync({ account, authority: admin!, label: LABEL_HOUSE });
   if (!existing.exists) {
     // Opened and labelled in one transaction, so the account never exists unlabelled.
     const ixs: Instruction[] = [await tredio.getOpenWalletAccountInstructionAsync({ wallet, payer: wallet, ticketExpires: 0n })];

@@ -13,6 +13,7 @@ export * from './earner';
 export * from './head';
 export * from './mint';
 export * from './openWalletAccountAccount';
+export * from './operator';
 export * from './pool';
 export * from './trend';
 export * from './vault';

@@ -9,10 +9,10 @@
  * recorded image, the coordinator key, a fresh nonce), then records it in deployments/devnet.json.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Address } from "@solana/kit";
-import { attestationKeys, createRpc, Identifiers, keysFrom, loadKeypair, readRegistry, send, tredio, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, createRpc, Identifiers, keysFrom, readRegistry, tredio, verifyEnclaveToken } from "@tredio/sdk";
+import { asAdmin } from "./lib/admin";
 
 const ROOT = join(import.meta.dir, "..");
 const FILE = join(ROOT, "deployments/devnet.json");
@@ -39,9 +39,9 @@ const before = await readRegistry(rpc, D.accounts.registry, new Identifiers(rpc)
 if (JSON.stringify([...before.signers].sort()) === JSON.stringify([...signers].sort()) && before.threshold === threshold) {
   console.log(`the registry already holds this set, ${threshold} of ${signers.length}`);
 } else {
-  const admin = await loadKeypair(process.env.ADMIN_KEYPAIR ?? join(homedir(), ".config/tredio-solana/devnet/deployer.json"));
-  const sent = await send(rpc, admin, [await tredio.getSetSignersInstructionAsync({ registry: D.accounts.registry, admin, signers, threshold })]);
-  console.log(`signer set is now ${threshold} of ${signers.length}: ${sent.signature}`);
+  // The admin signs: the deployer while it is the admin, or two of the multisig's members once the vault is (scripts/lib/admin.ts).
+  const signature = await asAdmin(`signer set ${threshold} of ${signers.length}`, async (admin) => [await tredio.getSetSignersInstructionAsync({ registry: D.accounts.registry, admin, signers, threshold })]);
+  console.log(`signer set is now ${threshold} of ${signers.length}: ${signature}`);
 }
 D.oracle = { hosts, signers, threshold };
 D.enclave = { ...D.enclave, signer: att.address };

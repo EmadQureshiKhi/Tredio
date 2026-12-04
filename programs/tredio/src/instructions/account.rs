@@ -6,7 +6,7 @@ use anchor_spl::token::{self, Token, TokenAccount, Transfer};
 
 use crate::auth::{self, Assertion};
 use crate::error::TredioError;
-use crate::events::{AccountOpened, Deposited, SessionGranted, SessionRevoked, Withdrawn};
+use crate::events::{AccountOpened, AccountUpgraded, Deposited, SessionGranted, SessionRevoked, Withdrawn};
 use crate::state::{action, pause, Config, OwnerAction, Session, SessionGrant, TradingAccount, KIND_PASSKEY, KIND_WALLET, MAX_SESSION_SECS};
 
 pub const TICKET_DOMAIN: &[u8] = b"tredio/activate/v1";
@@ -237,5 +237,97 @@ pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
     let a = &mut ctx.accounts.account;
     a.credit(amount)?;
     emit!(Deposited { account: a.key(), from: ctx.accounts.depositor.key(), amount, balance: a.usdc });
+    Ok(())
+}
+
+/// Size of a trading account of the first layout (devnet's first trials): one session in place of today's `MAX_SESSIONS`.
+pub const FIRST_LAYOUT_LEN: usize = 209;
+
+#[derive(Accounts)]
+pub struct UpgradeAccount<'info> {
+    /// CHECK: a trading account of the first layout, which the current layout cannot read: checked
+    /// below (this program's, the trading account discriminator, the first layout's size, the PDA of its owner).
+    #[account(mut, owner = crate::ID @ TredioError::NotFirstLayout)]
+    pub account: UncheckedAccount<'info>,
+    /// Pays the rent for the larger layout.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// The fields of a first-layout trading account, in its byte order.
+struct FirstLayout {
+    kind: u8,
+    label: u8,
+    wallet: Pubkey,
+    passkey: [u8; 33],
+    rent_payer: Pubkey,
+    nonce: u64,
+    usdc: u64,
+    session: Session,
+    created_at: i64,
+    perp_seq: u64,
+    open_perps: u8,
+    bump: u8,
+}
+
+fn read_first_layout(d: &[u8]) -> Result<FirstLayout> {
+    require!(d.len() == FIRST_LAYOUT_LEN && d[..8] == *TradingAccount::DISCRIMINATOR, TredioError::NotFirstLayout);
+    let pk = |at: usize| Pubkey::new_from_array(d[at..at + 32].try_into().unwrap());
+    let u64_at = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    let i64_at = |at: usize| i64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    Ok(FirstLayout {
+        kind: d[8],
+        label: d[9],
+        wallet: pk(10),
+        passkey: d[42..75].try_into().unwrap(),
+        rent_payer: pk(75),
+        nonce: u64_at(107),
+        usdc: u64_at(115),
+        session: Session { key: pk(123), expires: i64_at(155), allowed: u32::from_le_bytes(d[163..167].try_into().unwrap()), daily_cap: u64_at(167), spent: u64_at(175), day: i64_at(183) },
+        created_at: i64_at(191),
+        perp_seq: u64_at(199),
+        open_perps: d[207],
+        bump: d[208],
+    })
+}
+
+/// Rewrites a trading account of the first layout in the current one, keeping its owner, balance,
+/// nonce, session and perp counters, so what it holds can be used and withdrawn again. Anyone may
+/// call it (the caller pays the extra rent); the account stays its owner's.
+pub fn upgrade_account(ctx: Context<UpgradeAccount>) -> Result<()> {
+    let info = ctx.accounts.account.to_account_info();
+    let old = read_first_layout(&info.try_borrow_data()?)?;
+    let seed: [u8; 32] = if old.kind == KIND_WALLET { old.wallet.to_bytes() } else { auth::sha256(&old.passkey) };
+    let (pda, bump) = Pubkey::find_program_address(&[b"acct", &seed], &crate::ID);
+    require!(pda == info.key() && bump == old.bump, TredioError::NotFirstLayout);
+    let mut sessions = [Session::default(); crate::state::MAX_SESSIONS];
+    sessions[0] = old.session;
+    let new = TradingAccount {
+        kind: old.kind,
+        label: old.label,
+        wallet: old.wallet,
+        passkey: old.passkey,
+        rent_payer: old.rent_payer,
+        nonce: old.nonce,
+        usdc: old.usdc,
+        sessions,
+        created_at: old.created_at,
+        perp_seq: old.perp_seq,
+        open_perps: old.open_perps,
+        bump: old.bump,
+    };
+    let len = 8 + TradingAccount::INIT_SPACE;
+    let need = Rent::get()?.minimum_balance(len).saturating_sub(info.lamports());
+    if need > 0 {
+        anchor_lang::system_program::transfer(
+            CpiContext::new(ctx.accounts.system_program.key(), anchor_lang::system_program::Transfer { from: ctx.accounts.payer.to_account_info(), to: info.clone() }),
+            need,
+        )?;
+    }
+    info.resize(len)?;
+    let mut d = info.try_borrow_mut_data()?;
+    new.try_serialize(&mut &mut d[..])?;
+    emit!(AccountUpgraded { account: info.key(), usdc: old.usdc });
     Ok(())
 }

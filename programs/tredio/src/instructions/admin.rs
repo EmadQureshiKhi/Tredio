@@ -2,8 +2,8 @@ use anchor_lang::prelude::*;
 use anchor_spl::token::{Mint, Token, TokenAccount};
 
 use crate::error::TredioError;
-use crate::events::{AccountLabelled, ConfigChanged};
-use crate::state::{Config, TradingAccount, LABEL_BOT};
+use crate::events::{AccountLabelled, ConfigChanged, OperatorSet};
+use crate::state::{Config, Operator, TradingAccount, LABEL_BOT};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
 pub struct ConfigUpdate {
@@ -91,17 +91,71 @@ fn emit_config(c: &Config) {
 }
 
 #[derive(Accounts)]
-pub struct SetLabel<'info> {
+pub struct SetOperator<'info> {
     #[account(seeds = [b"config"], bump = config.bump, has_one = admin @ TredioError::NotAdmin)]
     pub config: Account<'info, Config>,
+    #[account(init_if_needed, payer = payer, space = 8 + Operator::INIT_SPACE, seeds = [b"operator"], bump)]
+    pub operator: Account<'info, Operator>,
+    pub admin: Signer<'info>,
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+/// The admin names the operator key (labels, and pausing without resuming).
+pub fn set_operator(ctx: Context<SetOperator>, key: Pubkey) -> Result<()> {
+    require!(key != Pubkey::default(), TredioError::ZeroAddress);
+    let o = &mut ctx.accounts.operator;
+    o.key = key;
+    o.bump = ctx.bumps.operator;
+    emit!(OperatorSet { operator: key });
+    Ok(())
+}
+
+/// True when `signer` is the admin or the operator.
+fn admin_or_operator(config: &Config, operator: &Operator, signer: &Pubkey) -> bool {
+    *signer == config.admin || *signer == operator.key
+}
+
+#[derive(Accounts)]
+pub struct SetPaused<'info> {
+    #[account(mut, seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(seeds = [b"operator"], bump = operator.bump)]
+    pub operator: Account<'info, Operator>,
+    pub authority: Signer<'info>,
+}
+
+/// Sets the paused areas: the admin sets any; the operator only adds areas, so a pause is quick and
+/// resuming always goes through the admin.
+pub fn set_paused(ctx: Context<SetPaused>, paused: u32) -> Result<()> {
+    let signer = ctx.accounts.authority.key();
+    let c = &mut ctx.accounts.config;
+    require!(admin_or_operator(c, &ctx.accounts.operator, &signer), TredioError::NotAdmin);
+    if signer != c.admin {
+        require!(paused & c.paused == c.paused, TredioError::ResumeNeedsAdmin);
+    }
+    c.paused = paused;
+    emit_config(c);
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct SetLabel<'info> {
+    #[account(seeds = [b"config"], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(seeds = [b"operator"], bump = operator.bump)]
+    pub operator: Account<'info, Operator>,
     #[account(mut)]
     pub account: Account<'info, TradingAccount>,
-    pub admin: Signer<'info>,
+    /// The admin or the operator.
+    pub authority: Signer<'info>,
 }
 
 /// Marks an account the team runs (house liquidity or a bot), so the app, the API and statistics
-/// can show and exclude it. Labels are public on chain.
+/// can show and exclude it. Labels are public on chain. The admin or the operator labels.
 pub fn set_label(ctx: Context<SetLabel>, label: u8) -> Result<()> {
+    require!(admin_or_operator(&ctx.accounts.config, &ctx.accounts.operator, &ctx.accounts.authority.key()), TredioError::NotAdmin);
     require!(label <= LABEL_BOT, TredioError::BadGrant);
     let a = &mut ctx.accounts.account;
     a.label = label;

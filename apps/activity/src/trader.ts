@@ -61,7 +61,7 @@ export class Trader {
   /** Opens and labels the account, grants the session and tops up SOL when needed. Safe to repeat. */
   /** Opens the account and labels it in one transaction (it never exists without its bot label), or labels an open one. */
   private async openOrLabel(exists: boolean, admin: KeyPairSigner): Promise<void> {
-    const label = await tredio.getSetLabelInstructionAsync({ account: this.account, admin, label: LABEL_BOT });
+    const label = await tredio.getSetLabelInstructionAsync({ account: this.account, authority: admin, label: LABEL_BOT });
     if (!exists) await this.send("open and label", [await tredio.getOpenWalletAccountInstructionAsync({ wallet: this.wallet, payer: this.wallet, ticketExpires: 0n }), label], 120_000);
     else await this.send("label", [label], 60_000);
   }

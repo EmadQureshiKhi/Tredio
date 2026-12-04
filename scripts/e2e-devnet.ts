@@ -104,7 +104,7 @@ await run("wallet grants a session", sponsor, [await tredio.getOwnerCallInstruct
 
 // 2. The house account (labelled on chain) provides liquidity and pool cash.
 const house = await fundedWallet("house", 1_000n * USDC);
-await run("label the house account", admin, [await tredio.getSetLabelInstructionAsync({ account: house.acct, admin, label: 1 })]);
+await run("label the house account", admin, [await tredio.getSetLabelInstructionAsync({ account: house.acct, authority: admin, label: 1 })]);
 await run("house funds the perps pool", sponsor, [await tredio.getDepositPoolInstructionAsync({ account: house.acct, owner: house.wallet, amount: 500n * USDC })]);
 
 // 3. The oracle lists a trend into a free slot and reports.

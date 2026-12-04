@@ -58,6 +58,18 @@ pub mod tredio {
         admin::set_label(ctx, label)
     }
 
+    pub fn set_operator(ctx: Context<SetOperator>, key: Pubkey) -> Result<()> {
+        admin::set_operator(ctx, key)
+    }
+
+    pub fn set_paused(ctx: Context<SetPaused>, paused: u32) -> Result<()> {
+        admin::set_paused(ctx, paused)
+    }
+
+    pub fn upgrade_account(ctx: Context<UpgradeAccount>) -> Result<()> {
+        account::upgrade_account(ctx)
+    }
+
     pub fn open_wallet_account(ctx: Context<OpenWalletAccount>, ticket_expires: i64) -> Result<()> {
         account::open_wallet_account(ctx, ticket_expires)
     }

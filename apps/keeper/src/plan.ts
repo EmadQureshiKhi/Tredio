@@ -81,7 +81,11 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
   for (const p of s.positions) {
     if (p.data.state !== 0 && p.data.state !== 2) continue;
     const slot = rawSlot(p.data.slot);
-    if (!slot || slot.number !== p.data.trendNumber) continue;
+    if (!slot || slot.number !== p.data.trendNumber) {
+      // The slot holds another trend now (listed again after its retirement): the open can only be refunded.
+      if (p.data.state === 0) out.push({ key: `execute:${p.address}`, kind: "executePerp", reason: "its trend's slot holds another trend", args: { position: p.address, account: p.data.account, trendNumber: p.data.trendNumber, rentPayer: p.data.rentPayer } });
+      continue;
+    }
     const hist = Array.from({ length: slot.historyLen }, (_, k) => slot.history[(slot.historyHead + k) % slot.history.length]!);
     const newer = hist.some((c) => c.run > p.data.requestRun);
     const retiredTrend = slot.status === 3;

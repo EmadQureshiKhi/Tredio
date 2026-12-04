@@ -120,6 +120,6 @@ if (long) {
 
 // 5. A demo label, so the site tags the account as the team's test account.
 const admin = await loadKeypair(process.env.ADMIN_KEYPAIR ?? join(KEYS, "deployer.json"));
-const labelled = await send(rpc, admin, [await tredio.getSetLabelInstructionAsync({ admin, account, label: 2 })]).catch((e: Error) => ({ signature: `not labelled: ${e.message.slice(0, 80)}` }));
+const labelled = await send(rpc, admin, [await tredio.getSetLabelInstructionAsync({ authority: admin, account, label: 2 })]).catch((e: Error) => ({ signature: `not labelled: ${e.message.slice(0, 80)}` }));
 console.log(`ok    account labelled demo: ${labelled.signature.startsWith("not") ? labelled.signature : explorer(labelled.signature)}`);
 console.log(`blink: ${trend} works end to end`);

@@ -419,3 +419,21 @@ fn what_a_session_sells_counts_against_its_daily_cap() {
     b.place(a, &wa, SELL, 400, 15 * TOKEN, IOC, 40).ok();
     assert_eq!(b.up(&a), 0);
 }
+
+/// A post-only order that would cross returned before its signer was authorised, so anyone could
+/// make the program create a position for someone else's account (third review, G6).
+#[test]
+fn a_crossing_post_only_order_is_authorised_before_it_is_skipped() {
+    let mut b = setup();
+    let (wa, _sa, a) = trader(&mut b.o, 100 * USDC, 100 * USDC);
+    let (wb, _sb, bb) = trader(&mut b.o, 100 * USDC, 100 * USDC);
+    mint(&mut b.o, b.series, 1, a, &wa, 10 * USDC).ok();
+    b.place(a, &wa, SELL, 500, TOKEN, GTC, 40).ok();
+    // A stranger signing for another account is refused, and nothing is created for it.
+    let stranger = b.o.s.w.funded();
+    b.place(bb, &stranger, BUY, 600, TOKEN, POST_ONLY, 40).fails_with("NotAuthorized");
+    assert!(b.o.s.w.svm.get_account(&position_of(&bb, 1)).is_none_or(|x| x.lamports == 0));
+    // The owner's crossing post-only order is skipped as before.
+    b.place(bb, &wb, BUY, 600, TOKEN, POST_ONLY, 40).ok();
+    assert_eq!(b.market().len[0], 0);
+}

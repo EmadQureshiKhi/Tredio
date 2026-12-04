@@ -166,12 +166,12 @@ export function openTerms(margin: bigint, leverageBps: number, index: bigint) {
 
 /**
  * Position size (USDC) one side of a trend's perp may still add at `index`: its open interest cap (the
- * pool's cash times two, scaled by attention, at most the pool's ceiling; SDK `oiCap`) less what the
+ * pool's cash times two shared by the `live` trends, scaled by attention, at most the pool's ceiling; SDK `oiCap`) less what the
  * side holds at that index. The program checks the same at the fill index and refunds an open that
  * would pass it (reason 6), so this is a guide while the index moves.
  */
-export function roomOnSide(pool: { cash: bigint; maxOiPerSide: bigint }, market: { longQty: bigint; shortQty: bigint } | null, isLong: boolean, index: bigint): bigint {
-  const cap = oiCap(pool.cash, pool.maxOiPerSide, index);
+export function roomOnSide(pool: { cash: bigint; maxOiPerSide: bigint }, market: { longQty: bigint; shortQty: bigint } | null, isLong: boolean, index: bigint, live: number): bigint {
+  const cap = oiCap(pool.cash, pool.maxOiPerSide, index, live);
   const held = market ? notionalAt(isLong ? market.longQty : market.shortQty, index) : 0n;
   return cap > held ? cap - held : 0n;
 }
