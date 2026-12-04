@@ -58,7 +58,7 @@ Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/sec
 
 ## Tests
 
-`pnpm test:programs` runs 64 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 30 unit tests run inside the program crate (among them a randomized check that every series settles at the first observation after its expiry, or voids without one, whenever it settles).
+`pnpm test:programs` runs 66 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 30 unit tests run inside the program crate (among them a randomized check that every series settles at the first observation after its expiry, or voids without one, whenever it settles).
 
 | Suite | What it covers |
 | --- | --- |
