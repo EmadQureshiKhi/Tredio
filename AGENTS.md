@@ -77,6 +77,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Every service exposes `/health` (detailed) and `/live` (process up).
 - Solana Actions (Blinks) live in `backend/src/api/blinks.ts` with their own CORS (any origin), mounted before the API's CORS; the visitor's wallet signs and pays, never the sponsor; the transaction is built in `packages/sdk/src/blink.ts`, and the app's viewer is `/blink/<trend>`.
 - Moderation hides calls and posts (`hidden_at`) and never deletes them; every public read filters `hidden_at IS NULL`.
+- Any route that serves a listed trend's readings, free or paid, serves only those taken by its last report (`created_at <= trend.updatedAt`, as `store.latestAsOf` does): a later reading is an input of the next report.
 - Keys live outside the repository (`TREDIO_KEYS`, default `~/.config/tredio-solana/<cluster>`) and are never printed; secrets live only in gitignored `.env` files, and every app ships a `.env.example`.
 - Pass `--keypair` and `--url` to every Solana CLI command rather than changing the CLI's global config.
 - Prose and docs: no em dash; in long Markdown, one sentence per line.

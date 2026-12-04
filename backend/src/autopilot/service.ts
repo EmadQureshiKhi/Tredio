@@ -54,10 +54,12 @@ export class AutopilotService {
     return this.history.points(trendId, sinceSec, untilSec);
   }
 
-  async netflow(identifier: string, sinceSec: number): Promise<Point[]> {
+  /** Nansen readings since `sinceSec`, taken no later than `takenBySec` (the trend's last report, as every public route cuts them). */
+  async netflow(identifier: string, sinceSec: number, takenBySec: number): Promise<Point[]> {
     const rows = await this.sql<{ value: number; observed_at: Date }[]>`
       SELECT value, observed_at FROM measurements
        WHERE identifier = ${baseOf(identifier)} AND source = 'nansen' AND observed_at >= to_timestamp(${sinceSec})
+         AND created_at <= to_timestamp(${takenBySec})
        ORDER BY observed_at`;
     return rows.map((r) => ({ t: Math.floor(r.observed_at.getTime() / 1000), v: r.value }));
   }
@@ -69,7 +71,7 @@ export class AutopilotService {
     if (!trend) throw new Error(`no trend ${rule.trend} is listed yet`);
     // Index history from before the window lets the first candles see a full lookback.
     const lookback = rule.entry.windowMin * 60;
-    const [attention, netflow] = await Promise.all([this.attention(trend.id, from - lookback, nowSec), this.netflow(rule.trend, from - 86_400)]);
+    const [attention, netflow] = await Promise.all([this.attention(trend.id, from - lookback, nowSec), this.netflow(rule.trend, from - 86_400, trend.updatedAt)]);
     const resolutionSec = RESOLUTIONS.find((r) => (nowSec - from) / r <= MAX_CANDLES) ?? 3600;
     const candles = indexCandles(attention, from, nowSec, resolutionSec);
     const result = backtest({ rule: toEngineRule(rule), candles, resolutionSec, attention, netflow, feeBps: this.opts.feeBps, slippageBps: this.opts.slippageBps });

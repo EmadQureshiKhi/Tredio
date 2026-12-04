@@ -134,8 +134,11 @@ describe("Autopilot markets and rules", () => {
   test("a backtest replays the trend's own index as the perp's price", async () => {
     const points = Array.from({ length: 48 }, (_, i) => ({ t: nowSec - 2 * 86_400 + i * 3600, v: i < 30 ? 20 : Math.min(100, 20 * 1.4 ** (i - 29)) }));
     const service = new AutopilotService({ unsafe: () => [] } as never, { trends: async () => TRENDS }, { points: async () => points }, { feeBps: 10, slippageBps: 5 });
-    (service as unknown as { netflow: () => Promise<[]> }).netflow = async () => [];
+    const asked: number[] = [];
+    (service as unknown as { netflow: (id: string, since: number, takenBy: number) => Promise<[]> }).netflow = async (_id, _since, takenBy) => (asked.push(takenBy), []);
     const result = await service.backtest(ruleSchema.parse(rule()), 2, nowSec);
+    // Netflow readings are cut at the trend's last report, as on every public route: a later one is the next report's input.
+    expect(asked).toEqual([TRENDS[0]!.updatedAt]);
     expect(result.trendId).toBe("crypto:sol");
     expect(result.candles).toBeGreaterThan(0);
     expect(result.trades.length).toBeGreaterThan(0);
