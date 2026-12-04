@@ -178,7 +178,7 @@ const Examples = () => {
             </div>
 
             <div>
-              <Btn text="Open the market" href={APP_URL} newTab bgColor="bg-[#9C93E8]" />
+              <Btn text="See the live trends" href={APP_URL} newTab bgColor="bg-[#9C93E8]" />
             </div>
           </div>
         </div>

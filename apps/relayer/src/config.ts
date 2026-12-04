@@ -27,7 +27,8 @@ const schema = z.object({
   /** Sponsor requests one address may send a minute. */
   SPONSOR_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(60),
   /** x402 verify and settle requests one address may send a minute. */
-  X402_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  /** Below the minute's settlements for everyone, so one address cannot take them all. */
+  X402_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(10),
   /** The smallest x402 payment settled, in USDC units (1,000 is 0.001 USDC). */
   X402_MIN_AMOUNT: z.coerce.bigint().positive().default(1_000n),
   /** Signers with their own per-signer limits, `address:perHour:perDay:solPerDay` comma-separated (the Autopilot executor's session key signs for every account it trades). */

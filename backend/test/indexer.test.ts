@@ -150,9 +150,9 @@ describe("IndexerReader", () => {
   });
 
   test("standing reads an account's days, volume and closed trades; a key maps to its wallet's account or the one holding it as a live session", async () => {
-    expect(await ix.standing(PERSON, (NOW + 2 * 86_400) * 1000)).toEqual({ activeDays: 1, volumeUsdc: 4, closedTrades: 1, ageDays: 2, label: 0 });
+    expect(await ix.standing(PERSON, (NOW + 2 * 86_400) * 1000)).toEqual({ activeDays: 1, volumeUsdc: 4, closedTrades: 1, ageDays: 2, label: 0, selfOpened: false });
     expect(await ix.standing(HOUSE, NOW * 1000)).toMatchObject({ label: 1 });
-    expect(await ix.standing("Nobd1111111111111111111111111111111111111111", NOW * 1000)).toEqual({ activeDays: 0, volumeUsdc: 0, closedTrades: 0, ageDays: 0, label: 0 });
+    expect(await ix.standing("Nobd1111111111111111111111111111111111111111", NOW * 1000)).toEqual({ activeDays: 0, volumeUsdc: 0, closedTrades: 0, ageDays: 0, label: 0, selfOpened: false });
     const KEY = "Key11111111111111111111111111111111111111111";
     const OLD = "Old11111111111111111111111111111111111111111";
     await sql`INSERT INTO sessions (account, session, expires_at, allowed, daily_cap, granted_at, revoked_at, signature) VALUES

@@ -34,7 +34,7 @@ Every balance there is a test asset with no monetary value.
 ## Why trade attention
 
 - **People already bet on what the internet will talk about**, in replies, group chats and polls, with nothing to settle on.
-  Tredio gives that a number signed by six independent machines and a market that settles on it.
+  Tredio gives that a number signed by six machines (all run by the team on devnet, one an attested enclave) and a market that settles on it.
 - **A narrative moves before its price does, or without one at all.**
   A movie, a game launch, a court hearing or a person has no token to buy; a trend's index does, and a trend matched to a [Phoenix](https://phoenix.trade) market shows its price on the same axis, so you can see whether attention moved first.
 - **Settlement nobody has to argue about.**

@@ -126,7 +126,7 @@ const ExamplesMobile = () => {
           rel="noopener noreferrer"
           className="mt-5 flex h-12 w-full items-center justify-center rounded-full bg-[#9C93E8] font-body text-[13px] font-semibold uppercase tracking-[0.14em] text-black"
         >
-          Open the market
+          See the live trends
         </a>
       </div>
     </section>

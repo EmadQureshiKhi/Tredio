@@ -192,6 +192,17 @@ A fourth independent review (round 4, the same brief) scored the release above 7
 | H3 | Medium (trust model) | The coordinator's discretion (which sources a proposal carries, when to report, which signed report to submit) is not bounded by the threshold. | Disclosed in the threat model above; independent operators come before mainnet. | |
 | H4 | Low (economic) | The fair value behind the rest band and the house's quotes assumes no drift, while trends tend to fade after listing and ties go Down: of the first 13 settled 24-hour series, 11 went Down. | Disclosed; the band only bounds where orders rest, takers choose their price. | |
 
+A fifth review (round 5, the same brief) scored the release above 7.5 of 10, the same as rounds 2 to 4; the loop stopped there, since the score held while the findings narrowed to the following.
+
+| # | Severity | Finding | Status | Test |
+| --- | --- | --- | --- | --- |
+| I1 | Medium (mainnet) | An account opened on its own rent (no ticket, no puzzle) got the full starting allowance, so many such accounts could loop a faucet draw and close its token account to turn the sponsor's rent into SOL. | Fixed: such an account gets no allowance until it has traded on a day (the indexer records how each account opened); its owner has SOL, and the app falls back to the wallet paying. | `standing.test.ts` |
+| I2 | Low-Medium (availability) | One address could take every x402 settlement of a minute (its limit equalled the global one). | Fixed: 10 a minute per address against 60 for everyone (the relayer's default, `X402_PER_ADDRESS_PER_MINUTE`). | |
+| I3 | Low | The RPC relay's "one account type" filter accepted a memcmp at offset 0 with empty bytes. | Fixed: it needs a whole 8-byte discriminator. | `rpc-relay.test.ts` |
+| I4 | Medium (economic design) | The cross-trend cap bounds notional at the fills, not what the pool could owe: a long's liability is its notional times (100 - entry) / entry, which is large for a trend near the bottom of the scale (the 0.2 floor lets it hold more there). | Open, disclosed: a winning close is paid at most what the pool holds (`SocializedLoss`); a cap on longs by `qty x (100 - index)` comes with the next program release. | |
+| I5 | Low | The registry accepts an index up to 1,000 points while the method's scale ends at 100, and a series opens just under 100 where Up is nearly hopeless. | Open, disclosed: the method caps at 100, and every signer refuses an index more than 1 point from its own; the on-chain bound moves to 100 with the next program release. | |
+| I6 | Info | Paused areas were not shown on the status page, and the landing page's example markets read as live ones. | Fixed: the status page lists paused areas; the examples link to the live trends. | |
+
 Accepted by design:
 
 - A trader can liquidate their own position from a second account once its equity is under 1% of notional, skipping the 0.1% close fee; it pays at most the remaining equity, so it drains nothing.
@@ -243,7 +254,7 @@ Triage:
 - **The sponsor** ([apps/relayer](apps/relayer)) pays only for an allowlist of person-facing Tredio instructions and the faucet's drip; admin, oracle and keeper instructions are refused before simulation, a trend coin opens only together with its first buy, and every transaction is simulated first.
   Its own address may stand only where it pays rent (the slots the programs' IDLs name `payer` or `rent_payer`, and the funding account of a token account it opens), so no transaction can make it sign as a depositor or a drawer; an x402 payment may not name it in any instruction.
   A transaction counts against the Tredio account it acts for, read on chain: the account's wallet or one of its live session keys must sign, or the transaction opens the account (with an activation ticket) or carries a passkey request for it, booked to that account only once its simulation passes; a key that acts for no account is not sponsored, and a session another account granted is still charged to the account its transaction names.
-  A token account opens on the sponsor's rent only as the destination of the withdrawal beside it.
+  A token account opens on the sponsor's rent as the destination of the withdrawal beside it (once per account and destination) or as the wallet's USDC account of a faucet draw; an account opened on its own rent, with no ticket and so no sign-up puzzle, gets no sponsor allowance until it has traded on a day, so opening many to farm that rent costs their own SOL.
   Each account's allowance grows with real use (days traded and volume) and counts all of the account's keys together; overall budgets apply per hour and per day, and every refusal and RPC error is logged with keys redacted.
 - **Sign-up** opens a sponsored account only with an activation ticket, which the API signs after a short proof of work bound to that account and within per-network caps (an IPv6 /48 counts as three networks at most).
 - **Oracle signers** ([apps/oracle](apps/oracle)) recompute every index from the readings, count each reading again themselves over its window with the terms the trend's listing binds, and read the chain before signing ([index method](apps/oracle/docs/index-method.md)).

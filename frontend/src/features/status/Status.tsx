@@ -7,6 +7,8 @@ import type { SystemStatus } from "@/lib/api";
 import { integer, shortAddress } from "@/lib/format";
 import { useTrends } from "@/lib/hooks/queries";
 import { useNow } from "@/features/portfolio/parts";
+import { useProgramConfig } from "@/features/trend/data";
+import { PAUSE } from "@tredio/sdk/browser";
 import { type EnclaveView, PROGRAM_LABELS, serviceInfo, useEnclave, useStatusPage } from "./data";
 
 // #mainnet: the cluster name and explorer links follow the deployment file.
@@ -149,8 +151,19 @@ function OracleCard({ s, since }: { s: SystemStatus; since: number }) {
 }
 
 /** The cluster the programs run on, as the API sees its newest slot. */
+/** The areas the program's config pauses, in words (state.rs `pause`). */
+const PAUSED_AREAS: Array<[number, string]> = [
+  [PAUSE.ACCOUNTS, "new accounts"],
+  [PAUSE.SERIES, "new series and sets"],
+  [PAUSE.BOOK, "order placing"],
+  [PAUSE.PERPS, "perp opens"],
+  [PAUSE.REPORTS, "oracle reports"],
+];
+
 function ChainCard({ s, since }: { s: SystemStatus; since: number }) {
   const age2 = s.chain.ageSec === null ? null : s.chain.ageSec + since;
+  const config = useProgramConfig().data;
+  const paused = config ? PAUSED_AREAS.filter(([bit]) => (config.paused & bit) !== 0).map(([, name]) => name) : null;
   return (
     <Card className="flex flex-col gap-4 p-5 sm:p-6" data-testid="status-chain">
       <div className="flex items-start justify-between gap-3">
@@ -168,6 +181,7 @@ function ChainCard({ s, since }: { s: SystemStatus; since: number }) {
       </div>
       <div className="flex flex-col gap-2 border-t border-line pt-4">
         <Fact label="Block age" value={age2 === null ? "-" : age(age2)} tone={s.chain.ok ? undefined : "warn"} />
+        <Fact label="Paused" value={paused === null ? "-" : paused.length === 0 ? "nothing" : paused.join(", ")} tone={paused?.length ? "warn" : undefined} />
       </div>
       <p className="text-[13px] leading-5 text-text-2">Every market, account and session lives in the Tredio program on Solana. Slots land about every 400 ms; a trade from a session confirms in a second or two.</p>
     </Card>

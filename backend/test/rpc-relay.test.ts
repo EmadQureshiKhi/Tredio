@@ -87,6 +87,10 @@ describe("the RPC relay carries reads", () => {
     const refused = async (method: string, params: unknown[]) => (await post(req(method, params))).json.error;
     expect(await refused("getProgramAccounts", [TREDIO, { encoding: "base64" }])).toMatchObject({ code: -32602, data: { relay: "params" } });
     expect(await refused("getProgramAccounts", [TREDIO, { filters: [{ dataSize: 97 }] }])).toMatchObject({ code: -32602 });
+    // A memcmp at offset 0 must hold a whole 8-byte discriminator: empty or short bytes would scan every account.
+    expect(await refused("getProgramAccounts", [TREDIO, { filters: [{ memcmp: { offset: 0, bytes: "" } }] }])).toMatchObject({ code: -32602 });
+    expect(await refused("getProgramAccounts", [TREDIO, { filters: [{ memcmp: { offset: 0, bytes: "2" } }] }])).toMatchObject({ code: -32602 });
+    expect(await refused("getProgramAccounts", [TREDIO, { filters: [{ memcmp: { offset: 0, bytes: "AAAA", encoding: "base64" } }] }])).toMatchObject({ code: -32602 });
     expect(await refused("getProgramAccounts", ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", { filters: [DISCRIMINATOR] }])).toMatchObject({ code: -32602 });
     expect(await refused("getMultipleAccounts", [Array(101).fill(TREDIO)])).toMatchObject({ code: -32602 });
     expect(await refused("getSignaturesForAddress", [TREDIO, { limit: 5000 }])).toMatchObject({ code: -32602 });

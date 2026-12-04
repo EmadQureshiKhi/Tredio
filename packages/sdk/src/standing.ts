@@ -22,6 +22,8 @@ export interface Standing {
   /** Whole days since the account opened (or first acted, for one opened before the indexer). */
   ageDays: number;
   label: AccountLabel;
+  /** Opened on its own rent, with no activation ticket, so with no sign-up puzzle solved (the indexer's `sponsored` false). */
+  selfOpened?: boolean;
 }
 
 export const NO_STANDING: Standing = { activeDays: 0, volumeUsdc: 0, closedTrades: 0, ageDays: 0, label: 0 };
@@ -63,6 +65,9 @@ export const UNKNOWN_KEY_ALLOWANCE: Allowance = { perHour: 20, perDay: 20, solPe
  */
 export function allowanceOf(s: Standing): Allowance {
   const a = ALLOWANCE;
+  // An account opened on its own rent skipped the sign-up puzzle, so opening many costs only rent; until it
+  // has traded on a day, the sponsor pays nothing for it (its owner has SOL: the app falls back to the wallet paying).
+  if (s.selfOpened && s.label === 0 && s.activeDays <= 0) return { perHour: 0, perDay: 0, solPerDay: 0 };
   const hundreds = Math.max(0, s.volumeUsdc) / 100;
   const days = Math.max(0, s.activeDays);
   const team = s.label !== 0;

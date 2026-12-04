@@ -2,6 +2,7 @@ import { ResponseTooLarge, UpstreamHttpError } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import type { Log } from "../log";
 import { clientIp } from "./rate-limit";
+import { base58Decode } from "./solana-auth";
 
 /**
  * POST /v1/rpc: a read-only Solana JSON-RPC relay, so anyone can run `pnpm judge`, `pnpm verify`,
@@ -66,14 +67,24 @@ const limitOf = (config: unknown) => {
   return l === undefined ? 1000 : typeof l === "number" ? l : Number.POSITIVE_INFINITY;
 };
 
-/** A getProgramAccounts call is carried only over one of Tredio's programs, narrowed to one account type (a memcmp at offset 0). */
+/** The bytes of a memcmp filter (base58 unless it names base64), or null when they do not decode. */
+function memcmpBytes(m: { bytes?: unknown; encoding?: unknown }): Uint8Array | null {
+  if (typeof m.bytes !== "string") return null;
+  try {
+    return m.encoding === "base64" ? Uint8Array.from(Buffer.from(m.bytes, "base64")) : base58Decode(m.bytes);
+  } catch {
+    return null;
+  }
+}
+
+/** A getProgramAccounts call is carried only over one of Tredio's programs, narrowed to one account type (a memcmp at offset 0 of a whole 8-byte discriminator). */
 function programScan(p: unknown[], programs: ReadonlySet<string>): string | null {
   if (typeof p[0] !== "string" || !programs.has(p[0])) return "only Tredio's programs";
   const filters = (p[1] as { filters?: unknown } | undefined)?.filters;
   if (!Array.isArray(filters) || filters.length === 0 || filters.length > 4) return "filters, with a memcmp at offset 0";
   const discriminator = filters.some((f) => {
-    const m = (f as { memcmp?: { offset?: unknown } } | null)?.memcmp;
-    return !!m && (m.offset === 0 || m.offset === "0");
+    const m = (f as { memcmp?: { offset?: unknown; bytes?: unknown; encoding?: unknown } } | null)?.memcmp;
+    return !!m && (m.offset === 0 || m.offset === "0") && (memcmpBytes(m)?.length ?? 0) >= 8;
   });
   return discriminator ? null : "filters, with a memcmp at offset 0";
 }

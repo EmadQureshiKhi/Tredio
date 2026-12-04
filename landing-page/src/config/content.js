@@ -84,7 +84,7 @@ export const TRACKS = [
   },
 ];
 
-// Example markets.
+// Example markets: illustrations of the three market kinds, not live trends (the app lists those).
 export const EXAMPLES = [
   {
     ticker: "SOLANA",

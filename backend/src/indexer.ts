@@ -537,9 +537,10 @@ export class IndexerReader {
 
   /** What an account has done, for the sponsor's allowance and the API's limits (the SDK's `Standing`). */
   async standing(account: string, nowMs = Date.now()): Promise<Standing> {
-    const [r] = await this.sql<{ label: number | null; since: Date | null; volume: string | null; closed: number }[]>`
+    const [r] = await this.sql<{ label: number | null; sponsored: boolean | null; since: Date | null; volume: string | null; closed: number }[]>`
       SELECT
         (SELECT label FROM ${this.t("accounts")} WHERE account = ${account}) AS label,
+        (SELECT sponsored FROM ${this.t("accounts")} WHERE account = ${account}) AS sponsored,
         (SELECT coalesce(opened_at, first_seen) FROM ${this.t("accounts")} WHERE account = ${account}) AS since,
         (SELECT coalesce(sum(abs(usdc)), 0) FROM ${this.t("outcome_flows")} WHERE account = ${account} AND kind IN ('take', 'fill')) +
         (SELECT coalesce(sum(margin), 0) FROM ${this.t("perp_positions")} WHERE owner = ${account} AND margin IS NOT NULL) +
@@ -554,6 +555,7 @@ export class IndexerReader {
       closedTrades: r?.closed ?? 0,
       ageDays: since === null ? 0 : Math.max(0, Math.floor((nowMs - since) / 86_400_000)),
       label: ((r?.label ?? 0) as AccountLabel),
+      selfOpened: r?.sponsored === false,
     };
   }
 
