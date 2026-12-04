@@ -4,7 +4,7 @@
 // Each window is a fraction of what the reading counts: GDELT counts a day of articles, so a
 // 12-hour-old count still says something, and its API refuses shared server addresses often.
 // LunarCrush readings end at least an hour before they are taken (readings.ts) and are renewed every
-// six hours or so on a small allowance of calls, so they count for twelve.
-export const SOURCE_MAX_AGE_SEC = { lunarcrush: 43_200, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 } as const;
+// six hours (or twelve, to spare a small allowance of calls), so they count for sixteen.
+export const SOURCE_MAX_AGE_SEC = { lunarcrush: 57_600, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 } as const;
 
 export type AttentionSource = keyof typeof SOURCE_MAX_AGE_SEC;

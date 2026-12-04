@@ -63,7 +63,7 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 | Source | Weight | Clip | Saturation `K` | `maxAgeSec` | Fades from |
 | - | - | - | - | - | - |
-| LunarCrush | 0.6 | 200,000 | 20,000 | 43,200 | 32,400 |
+| LunarCrush | 0.6 | 200,000 | 20,000 | 57,600 | 43,200 |
 | Bluesky | 0.2 | 10,000 | 1,000 | 7,200 | 5,400 |
 | GDELT | 0.15 | 20,000 | 3,000 | 43,200 | 32,400 |
 | Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 | 129,600 |
@@ -100,13 +100,16 @@ An hour in which nobody posted carries no count and adds zero; an answer missing
 
 A cashtag topic comes back under its asset's topic (`$sol` as `solana`), which is the asset the ticker names, so it counts; any other topic must come back under its own name.
 
-One account's keys share its calls (LunarCrush's terms forbid spreading calls over accounts or keys to get around its limits).
-Each answer says how many calls the account has left (`x-rate-limit-day-remaining`); the collector keeps a reserve (`LUNARCRUSH_RESERVE`, 150) and takes at most eight readings a tick, and the signers stop counting at 60 calls left, so every reading the collector takes, the five hosts can still count again.
+Tredio uses several accounts' keys, with LunarCrush's permission for the hackathon; each key's account has its own allowance, and every call goes through the usable key with the most calls left, so they drain evenly.
+Each answer says how many calls its key has left (`x-rate-limit-day-remaining`); the collector keeps a reserve over all keys (`LUNARCRUSH_RESERVE`, 150) and takes at most eight readings a tick, and the signers stop counting at 60 calls left, so every reading the collector takes, the signers can still count again.
+A key whose plan does not cover an endpoint (LunarCrush answers 402 to it but not to another key) sits out a day; a topic every key is refused sits out, and the trend keeps its other sources.
 The collector renews a live trend's reading every six hours and a candidate's every twelve, and serves live trends that wait for a second source first.
-A reading costs one call at the collector and one at each signer host that counts it again, so seven live trends cost about 170 calls a day.
-On the free plan the calls are a one-time allowance of about a thousand, not a daily one (the remaining count fell with every call and did not return): at that pace LunarCrush lasts about five days, after which its readings fade out of every index over three hours (each update clamped to 20%).
-LunarCrush's Light plan (2,000 calls a day) keeps it going.
-A topic that needs a paid plan, or a key LunarCrush refuses, only takes LunarCrush out of that trend's blend: the trend keeps its other sources.
+A reading costs one call at the collector and one at each signer that counts it again (the five hosts and the enclave), so nine live trends cost about 250 to 300 calls a day.
+On the free plan the calls are a one-time allowance of about a thousand per account, not a daily one (the remaining count fell with every call and did not return): three usable keys held about 2,750 calls on 2026-12-04, about nine days at that pace, after which LunarCrush's readings fade out of every index over four hours (each update clamped to 20%).
+Renewing live trends every twelve hours instead (`LUNARCRUSH_REFRESH_SEC`; the 16-hour window allows it) roughly halves the cost; LunarCrush's Light plan (2,000 calls a day) keeps it going for good.
+
+The enclave cannot hold a key in its environment, which its attestation publishes: it reads the keys from Secret Manager through its own attestation (`apps/oracle/src/enclave-secret.ts`).
+Google's token service exchanges the launcher's token only through a workload identity provider that trusts production Confidential Space, and Secret Manager releases the keys only to the enclave image's digest, so no other image, nor anyone holding the VM, can read them.
 
 ## What a signer checks before it signs
 
@@ -115,11 +118,11 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along (`src/proposal.ts`).
 2. Each reading's window is the method's (24 hours ending at the reading, or one whole UTC day for Wikipedia), and its terms are the ones the trend's listing binds; otherwise the item is refused.
    A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one.
-3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, LunarCrush on a host given `LUNARCRUSH_API_KEY` (a key of the collector's account, which stops counting when the account is down to its last `LUNARCRUSH_MIN_REMAINING` calls of the day).
+3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, LunarCrush with `LUNARCRUSH_API_KEYS` on the hosts and the keys Secret Manager releases to the enclave's image (each stops counting when its keys are down to `LUNARCRUSH_MIN_REMAINING` calls together).
    Nansen cannot be counted again (its endpoint has no window and the free plan allows two calls a day), so its readings stay unverified everywhere.
    Each source has its own polite lane (Bluesky a second apart, Hacker News half a second, Wikimedia 0.6 s with a contact User-Agent, GDELT 6 to 10 s, resting after a refusal), each reading is counted once and kept, and a proposal waits at most `VERIFY_WAIT_MS` (6 s) for the counts; a count that is not back by then, or a source that refused, only leaves that reading unverified, and the count goes on for the next proposal.
 4. **Coverage:** the readings it could not count itself at that moment may carry at most half of the index.
-   That is the method's cap on one source, so any one source a signer cannot check (LunarCrush for the keyless enclave, GDELT while it refuses a host, Nansen) is acceptable alone, and unchecked sources carrying more than half are not signed.
+   That is the method's cap on one source, so any one source a signer cannot check (GDELT while it refuses a host, Nansen, LunarCrush before the enclave has read its keys) is acceptable alone, and unchecked sources carrying more than half are not signed.
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.

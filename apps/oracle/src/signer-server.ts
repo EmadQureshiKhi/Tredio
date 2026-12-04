@@ -21,12 +21,16 @@
 // - COORDINATOR_KEY names the coordinator's public key; it signs only requests that key signed.
 // - ATTESTATION=confidential-space serves GET /attestation?nonce=..., a token from Google's
 //   attestation service carrying this signer's address and the caller's nonce.
+// - LUNARCRUSH_SECRET and LUNARCRUSH_WIF_PROVIDER (baked into the image) name the Secret Manager
+//   version holding the LunarCrush keys and the workload identity provider that releases it only to
+//   this image's digest (enclave-secret.ts).
 import { existsSync, readFileSync } from "node:fs";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf } from "@tredio/sdk";
 import { Hono } from "hono";
 import { checkListing, checkReport, type CheckContext, type Proposal } from "./proposal";
+import { enclaveSecret } from "./enclave-secret";
 import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "./verify";
 
 const env = process.env;
@@ -82,6 +86,26 @@ const verifier = new Verifier({
   lunarcrushMinRemaining: env.LUNARCRUSH_MIN_REMAINING ? Number(env.LUNARCRUSH_MIN_REMAINING) : undefined,
   reviewsUrl,
 });
+
+// The enclave cannot be given a secret in its (published) environment: it reads its LunarCrush keys
+// from Secret Manager through its own attestation (enclave-secret.ts), retrying until it is granted.
+const secretKeys = { source: verifier.hasLunarcrush ? ("env" as const) : null as "env" | "secret" | null, lastError: null as string | null };
+if (env.LUNARCRUSH_SECRET && env.LUNARCRUSH_WIF_PROVIDER && attestation) {
+  const load = async (delayMs: number): Promise<void> => {
+    try {
+      const value = await enclaveSecret({ provider: env.LUNARCRUSH_WIF_PROVIDER!, secret: env.LUNARCRUSH_SECRET! });
+      const n = verifier.addLunarcrushKeys(keysFrom(value));
+      secretKeys.source = "secret";
+      secretKeys.lastError = null;
+      log({ keys: n }, "LunarCrush keys read from Secret Manager through this image's attestation");
+    } catch (e) {
+      secretKeys.lastError = (e as Error).message.slice(0, 200);
+      log({ error: secretKeys.lastError, retryInSec: Math.round(delayMs / 1000) }, "LunarCrush keys not read yet");
+      setTimeout(() => void load(Math.min(delayMs * 2, 1_800_000)), delayMs);
+    }
+  };
+  void load(60_000);
+}
 
 const stats = { signed: 0, refused: 0, lastReason: null as string | null, lastSignedAt: null as number | null, attestations: 0 };
 
@@ -150,7 +174,7 @@ app.get("/health", (c) =>
     startedAt: STARTED_AT,
     ...stats,
     // What this signer counts again itself, and the rules it signs by.
-    verification: { mode: verifyMode, wouldRefuse, lunarcrush: verifier.hasLunarcrush, lunarcrushRemaining: verifier.lunarcrushRemaining, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
+    verification: { mode: verifyMode, wouldRefuse, lunarcrush: verifier.hasLunarcrush, lunarcrushKeys: secretKeys.source, lunarcrushKeyError: secretKeys.lastError, lunarcrushRemaining: verifier.lunarcrushRemaining, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
   }),
 );
 app.get("/attestation", async (c) => {

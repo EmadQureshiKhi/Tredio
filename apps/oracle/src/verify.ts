@@ -241,6 +241,15 @@ export class Verifier {
     return this.lunarcrushKeys.length > 0;
   }
 
+  /** Adds keys found after start (the enclave reads its keys from Secret Manager once it is up). */
+  addLunarcrushKeys(keys: readonly string[]): number {
+    for (const raw of keys) {
+      const key = raw.trim();
+      if (key && !this.lunarcrushKeys.some((k) => k.key === key)) this.lunarcrushKeys.push({ key, remaining: null, resetAt: null, outUntil: 0, outReason: "" });
+    }
+    return this.lunarcrushKeys.length;
+  }
+
   /** The calls this signer's LunarCrush keys have left together, from their last answers (null before any). */
   get lunarcrushRemaining(): number | null {
     const known = this.lunarcrushKeys.filter((k) => k.remaining !== null && k.outUntil <= this.clock());

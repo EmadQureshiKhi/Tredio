@@ -22,6 +22,9 @@ COPY deploy/enclave/start.sh /usr/local/bin/start-enclave-signer
 RUN mkdir -p /data /config
 # Everything here is public: the attestation token lists the image's environment and any override.
 ENV NODE_ENV=production PORT=4610 SIGNER_KEY=generate ATTESTATION=confidential-space SOLANA_CLUSTER=devnet XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config
+# The LunarCrush keys are not here: Secret Manager releases them only to this image's digest, through
+# the workload identity provider that trusts production Confidential Space attestations (apps/oracle/src/enclave-secret.ts).
+ENV LUNARCRUSH_SECRET=projects/tredio-514307/secrets/tredio-lunarcrush-keys/versions/latest LUNARCRUSH_WIF_PROVIDER=//iam.googleapis.com/projects/1028146563841/locations/global/workloadIdentityPools/tredio-enclave/providers/confidential-space
 # The operator may set only these (public) values through VM metadata, and the signer's logs may be read.
 LABEL "tee.launch_policy.allow_env_override"="COORDINATOR_KEY,SIGNER_DOMAIN"
 LABEL "tee.launch_policy.log_redirect"="always"

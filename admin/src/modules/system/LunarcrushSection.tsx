@@ -18,7 +18,7 @@ export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushR
   if (!lunarcrush.configured || !s) {
     return (
       <Notice tone="info" title="No LunarCrush key is configured">
-        Set LUNARCRUSH_API_KEY on the backend (and on the signer hosts, so they count LunarCrush readings again) to measure social attention across X, YouTube, TikTok, Reddit, Instagram and news.
+        Set LUNARCRUSH_API_KEYS on the backend (and on the signer hosts, so they count LunarCrush readings again) to measure social attention across X, YouTube, TikTok, Reddit, Instagram and news.
       </Notice>
     );
   }
