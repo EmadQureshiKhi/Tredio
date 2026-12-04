@@ -8,6 +8,7 @@ import { ApiAllowances } from "./allowance";
 import { loadConfig } from "./config";
 import { policyFor, TREDIO_SPONSORED } from "./policy";
 import { chainAccounts } from "./accounts";
+import { perAddress } from "./limits";
 import { parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
 import { SOLANA_DEVNET, SOLANA_MAINNET, x402Routes } from "./x402";
 
@@ -41,12 +42,17 @@ const x402 = x402Routes(
   log,
 );
 const app = new Hono();
+// One address may hold only so many of the sponsor's in-flight places a minute (limits.ts).
+app.use("/x402/verify", perAddress(cfg.X402_PER_ADDRESS_PER_MINUTE, cfg.TRUSTED_PROXY_HOPS, "x402"));
+app.use("/x402/settle", perAddress(cfg.X402_PER_ADDRESS_PER_MINUTE, cfg.TRUSTED_PROXY_HOPS, "x402"));
 app.route("/x402", x402.app);
 // The app calls the sponsor, its liveness and its health from the browser.
 const browser = cors({ origin: cfg.origins, allowMethods: ["GET", "POST"], maxAge: 600 });
 app.use("/v1/*", browser);
 app.use("/live", browser);
 app.use("/health", browser);
+// After CORS, so the app can read a 429 and its Retry-After.
+app.post("/v1/sponsor", perAddress(cfg.SPONSOR_PER_ADDRESS_PER_MINUTE, cfg.TRUSTED_PROXY_HOPS, "sponsor"));
 app.get("/live", (c) => c.json({ live: true }));
 app.get("/v1/sponsor", (c) =>
   c.json({

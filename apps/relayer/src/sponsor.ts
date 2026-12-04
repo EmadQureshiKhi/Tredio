@@ -139,6 +139,8 @@ export interface AccountReader {
 
 /** The wait before the sponsor reads an account one last time for a signer it does not show yet. */
 export const REREAD_MS = 1_500;
+/** At most this many named accounts are read again fresh for a just-granted session (actingFor). */
+export const MAX_REREAD_ACCOUNTS = 3;
 
 /** The program's account kinds (programs/tredio/src/state.rs). */
 export const KIND_WALLET = 0;
@@ -513,8 +515,11 @@ export class Sponsor {
       const account = act.kind === "position" ? await reader.positionAccount(act.position) : act.account;
       if (!account) continue;
       if (mayAct(await reader.account(account))) return { account, proven: true };
-      named.push(account);
+      if (!named.includes(account)) named.push(account);
     }
+    // A transaction may name many accounts it does not act for; re-reading each of them (twice, with a
+    // wait between) would let one request hold an in-flight place for seconds, so only the first few are.
+    named.splice(MAX_REREAD_ACCOUNTS);
     // A session granted a moment ago (often by the transaction just before this one, whose read is
     // cached) is not in that view: read each named account again, then once more after the RPC catches up.
     for (const wait of [0, this.d.rereadMs ?? REREAD_MS]) {

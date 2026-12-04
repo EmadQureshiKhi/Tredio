@@ -135,13 +135,32 @@ export function x402Routes(rpcUrl: string, sponsor: KeyPairSigner, budget: Spend
       return refuse(cost.reason);
     }
     if (settle) {
-      if (minute.sum("settle") >= o.perMinute) return c.json({ success: false, errorReason: "the facilitator is busy; try again shortly" }, 429);
       let hold: Hold;
       try {
         hold = budget.reserve(cost.lamports);
       } catch (e) {
         if (e instanceof SponsorError) return refuse(e.message, e.status);
         throw e;
+      }
+      // Verified before it counts (a simulation, which costs the sponsor nothing), so payments that would
+      // fail never take the minute's settlements from real ones.
+      let v: { isValid?: boolean; invalidReason?: string };
+      try {
+        v = (await facilitator.verify(body?.paymentPayload as never, body?.paymentRequirements as never)) as { isValid?: boolean; invalidReason?: string };
+      } catch (e) {
+        hold.release();
+        log({ error: redact(String((e as Error)?.message ?? e)).slice(0, 500) }, "x402 verify failed");
+        return c.json({ success: false, errorReason: "could not verify the payment; try again shortly", transaction: "", network: o.network }, 503);
+      }
+      if (!v.isValid) {
+        hold.release();
+        stats.refused++;
+        log({ verify: v }, "x402 settlement refused before settling");
+        return c.json({ success: false, errorReason: v.invalidReason ?? "the payment does not verify", transaction: "", network: o.network });
+      }
+      if (minute.sum("settle") >= o.perMinute) {
+        hold.release();
+        return c.json({ success: false, errorReason: "the facilitator is busy; try again shortly" }, 429);
       }
       minute.add("settle");
       let r: Awaited<ReturnType<typeof facilitator.settle>>;

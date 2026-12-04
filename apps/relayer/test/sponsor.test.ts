@@ -26,7 +26,7 @@ import { faucet, tredio, withRemainingAccounts } from "@tredio/sdk";
 import faucetIdl from "../../../programs/idl/tredio_faucet.json";
 import tredioIdl from "../../../programs/idl/tredio.json";
 import { type Idl, policyFor, slotsOf } from "../src/policy";
-import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, ED25519, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
+import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, ED25519, MAX_REREAD_ACCOUNTS, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
 import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
 
 const PROGRAM = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" as Address;
@@ -603,6 +603,23 @@ describe("whose allowance a transaction counts against", () => {
     expect(reads).toBe(3);
   });
 
+  test("a transaction naming many accounts it does not act for has only the first few read again, so it cannot hold a place for long (review of 2026-12-04)", async () => {
+    const [session] = await keys(1);
+    let fresh = 0;
+    const reader: AccountReader = {
+      account: async (_a, isFresh) => {
+        if (isFresh) fresh++;
+        return null;
+      },
+      positionAccount: async () => null,
+    };
+    const s = new Sponsor({ rpc, sponsor: await generateKeyPairSigner(), policy, limits, accounts: reader, rereadMs: 1, now: () => NOW_MS });
+    const named = await Promise.all(Array.from({ length: 20 }, async () => (await generateKeyPairSigner()).address));
+    const acts = named.map((account) => ({ kind: "named" as const, account }));
+    expect(await s.actingFor({ acts: acts as never, signers: [session.address] })).toBeNull();
+    expect(fresh).toBe(MAX_REREAD_ACCOUNTS * 2);
+  });
+
   test("requests the program has not yet accepted cannot use up another account's allowance while they are in flight", async () => {
     const [owner, session] = await keys(2);
     const V = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
@@ -745,6 +762,16 @@ describe("the x402 facilitator settles only Tredio's own payments", () => {
     const r = await post("/settle", { ...unsent, paymentRequirements: { ...unsent.paymentRequirements, extra: {} } });
     expect(r.status).toBe(200);
     expect(r.body).toEqual(expect.objectContaining({ success: false, transaction: "", errorReason: "invalid_exact_svm_payload_missing_fee_payer" }));
+    expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
+
+    // Payments that do not verify never take the minute's settlements (review of 2026-12-04): with room
+    // for two a minute, three such settles in a row are each refused on their own, none as busy.
+    const capped = x402Routes("http://127.0.0.1:9", sponsorKey, s, { ...o, payTo: CONFIG, asset: USDC, perMinute: 2 }, () => {});
+    for (let i = 0; i < 3; i++) {
+      const res = await capped.app.request("/settle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...unsent, paymentRequirements: { ...unsent.paymentRequirements, extra: {} } }) });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { errorReason?: string }).errorReason).toBe("invalid_exact_svm_payload_missing_fee_payer");
+    }
     expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
 
     // Once the hourly budget is spent (here by sponsored transactions), settlements are refused with 503.

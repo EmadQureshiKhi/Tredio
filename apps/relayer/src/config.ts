@@ -22,6 +22,12 @@ const schema = z.object({
   MAX_MICRO_LAMPORTS_PER_CU: z.coerce.bigint().default(200_000n),
   MIN_BALANCE_SOL: z.coerce.number().nonnegative().default(0.5),
   X402_SETTLES_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  /** Proxies in front that append to X-Forwarded-For (Caddy in front: 1); 0 limits by the socket's address. */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().nonnegative().default(0),
+  /** Sponsor requests one address may send a minute. */
+  SPONSOR_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  /** x402 verify and settle requests one address may send a minute. */
+  X402_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(60),
   /** The smallest x402 payment settled, in USDC units (1,000 is 0.001 USDC). */
   X402_MIN_AMOUNT: z.coerce.bigint().positive().default(1_000n),
   /** Signers with their own per-signer limits, `address:perHour:perDay:solPerDay` comma-separated (the Autopilot executor's session key signs for every account it trades). */
