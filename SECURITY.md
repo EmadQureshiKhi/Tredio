@@ -172,6 +172,8 @@ Triage:
 - **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet; every signed sign-in, admin request, profile, call and post is accepted once (a ledger in Postgres, by the signature's bytes).
   A token carries only the scopes its key's action bits cover (V7 above): the wallet and the app's own session (every bit) hold every scope, a narrower session reads and backtests, and the key is read on chain again at most 30 seconds after each answer.
   Passkey owners have no API sign-in of their own; they act through their device's session, and following, enabling a rule and linking an identity also need the owner's approval.
+- **The RPC relay** (`POST /v1/rpc`) lets the public checks read without a key: it forwards an allowlist of read methods through the API's own RPC keys (never a send or a simulation, getProgramAccounts only over Tredio's programs), passes each answer's bytes through, and is capped per address, per day and in size; no answer or log names an upstream address, which carries a key.
+  The checks verify every signature, build hash and signer set themselves against this repository, so a relay could leave out or hold back state but not fake it; `--direct` reads only Solana's public endpoint, and the hourly audit always does.
 - Secrets live only in gitignored `.env` files; every service ships an `.env.example`.
 
 ## Scope and next steps

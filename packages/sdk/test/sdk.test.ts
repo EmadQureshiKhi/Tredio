@@ -1,6 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { address } from "@solana/kit";
-import { endpoints, poolTransport, listingBytes, pdas, reportBytes, thresholdSignaturesInstruction, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "../src";
+import { endpoints, poolTransport, listingBytes, pdas, reportBytes, ResponseTooLarge, thresholdSignaturesInstruction, ticketMessage, TREDIO_PROGRAM_ADDRESS, UpstreamHttpError } from "../src";
 
 const registry = address("11111111111111111111111111111111");
 
@@ -93,6 +93,123 @@ describe("rpc pool", () => {
     const { call, slept } = fakePool([], { public: [500] });
     await expect(call()).rejects.toThrow("500");
     expect(slept).toEqual([]);
+  });
+});
+
+describe("rpc pool with Tredio's relay", () => {
+  type Answer = "ok" | "declined" | "network" | "hang" | number;
+  // The relay between the keys and the public endpoint, over fake transports on a fake clock (the relay's timeout is real and short).
+  function relayPool(answers: Record<string, Answer[]>, keys: string[] = []) {
+    let t = 0;
+    const seen: Array<{ label: string; method: string }> = [];
+    const pool = poolTransport({ cluster: "devnet", heliusKeys: keys, relayUrl: "https://relay.test/v1/rpc", relayTimeoutMs: 30, now: () => t, sleep: async (ms) => void (t += ms) });
+    for (const e of pool.endpoints) {
+      e.transport = (async (config: { payload: { method: string }; signal?: AbortSignal }) => {
+        seen.push({ label: e.label, method: config.payload.method });
+        const a = answers[e.label]?.shift() ?? "ok";
+        if (a === "ok") return { jsonrpc: "2.0", id: 1, result: e.label };
+        if (a === "declined") return { jsonrpc: "2.0", id: 1, error: { code: -32601, message: "not carried", data: { relay: "method" } } };
+        if (a === "network") throw new TypeError("fetch failed");
+        if (a === "hang") return new Promise((_, reject) => config.signal?.addEventListener("abort", () => reject(config.signal?.reason)));
+        throw Object.assign(new Error(`HTTP error (${a})`), { context: { statusCode: a } });
+      }) as never;
+    }
+    const call = (method = "getAccountInfo", signal?: AbortSignal) => pool({ payload: { method }, signal } as never) as Promise<{ result?: string; error?: unknown }>;
+    const relay = pool.endpoints.find((e) => e.kind === "relay")!;
+    return { pool, call, seen, relay, clock: () => t };
+  }
+
+  test("the relay comes after the keys and before the public endpoint, and its label names no URL", () => {
+    expect(endpoints({ cluster: "devnet", heliusKeys: ["aaaa-1111"], relayUrl: "https://api.tredio.bid/v1/rpc" }).map((e) => [e.kind, e.label])).toEqual([
+      ["key", "helius:...1111"],
+      ["relay", "tredio-relay"],
+      ["public", "public"],
+    ]);
+    expect(endpoints({ cluster: "devnet", heliusKeys: ["aaaa-1111"], publicFallback: false }).map((e) => e.kind)).toEqual(["key"]);
+  });
+
+  test("reads go to the relay while it answers", async () => {
+    const { call, seen } = relayPool({});
+    expect((await call()).result).toBe("tredio-relay");
+    expect(seen.map((s) => s.label)).toEqual(["tredio-relay"]);
+  });
+
+  test("a request the relay declines goes to the public endpoint, and the relay keeps serving the rest", async () => {
+    const { call, relay } = relayPool({ "tredio-relay": ["declined"] });
+    expect((await call("getBlock")).result).toBe("public");
+    expect(relay.restUntil).toBe(0);
+    expect((await call()).result).toBe("tredio-relay");
+  });
+
+  test("a relay that is not deployed (404), failing (500), unreachable or slow rests, and the public endpoint answers", async () => {
+    for (const failure of [404, 500, "network", "hang"] as const) {
+      const { call, relay, clock, seen } = relayPool({ "tredio-relay": [failure] });
+      expect((await call()).result).toBe("public");
+      expect(relay.restUntil - clock()).toBeGreaterThan(50_000);
+      // Resting, it is not asked again.
+      expect((await call()).result).toBe("public");
+      expect(seen.filter((s) => s.label === "tredio-relay")).toHaveLength(1);
+    }
+  });
+
+  test("a relay that rate-limits backs off as any endpoint does", async () => {
+    const { call, relay, clock } = relayPool({ "tredio-relay": [429] });
+    expect((await call()).result).toBe("public");
+    expect(relay.restUntil - clock()).toBeLessThanOrEqual(1000);
+    expect(relay.strikes).toBe(1);
+  });
+
+  test("a send never goes to the relay", async () => {
+    const { call, seen } = relayPool({});
+    expect((await call("sendTransaction")).result).toBe("public");
+    expect(seen.map((s) => s.label)).toEqual(["public"]);
+  });
+
+  test("a caller that gives up is answered with its own abort, and the relay does not rest for it", async () => {
+    const { call, relay } = relayPool({ "tredio-relay": ["hang"] });
+    const stop = new AbortController();
+    const pending = call("getAccountInfo", stop.signal);
+    stop.abort(new Error("caller stopped"));
+    await expect(pending).rejects.toThrow("caller stopped");
+    expect(relay.restUntil).toBe(0);
+  });
+});
+
+describe("rpc pool forwarding raw responses (the relay's upstream)", () => {
+  // A stand-in RPC endpoint on a local port, as an extra endpoint, so the bytes travel over real HTTP.
+  const big = '{"jsonrpc":"2.0","result":{"context":{"slot":1},"value":{"rentEpoch":18446744073709551615,"lamports":1}},"id":7}';
+  let server: ReturnType<typeof Bun.serve>;
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      fetch: async (req) => {
+        const body = (await req.json()) as { method: string };
+        if (body.method === "getProgramAccounts") return new Response("x".repeat(5000));
+        if (body.method === "getBlock") return new Response("down", { status: 500 });
+        return new Response(big, { headers: { "content-type": "application/json" } });
+      },
+    });
+  });
+  afterAll(() => server.stop(true));
+  const pool = () => poolTransport({ cluster: "devnet", extraUrls: [`http://127.0.0.1:${server.port}/?api-key=SECRETKEY1234`], relayUrl: "https://relay.test/v1/rpc", publicFallback: false });
+  const limits = { maxBytes: 4096, timeoutMs: 5_000, maxWaitMs: 1_000 };
+
+  test("answers the endpoint's text byte for byte, numbers past 2^53 included", async () => {
+    expect(await pool().forward({ method: "getAccountInfo", body: '{"jsonrpc":"2.0","id":7,"method":"getAccountInfo","params":[]}' }, limits)).toBe(big);
+  });
+
+  test("refuses an answer past the size limit, and an endpoint's HTTP error names only its status", async () => {
+    await expect(pool().forward({ method: "getProgramAccounts", body: '{"jsonrpc":"2.0","id":1,"method":"getProgramAccounts","params":[]}' }, limits)).rejects.toBeInstanceOf(ResponseTooLarge);
+    const err = await pool()
+      .forward({ method: "getBlock", body: '{"jsonrpc":"2.0","id":1,"method":"getBlock","params":[]}' }, limits)
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(UpstreamHttpError);
+    expect(String((err as Error).message)).not.toContain("SECRETKEY");
+  });
+
+  test("never forwards to the relay or the public endpoint", async () => {
+    const only = poolTransport({ cluster: "devnet", relayUrl: "https://relay.test/v1/rpc" });
+    await expect(only.forward({ method: "getSlot", body: "{}" }, limits)).rejects.toThrow("no RPC endpoint");
   });
 });
 

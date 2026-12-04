@@ -41,6 +41,7 @@ import type { Fetch } from "../sources/http";
 import { type Candidate, type CandidateStatus, type Reading, type Rotation, SOURCES, type SourceName, type Store, type TrendMeta } from "../store";
 import { ADMIN_SESSION_SEC, adminAuth, bearer, issueSession, tokenExpiry, tokenHash } from "./admin-auth";
 import { byIp, rateLimit } from "./rate-limit";
+import { rpcRelayRoutes } from "./rpc-relay";
 import type { IndexerReader } from "../indexer";
 import { depositRoutes } from "../deposits/routes";
 import { type ActivationTickets, activationTicketRoutes } from "../activation/tickets";
@@ -988,6 +989,10 @@ export function createApp(d: AppDeps): Hono {
   app.route("/v1", activationTicketRoutes(d.tickets ?? null, d.cfg.TRUSTED_PROXY_HOPS, now, d.cfg.ACTIVATION_TICKET_REQUESTS_PER_HOUR));
   // The Mainnet waitlist, from the app and the website. Client addresses are stored as keyed hashes.
   app.route("/v1", waitlistRoutes({ sql: d.store.sql, trustedProxyHops: d.cfg.TRUSTED_PROXY_HOPS, ipSecret: d.adminSessionSecret, now }));
+  // The read-only RPC relay for the public checks (pnpm judge and friends): reads only, through this API's own keys.
+  const pool = d.chain.keyed ? d.chain.pool : null;
+  const relay = { forward: pool ? pool.forward : null, programs: Object.values(d.cfg.deployment.programs), unitsPerDay: d.cfg.RPC_RELAY_UNITS_PER_DAY };
+  app.route("/v1", rpcRelayRoutes({ ...relay, trustedProxyHops: d.cfg.TRUSTED_PROXY_HOPS, log: d.log, now }));
   // Pay-per-call x402 routes for agents (USDC on Solana, no sign-in): full index history, backtests.
   app.route(
     "/v1",

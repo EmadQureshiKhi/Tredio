@@ -4,8 +4,9 @@
  *   pnpm verify                 chain checks and tests
  *   pnpm verify --chain-only    chain checks only (no Rust, Lean or Postgres needed)
  *
- * Read-only: it sends no transaction and needs no key. SOLANA_CLUSTER picks the cluster (devnet);
- * HELIUS_API_KEYS and SOLANA_RPC_URLS (comma-separated) add RPC providers ahead of the public one.
+ * Read-only: it sends no transaction and needs no key. SOLANA_CLUSTER picks the cluster (devnet).
+ * Reads go through Tredio's read-only relay, then Solana's public endpoint; `--direct` reads only the public endpoint, and
+ * HELIUS_API_KEYS or SOLANA_RPC_URLS (comma-separated) use those providers (scripts/lib/read-rpc.ts).
  * Backend tests run only when TEST_DATABASE_URL points at a Postgres test database.
  * Exits 1 when any check fails.
  */
@@ -15,7 +16,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, getAddressDecoder, getBase58Decoder, getBase64Encoder } from "@solana/kit";
-import { attestationKeys, checkTransaction, createRpc, Identifiers, keysFrom, programAccounts, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, checkTransaction, Identifiers, programAccounts, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
+import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
@@ -28,7 +30,7 @@ const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "ut
   oracle: { signers: Address[]; threshold: number };
 };
 // With no key, everything goes to the public endpoint, which answers bursts with 429: wait it out (up to three minutes a call) rather than fail.
-const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS), maxWaitMs: 180_000 });
+const rpc = readRpc(CLUSTER, { maxWaitMs: 180_000 });
 const b64 = getBase64Encoder();
 const addrDec = getAddressDecoder();
 const now = Math.floor(Date.now() / 1000);

@@ -1,7 +1,7 @@
 /**
  * Checks the enclave signer from public data alone: anyone can run it.
  *
- *   pnpm verify:enclave
+ *   pnpm verify:enclave            (add --direct to read the registry from Solana's public endpoint only)
  *
  * 1. Asks the enclave for an attestation token with a fresh random nonce.
  * 2. Verifies the token against Google's published signing keys: confidential hardware (AMD SEV),
@@ -14,7 +14,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address } from "@solana/kit";
-import { attestationKeys, createRpc, Identifiers, keysFrom, readRegistry, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, Identifiers, readRegistry, verifyEnclaveToken } from "@tredio/sdk";
+import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const D = JSON.parse(readFileSync(join(ROOT, "deployments/devnet.json"), "utf8")) as {
@@ -30,7 +31,7 @@ if (!res.ok) {
 }
 const { address, token } = (await res.json()) as { address: string; token: string };
 const verdict = await verifyEnclaveToken(token, { signer: address, nonce, imageDigest: E.imageDigest, coordinatorKey: E.coordinator }, await attestationKeys());
-const rpc = createRpc({ cluster: "devnet", heliusKeys: keysFrom(process.env.HELIUS_API_KEYS) });
+const rpc = readRpc("devnet");
 const reg = await readRegistry(rpc, D.accounts.registry, new Identifiers(rpc), Math.floor(Date.now() / 1000));
 const inSet = reg.signers.includes(address);
 

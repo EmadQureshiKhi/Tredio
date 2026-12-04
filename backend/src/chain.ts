@@ -1,5 +1,5 @@
 import { type Address, createSolanaRpcFromTransport, type Rpc, type SolanaRpcApi } from "@solana/kit";
-import { type Cluster, pdas, poolTransport, STATUS, tredio } from "@tredio/sdk";
+import { type Cluster, pdas, type PoolTransport, poolTransport, STATUS, tredio } from "@tredio/sdk";
 import type { AccountView } from "./api/solana-auth";
 import type { Deployment } from "./deployment";
 
@@ -100,11 +100,21 @@ export class ChainReader {
     if (opts.rpc) {
       this.rpc = opts.rpc;
       this.endpoints = [];
+      this.pool = null;
     } else {
       const transport = poolTransport({ cluster: this.cluster, heliusKeys: opts.heliusKeys, extraUrls: opts.extraUrls, log: opts.log });
       this.rpc = createSolanaRpcFromTransport(transport);
       this.endpoints = transport.endpoints;
+      this.pool = transport;
     }
+  }
+
+  /** The RPC pool behind `rpc` (null when an `rpc` was given): the read-only relay forwards through its keys and budgets. */
+  readonly pool: PoolTransport | null;
+
+  /** Whether the pool holds any endpoint besides Solana's public one (a Helius key or an extra URL), which the relay needs. */
+  get keyed(): boolean {
+    return this.endpoints.some((e) => e.label !== "public");
   }
 
   get cluster(): Cluster {
