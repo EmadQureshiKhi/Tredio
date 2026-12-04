@@ -120,7 +120,7 @@ function app(sql: Sql) {
     cfg,
     store: new Store(sql),
     chain,
-    collector: {},
+    collector: { unmeasured: () => ({}) },
     radar: {},
     ai: { enabled: false, providers: [] },
     gdelt: { available: true },

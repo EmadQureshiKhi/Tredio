@@ -301,6 +301,9 @@ describe("Collector", () => {
     expect(report.measured.lunarcrush).toBeUndefined();
     expect(report.notes.some((n) => n.includes('answered for "$huang"'))).toBe(true);
     expect((await store.latest(["topic:jensen-huang"])).get("topic:jensen-huang")?.lunarcrush).toBeUndefined();
+    // The trend's page says why, rather than "not measured yet".
+    expect(c.unmeasured("topic:jensen-huang")).toEqual({ lunarcrush: 'LunarCrush files "jensen huang" under another topic, so it is left out' });
+    expect(c.unmeasured("topic:other")).toEqual({});
     await c.tick(NOW + 60_000);
     expect(f.calls).toHaveLength(1);
   });

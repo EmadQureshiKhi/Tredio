@@ -46,7 +46,7 @@ function app() {
     cfg: loadConfig({ DATABASE_URL: "postgres://unused", ORACLE_TOKEN: "t".repeat(32) }),
     store: new Store(sql),
     chain,
-    collector: {},
+    collector: { unmeasured: (id: string) => (id === "topic:star-wars-starfighter" ? { gdelt: "a note" } : {}) },
     radar: {},
     ai: { enabled: false, providers: [] },
     gdelt: { available: true },
@@ -80,7 +80,8 @@ test("a reading taken after the trend's last report waits for the next one, on t
   expect(shown.bluesky?.value).toBe(66);
   expect(shown.lunarcrush?.value).toBe(136);
   expect(shown.gdelt ?? null).toBeNull();
-  const page = (await (await a.request("/v1/trends/topic:star-wars-starfighter")).json()) as { trend: { readings: Record<string, { value: number } | null> }; history: Array<{ source: string; value: number }> };
+  const page = (await (await a.request("/v1/trends/topic:star-wars-starfighter")).json()) as { trend: { readings: Record<string, { value: number } | null>; unmeasured: Record<string, string> }; history: Array<{ source: string; value: number }> };
   expect(page.trend.readings.bluesky?.value).toBe(66);
+  expect(page.trend.unmeasured).toEqual({ gdelt: "a note" });
   expect(page.history.map((h) => `${h.source} ${h.value}`).sort()).toEqual(["bluesky 66", "lunarcrush 136"]);
 });

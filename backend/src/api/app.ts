@@ -375,7 +375,13 @@ export function createApp(d: AppDeps): Hono {
     const rotation = await d.store.activeRotation().catch(() => null);
     const rotatingOut = rotation?.identifier === trend.identifier;
     return c.json({
-      trend: { ...trendJson(trend, meta.get(id) ?? meta.get(base), latest.get(base)), rotatingOut, retiresAt: rotatingOut ? (await rotationRetiresAt(rotation))(trend) : null },
+      trend: {
+        ...trendJson(trend, meta.get(id) ?? meta.get(base), latest.get(base)),
+        rotatingOut,
+        retiresAt: rotatingOut ? (await rotationRetiresAt(rotation))(trend) : null,
+        // Why a source has no reading (LunarCrush files the name under another topic, say), so the page does not say "not yet".
+        unmeasured: d.collector.unmeasured(base),
+      },
       index,
       history,
       relistedAs: relisted?.identifier ?? null,

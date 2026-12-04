@@ -55,6 +55,8 @@ export interface Trend {
   article: string | null;
   ticker: string | null;
   readings: Record<SourceName, Reading | null>;
+  /** Why a source has no reading (the trend page only): LunarCrush files the name under another topic, say. */
+  unmeasured?: Partial<Record<SourceName, string>>;
   /** Index change over the last 24 hours, percent (list only). */
   change24h?: number | null;
   /** Hourly index values over the last 24 hours (list only). */

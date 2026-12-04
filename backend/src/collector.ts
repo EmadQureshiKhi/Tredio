@@ -121,11 +121,20 @@ export interface CollectorReport {
   notes: string[];
 }
 
+/** A LunarCrush refusal in words for a trend's page. */
+function missingNote(topic: string, e: LunarcrushLocked | LunarcrushNoReading): string {
+  if (e instanceof LunarcrushLocked) return `LunarCrush keeps "${topic}" for paid plans, so it is left out`;
+  if (e.reason.startsWith("asked for")) return `LunarCrush files "${topic}" under another topic, so it is left out`;
+  return `LunarCrush has no hourly data for "${topic}" yet`;
+}
+
 export class Collector {
   /** When GDELT last answered a trend with no timeline: retried at the refresh pace (sooner while a reading is in use, GDELT_EMPTY_RETRY_SEC), not every tick. */
   private readonly gdeltEmptyAt = new Map<string, number>();
   /** AI reviews by response hash: they never change once stored. */
   private readonly reviews = new Map<string, ReviewBodies>();
+  /** Why LunarCrush gave a trend no reading on its last try (an alias, no data, a paid topic), by base identifier; cleared by a reading. */
+  private readonly lunarcrushMissing = new Map<string, string>();
   constructor(
     private readonly store: Store,
     private readonly chain: ChainReader,
@@ -162,6 +171,12 @@ export class Collector {
     const terms = boundTerms({ identifier, asset, reviewRequestHash: requestHash, reviewResponseHash: responseHash }, await this.reviewOf(requestHash, responseHash));
     const m = termsToMeasure(terms, given);
     return { keywords: m.keywords ?? [], article: m.article, lunarcrushTopic: lunarcrushTopicOf(terms) };
+  }
+
+  /** Why a source has no reading for a trend (base identifier), in words for its page: only LunarCrush's lasting refusals. */
+  unmeasured(identifier: string): Partial<Record<SourceName, string>> {
+    const lunarcrush = this.lunarcrushMissing.get(identifier);
+    return lunarcrush ? { lunarcrush } : {};
   }
 
   /** Live trends and approved candidates, with what the sources need to measure them. */
@@ -357,6 +372,7 @@ export class Collector {
         try {
           const n = await lc.creators(topic, to - MENTIONS_WINDOW_SEC, to);
           await this.store.addMeasurement(t.identifier, "lunarcrush", "creators", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), { topic, from: to - MENTIONS_WINDOW_SEC, to });
+          this.lunarcrushMissing.delete(t.identifier);
           ok("lunarcrush");
         } catch (e) {
           if (e instanceof PacedError) {
@@ -369,6 +385,7 @@ export class Collector {
           }
           if (e instanceof LunarcrushLocked || e instanceof LunarcrushNoReading) {
             report.notes.push(`${e.message} (${t.identifier})`);
+            this.lunarcrushMissing.set(t.identifier, missingNote(topic, e));
             continue;
           }
           fail("lunarcrush", t, e);
