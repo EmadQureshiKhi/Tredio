@@ -54,7 +54,7 @@ solana-verify get-program-hash HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN --ur
 
 | Program | Executable sha256 |
 | --- | --- |
-| `tredio` | `eeedfbf673fec2bba9900c8162ce88630b61dc2b024634a38e66b287c929795b` |
+| `tredio` | `d5fa2e5f6a0c9dadb459aa85dc875caccf2509b6e56ba2700f44552903346e68` |
 | `tredio_faucet` | `4713b25aa7fa1ee11ebfff0b1440df93d27a2f94ea67905a5798147d27d682cb` |
 
 Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/security](https://tredio.bid/security) and [tredio.bid/source](https://tredio.bid/source).
@@ -183,7 +183,7 @@ The fourth round closed the rest of that list and lowered the oracle's LunarCrus
 - **Paused perp opens** stop `request_open` alone; the app's ticket and every Blink stop offering opens while the config's PERPS bit is set, and closes, liquidations and settlement keep working (`blinks.test.ts`, `frontend/test/trade.test.ts`).
 - **Claims.** Every claim in [JUDGES.md](JUDGES.md) cites a test or a devnet transaction that `pnpm claims` checks, and `pnpm claims --run` runs the cited TypeScript tests.
 
-A fourth independent review (round 4, the same brief) scored the release above 7.5 of 10 and raised the following; H1 and H2 were fixed after it in build `{build}` (Squads proposal 11), each with a test that failed before the fix.
+A fourth independent review (round 4, the same brief) scored the release above 7.5 of 10 and raised the following; H1 and H2 were fixed after it in build `d5fa2e5f` (Squads proposal 11), each with a test that failed before the fix.
 
 | # | Severity | Finding | Status | Test |
 | --- | --- | --- | --- | --- |
