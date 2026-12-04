@@ -126,10 +126,14 @@ export function reviewedTerms(review: ReviewBodies, identifier: string, asset: s
   const matches = items.filter((it) => {
     if (!it || typeof it !== "object" || typeof it.asset_class !== "string" || !Array.isArray(it.keywords)) return false;
     const cls = it.asset_class;
-    const slugs = [typeof it.slug === "string" ? it.slug : ""];
-    if ((cls === "crypto" || cls === "equity") && typeof it.ticker === "string") slugs.push(it.ticker.replace(/^\$/, "").trim().toLowerCase());
-    if ((cls === "crypto" || cls === "equity") && ticker) slugs.push(ticker.toLowerCase());
-    return slugs.some((s) => s && identifierFor(cls, s) === base);
+    if (typeof it.slug === "string" && it.slug && identifierFor(cls, it.slug) === base) return true;
+    // A crypto or equity item also names the trend by its own ticker: as the identifier's slug, or as
+    // the listing's asset (same class). Only the item's ticker counts: a review of several coins names
+    // each coin once, so every other item must miss.
+    if ((cls !== "crypto" && cls !== "equity") || typeof it.ticker !== "string") return false;
+    const own = it.ticker.replace(/^\$/, "").trim();
+    if (!own) return false;
+    return identifierFor(cls, own.toLowerCase()) === base || (ticker !== null && assetClassName(base) === cls && own.toUpperCase() === ticker);
   });
   if (matches.length !== 1) return null;
   const it = matches[0]!;

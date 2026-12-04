@@ -21,7 +21,7 @@ import {
   unitsToPoints, type Method
 } from "@tredio/sdk";
 import { refusedItemsOf } from "../src/oracle";
-import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "../src/verify";
+import { INDEX_TOLERANCE_POINTS, LUNARCRUSH_REFUSED_RETRY_MS, LUNARCRUSH_RETRY_MS, MAX_UNVERIFIED_SHARE, retryAfterMs, Verifier, verifyProposal } from "../src/verify";
 
 /** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
 const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
@@ -172,6 +172,23 @@ describe("query terms are bound to the trend's listing", () => {
     }
   });
 
+  test("a review of several coins binds each coin to its own item, by slug, ticker or the listing's asset (2026-12-04: every coin in a batch matched every other)", () => {
+    const ETH = { index: 2, asset_class: "crypto", slug: "eth", keywords: ["$ETH", "Ethereum", "Ether"], wikipedia_article: "Ethereum", ticker: "ETH" };
+    const ALGO = { index: 3, asset_class: "crypto", slug: "algo", keywords: ["$ALGO", "Algorand"], wikipedia_article: "Algorand", ticker: "ALGO" };
+    const NVDA = { index: 4, asset_class: "equity", slug: "nvidia", keywords: ["$NVDA", "Nvidia"], wikipedia_article: "Nvidia", ticker: "NVDA" };
+    const r = review(anthropic([QI, ALGO, ETH, DUNE, NVDA]));
+    expect(boundTerms(record("crypto:eth", r, "ETH"), r)).toMatchObject({ basis: "review", keywords: ["$ETH", "Ethereum", "Ether"], article: "Ethereum" });
+    expect(boundTerms(record("crypto:algo", r, "ALGO"), r)).toMatchObject({ basis: "review", keywords: ["$ALGO", "Algorand"], article: "Algorand" });
+    expect(reviewedTerms(r, "crypto:qi", "QI")).toEqual({ keywords: ["$QI", "Quantum Inu"], article: null });
+    // An equity item named by its ticker, though its slug is the company's name.
+    expect(reviewedTerms(r, "equity:nvda", null)).toEqual({ keywords: ["$NVDA", "Nvidia"], article: "Nvidia" });
+    // A listing whose slug is a name finds its item by the asset it records, in the same class only.
+    expect(reviewedTerms(r, "crypto:ethereum", "ETH")).toEqual({ keywords: ["$ETH", "Ethereum", "Ether"], article: "Ethereum" });
+    expect(reviewedTerms(r, "equity:ethereum", "ETH")).toBeNull();
+    // A coin the review does not name binds nothing.
+    expect(reviewedTerms(r, "crypto:doge", "DOGE")).toBeNull();
+  });
+
   test("a review that does not hash to the chain's values, or cannot be read, binds nothing and leaves the readings unverified", () => {
     const r = review(anthropic([DUNE]));
     const onChain = record("topic:dune-part-three", r);
@@ -306,6 +323,30 @@ describe("a signer counts the readings again", () => {
     // A topic other than the one the listing binds is refused before anything is asked.
     const other = gtaReadings(400, 30_000, { lunarcrush: lc(20_656, "gta 6") });
     expect((await v.check(item(other), METHOD, soon(), NOW)).reason).toBe("lunarcrush reading: its terms are not the ones the trend's listing binds");
+  });
+
+  test("LunarCrush: a count that failed is not asked again for hours (a refusal) or minutes (an outage), so one reading cannot drain the shared calls", async () => {
+    const readings = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") });
+    let clock = Date.now();
+    const lunarCalls = (calls: string[]) => calls.filter((u) => u.includes("lunarcrush")).length;
+    // Answered for another topic: refused for that window, asked again only after six hours.
+    const a = apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { alias: "$gta" });
+    const aliased = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock });
+    await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
+    expect(lunarCalls(a.calls)).toBe(1);
+    for (const step of [2 * 60_000, 30 * 60_000, 5 * 3_600_000]) {
+      clock += step;
+      await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
+    }
+    expect(lunarCalls(a.calls)).toBe(1);
+    clock += LUNARCRUSH_REFUSED_RETRY_MS;
+    await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
+    expect(lunarCalls(a.calls)).toBe(2);
+    // An outage (a 429 rest): fifteen minutes, where a free source is asked again in two.
+    expect(retryAfterMs("lunarcrush", "lunarcrush: rate limited")).toBe(LUNARCRUSH_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", 'lunarcrush: asked for "x", answered for "$x"')).toBe(LUNARCRUSH_REFUSED_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", "lunarcrush: 23 of 24 hourly buckets")).toBe(LUNARCRUSH_REFUSED_RETRY_MS);
+    expect(retryAfterMs("bluesky", "bluesky: rate limited")).toBe(120_000);
   });
 
   test("LunarCrush: a signer counts through its keys, the one with the most calls left first, and sets aside a key whose plan does not cover the endpoint", async () => {
