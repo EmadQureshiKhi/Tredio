@@ -50,3 +50,6 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 - An external audit of the `tredio` program.
 - The signer hosts and the enclave signer running on devnet for a week, with `pnpm audit:index` and `pnpm verify:enclave` clean.
 - A rehearsal of the whole release on devnet from a fresh deployer, following these steps.
+- Every program account layout change ships with an instruction that reads the old layout, so no balance is stranded (on devnet, five trading accounts of the first layout hold 1,285.59 test USDC the current program cannot read; SECURITY.md E4).
+- Index method changes switch at one report, with perp opens and new series paused across the switch (`pause::PERPS`, `pause::SERIES`), never a blend whose direction can be computed ahead.
+- A limit on how far a trend's index may move per hour, on top of the clamp per report.

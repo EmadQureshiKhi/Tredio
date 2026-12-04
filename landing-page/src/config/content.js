@@ -149,7 +149,7 @@ export const NUMBERS = [
     alt: "An illustrated lavender cat in a hoodie being patted on the head beside a glowing phone in a cheering stadium",
   },
   {
-    number: "12",
+    number: "15",
     heading: "Theorems about the money",
     content: "A Lean model proves the money rules: complete sets stay fully backed, fills and settlements conserve USDC, and payouts stay bounded.",
     image: "/assets/img/topics-wave.jpg",

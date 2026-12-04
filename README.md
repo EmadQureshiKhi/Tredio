@@ -112,7 +112,7 @@ Any Blink client can open the same action (`solana-action:https://api.tredio.bid
 | --- | --- | --- |
 | The account's owner (wallet or passkey) | Everything on the account: withdraw, grant and revoke sessions, change its settings. | Act for any other account. |
 | A session key | The actions it was granted (sets, orders, perps, coins, claims), until its end, within its daily USDC cap. | Withdraw, grant itself more, or act after it ends or is revoked. |
-| Oracle signers | Together, at the threshold, record reports and listings. | Record anything with fewer signatures than the threshold, or move an index further than the clamp allows. |
+| Oracle signers | Together, at the threshold, record reports and listings. | Record anything with fewer signatures than the threshold, or move an index more than the clamp (20% of the last value) in one report. The clamp limits each report, so a threshold acting together could chain reports to any value within minutes; the public audit names the signers of every one. |
 | The keeper, or anyone | Crank settled work: settle, fill perp requests at the next report, liquidate, cancel expired orders, close empty accounts. | Choose a price: fills use the report the program already holds. |
 | The sponsor | Pay fees and rent for allowlisted Tredio instructions. | Sign for an account, or pay for admin, oracle or keeper instructions. |
 | The upgrade authority: a Squads multisig, 2 of 3 | Deploy a new build, once two members approve its proposal. | Upgrade with one key: on devnet the deployer alone and a single approval were both refused. |

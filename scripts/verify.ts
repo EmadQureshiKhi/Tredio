@@ -194,8 +194,15 @@ const parts = {
 };
 const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
 const vault = BigInt((await rpc.getTokenAccountBalance(D.accounts.vault).send()).value.amount);
-if (older.length) info("Accounts of an older layout (not counted below)", older.join(", "));
-check("The vault holds at least everything the program owes", vault >= owed, `vault ${usdc(vault)} USDC, owed ${usdc(owed)}${vault > owed ? `, ${usdc(vault - owed)} more than owed` : ""}`);
+// Trading accounts of the first layout (209 bytes, opened in the first devnet trials) keep their USDC at byte 115; the current
+// program cannot read them, so what they hold stays in the vault beyond what it owes.
+const FIRST_LAYOUT_SIZE = 209n;
+const FIRST_LAYOUT_USDC_OFFSET = 115;
+const first = await rpc.getProgramAccounts(D.programs.tredio, { encoding: "base64", dataSlice: { offset: FIRST_LAYOUT_USDC_OFFSET, length: 8 }, filters: [{ dataSize: FIRST_LAYOUT_SIZE }, { memcmp: { offset: 0n, bytes: getBase58Decoder().decode(tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array) as never, encoding: "base58" } }] }).send();
+const firstHeld = first.reduce((a, x) => a + Buffer.from(x.account.data[0], "base64").readBigUInt64LE(0), 0n);
+if (older.length) info("Accounts of an older layout (not counted below)", older.join(", ") + (first.length ? `; ${first.length} trading accounts of the first layout hold ${usdc(firstHeld)} USDC the current program cannot read` : ""));
+const beyond = vault - owed - firstHeld;
+check("The vault holds at least everything the program owes", vault >= owed, `vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
 info("What is owed", Object.entries(parts).filter(([, v]) => v > 0n).map(([k, v]) => `${k} ${usdc(v)}`).join(", "));
 
 console.log("\nSeries");

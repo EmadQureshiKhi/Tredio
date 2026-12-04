@@ -91,6 +91,7 @@ The registry also clamps each update to `max_move_bps` of the last value (20% on
 A method change is phased in (`METHOD.transition`): until its start the index is the previous method's, after its end the new one's, and in between it moves on a straight line from one to the other, which every signer computes the same way.
 The move to LunarCrush (weights above, with LunarCrush new and Bluesky and GDELT lighter) runs for 24 hours from 2026-12-04 06:00 UTC.
 A trend only one of the two methods can measure takes that one's.
+A blend has a direction anyone can compute from the published readings while it runs, so a perp or a series could be traded on it; the next method change switches at one report instead, with perp opens and new series paused across it.
 
 ### LunarCrush readings
 

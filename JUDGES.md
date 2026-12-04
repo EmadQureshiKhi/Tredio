@@ -24,11 +24,11 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 - `pnpm verify --chain-only` reads devnet and checks the on-chain claims: the deployed programs and their build hashes, the config and roles, the signer set and threshold, the newest report's signatures, solvency, settled series, labels and sessions.
   It sends nothing and needs no key.
 - Reads go through Tredio's read-only RPC relay (`POST https://api.tredio.bid/v1/rpc`, [backend/src/api/rpc-relay.ts](backend/src/api/rpc-relay.ts)), which forwards a short list of read methods through the API's own RPC keys, with Solana's public endpoint for anything it declines and whenever it is down; each check prints one line saying so.
-  The relay only carries bytes: every signature, build hash and signer set is checked on your machine against this repository, so a relay could at most leave out or hold back state (a recent transaction, a newer balance), never fake a signature or a hash.
+  Signatures and hashes are checked on your machine, but the account data they are checked against (the deployed program's bytes, the signer set, the multisig, balances) arrives unauthenticated from whichever RPC you read, so the checks are only as independent as that RPC: the relay is Tredio's own server, and `--direct` or your own RPC makes them independent of Tredio.
   Add `--direct` (`pnpm judge --direct`, `pnpm verify --direct`, `pnpm audit:index --direct`, `pnpm claims --direct`, `pnpm verify:enclave --direct`) to read only Solana's public endpoint, so nothing depends on a Tredio server; it is slower, roughly 3 to 4 minutes for `pnpm judge --quick` instead of about 30 seconds, because the public endpoint rate-limits each address.
   With `HELIUS_API_KEYS` or `SOLANA_RPC_URLS` set, the checks use those providers instead.
 - `pnpm verify` also runs every TypeScript test, the LiteSVM tests, the program unit tests and the Lean model (when `lake` is installed).
-  Database tests skip without `TEST_DATABASE_URL`, and the run says so.
+  Database tests skip without `TEST_DATABASE_URL`, and the run says so; point it at a throwaway Postgres to run them too (the API's session scopes, x402 and published-readings tests are among them).
 - `pnpm audit:index --hours 24` checks every report and listing of the window from chain data alone, each against the signer set in force when it landed.
 - `pnpm verify:enclave` asks the enclave signer for a fresh attestation and checks it against Google's public keys; the image it names is public to pull.
 - `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm security` need nothing else; `pnpm build:programs` then `pnpm test:programs` runs the program tests.
