@@ -179,28 +179,42 @@ async function current<T>(name: string, disc: Uint8Array, decoder: Parameters<ty
   if (all.length > now.length) older.push(`${all.length - now.length} ${name}`);
   return now;
 }
-const accounts = await current("trading accounts", tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array, tredio.getTradingAccountDecoder(), tredio.getTradingAccountSize());
-const series = await current("series", tredio.SERIES_DISCRIMINATOR as Uint8Array, tredio.getSeriesDecoder(), tredio.getSeriesSize());
-const markets = await current("markets", tredio.MARKET_DISCRIMINATOR as Uint8Array, tredio.getMarketDecoder(), tredio.getMarketSize());
-const perps = await current("perp positions", tredio.PERP_POSITION_DISCRIMINATOR as Uint8Array, tredio.getPerpPositionDecoder(), tredio.getPerpPositionSize());
-const earners = await current("earners", tredio.EARNER_DISCRIMINATOR as Uint8Array, tredio.getEarnerDecoder(), tredio.getEarnerSize());
-const curves = await current("curves", tredio.CURVE_DISCRIMINATOR as Uint8Array, tredio.getCurveDecoder(), tredio.getCurveSize());
-const pool = (await tredio.fetchPool(rpc, D.accounts.pool)).data;
+// The accounts are read one after another while people trade, so a trade landing between two reads can
+// move money from one part to another; a shortfall is read again once before it counts.
+async function measureMoney() {
+  older.length = 0;
+  const accounts = await current("trading accounts", tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array, tredio.getTradingAccountDecoder(), tredio.getTradingAccountSize());
+  const series = await current("series", tredio.SERIES_DISCRIMINATOR as Uint8Array, tredio.getSeriesDecoder(), tredio.getSeriesSize());
+  const markets = await current("markets", tredio.MARKET_DISCRIMINATOR as Uint8Array, tredio.getMarketDecoder(), tredio.getMarketSize());
+  const perps = await current("perp positions", tredio.PERP_POSITION_DISCRIMINATOR as Uint8Array, tredio.getPerpPositionDecoder(), tredio.getPerpPositionSize());
+  const earners = await current("earners", tredio.EARNER_DISCRIMINATOR as Uint8Array, tredio.getEarnerDecoder(), tredio.getEarnerSize());
+  const curves = await current("curves", tredio.CURVE_DISCRIMINATOR as Uint8Array, tredio.getCurveDecoder(), tredio.getCurveSize());
+  const pool = (await tredio.fetchPool(rpc, D.accounts.pool)).data;
+  const parts = {
+    accounts: sum(accounts, (a) => a.data.usdc),
+    seriesBacking: sum(series, (s) => s.data.backing),
+    seats: sum(markets, (m) => sum(m.data.seats, (x) => x.usdc)),
+    restingBids: sum(markets, (m) => sum([0, 2], (b) => sum(m.data.books[b]!.slice(0, m.data.len[b]!), (o) => (o.size / 1000n) * BigInt(o.tick)))),
+    marketFees: sum(markets, (m) => m.data.fees),
+    protocolFees: (await tredio.fetchConfig(rpc, D.accounts.config)).data.fees,
+    perpPool: pool.cash + pool.totalMargin,
+    pendingPerps: sum(perps.filter((p) => p.data.state === 0), (p) => p.data.margin),
+    curation: sum(earners, (e) => e.data.claimable),
+    coins: sum(curves, (c) => BigInt(c.data.math.reserve + c.data.math.floorReserve + c.data.math.graduationLiquidity + c.data.poolQuote)),
+  };
+  const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
+  const vault = BigInt((await rpc.getTokenAccountBalance(D.accounts.vault).send()).value.amount);
+  return { accounts, series, markets, perps, parts, owed, vault };
+}
 const sum = <T>(xs: T[], f: (x: T) => bigint) => xs.reduce((a, x) => a + f(x), 0n);
-const parts = {
-  accounts: sum(accounts, (a) => a.data.usdc),
-  seriesBacking: sum(series, (s) => s.data.backing),
-  seats: sum(markets, (m) => sum(m.data.seats, (x) => x.usdc)),
-  restingBids: sum(markets, (m) => sum([0, 2], (b) => sum(m.data.books[b]!.slice(0, m.data.len[b]!), (o) => (o.size / 1000n) * BigInt(o.tick)))),
-  marketFees: sum(markets, (m) => m.data.fees),
-  protocolFees: config.fees,
-  perpPool: pool.cash + pool.totalMargin,
-  pendingPerps: sum(perps.filter((p) => p.data.state === 0), (p) => p.data.margin),
-  curation: sum(earners, (e) => e.data.claimable),
-  coins: sum(curves, (c) => BigInt(c.data.math.reserve + c.data.math.floorReserve + c.data.math.graduationLiquidity + c.data.poolQuote)),
-};
-const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
-const vault = BigInt((await rpc.getTokenAccountBalance(D.accounts.vault).send()).value.amount);
+let money = await measureMoney();
+let reread = false;
+if (money.vault < money.owed) {
+  await new Promise((r) => setTimeout(r, 10_000));
+  money = await measureMoney();
+  reread = true;
+}
+const { accounts, series, markets, perps, parts, owed, vault } = money;
 // Trading accounts of the first layout (209 bytes, opened in the first devnet trials) keep their USDC at byte 115; the current
 // program cannot read them, so what they hold stays in the vault beyond what it owes.
 const FIRST_LAYOUT_SIZE = 209n;
@@ -209,7 +223,7 @@ const first = await rpc.getProgramAccounts(D.programs.tredio, { encoding: "base6
 const firstHeld = first.reduce((a, x) => a + Buffer.from(x.account.data[0], "base64").readBigUInt64LE(0), 0n);
 if (older.length) info("Accounts of an older layout (not counted below)", older.join(", ") + (first.length ? `; ${first.length} trading accounts of the first layout hold ${usdc(firstHeld)} USDC the current program cannot read` : ""));
 const beyond = vault - owed - firstHeld;
-check("The vault holds at least everything the program owes", vault >= owed, `vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
+check("The vault holds at least everything the program owes", vault >= owed, `${reread ? "read twice (a trade landed between reads): " : ""}vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
 info("What is owed", Object.entries(parts).filter(([, v]) => v > 0n).map(([k, v]) => `${k} ${usdc(v)}`).join(", "));
 
 console.log("\nSeries");
