@@ -207,6 +207,8 @@ export interface LunarcrushStatus {
   lastError: string | null;
   lastStatus: number | null;
   lastOkAt: number | null;
+  /** Each key by its last four characters, never the key. */
+  keys?: Array<{ key: string; remaining: number | null; resetAt: number | null; out: { reason: string; until: number } | null; ok: number; lastError: string | null }>;
   locked: Array<{ topic: string; until: number }>;
   noData: Array<{ topic: string; until: number; reason: string }>;
 }

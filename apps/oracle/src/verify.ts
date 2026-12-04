@@ -148,11 +148,13 @@ export interface VerifierOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /**
-   * A LunarCrush API key of the account the collector uses (an account's keys share its daily
-   * allowance); without one LunarCrush readings stay unverified.
+   * LunarCrush API keys (the collector's); each count goes through the one with the most calls left.
+   * Without any, LunarCrush readings stay unverified.
    */
+  lunarcrushKeys?: readonly string[];
+  /** One more key, as a single setting. */
   lunarcrushKey?: string;
-  /** This signer stops counting LunarCrush readings once the account has this many calls left today, leaving them to the collector. */
+  /** This signer stops counting LunarCrush readings once its keys have this many calls left together, leaving them to the collector. */
   lunarcrushMinRemaining?: number;
   lunarcrushApi?: string;
   /** Where the AI reviews a listing recorded can be read (the backend's GET /v1/reviews/<hash>), or null. */
@@ -209,12 +211,10 @@ export class Verifier {
   private readonly cache = new Map<string, Cached>();
   private readonly pending = new Map<string, Promise<Outcome>>();
   private readonly reviews = new Map<string, { value: ReviewBodies | "unavailable"; until: number }>();
-  private readonly lunarcrushKey: string | null;
-  /** Unix ms until which LunarCrush is not asked: a refused key, or the day's allowance down to the reserve. */
+  private readonly lunarcrushKeys: Array<{ key: string; remaining: number | null; resetAt: number | null; outUntil: number; outReason: string }>;
+  /** Unix ms until which LunarCrush is not asked: the keys' calls down to what this signer leaves the collector. */
   private lunarcrushPausedUntil = 0;
   private lunarcrushPause = "";
-  /** The account's calls left today, from LunarCrush's last answer (null before the first). */
-  lunarcrushRemaining: number | null = null;
   /** Counts by outcome, for /health. */
   readonly stats = { counted: 0, cached: 0, unavailable: 0, refusals: 0, reviews: 0 };
 
@@ -233,11 +233,18 @@ export class Verifier {
       gdelt: new Lane("gdelt", gap("gdelt", () => 6_000 + Math.random() * 4_000), 120_000, this.clock, this.sleep, 50),
       lunarcrush: new Lane("lunarcrush", gap("lunarcrush", () => 1_500), 60_000, this.clock, this.sleep, 100),
     };
-    this.lunarcrushKey = o.lunarcrushKey?.trim() || null;
+    const keys = [...new Set([...(o.lunarcrushKeys ?? []), ...(o.lunarcrushKey ? [o.lunarcrushKey] : [])].map((k) => k.trim()).filter(Boolean))];
+    this.lunarcrushKeys = keys.map((key) => ({ key, remaining: null, resetAt: null, outUntil: 0, outReason: "" }));
   }
 
   get hasLunarcrush(): boolean {
-    return this.lunarcrushKey !== null;
+    return this.lunarcrushKeys.length > 0;
+  }
+
+  /** The calls this signer's LunarCrush keys have left together, from their last answers (null before any). */
+  get lunarcrushRemaining(): number | null {
+    const known = this.lunarcrushKeys.filter((k) => k.remaining !== null && k.outUntil <= this.clock());
+    return known.length > 0 ? known.reduce((a, k) => a + k.remaining!, 0) : null;
   }
 
   private async get(lane: Lane, url: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string; headers: Headers }> {
@@ -342,38 +349,62 @@ export class Verifier {
   }
 
   /**
-   * LunarCrush through the account's key. Every LunarCrush answer says how many calls the account has
-   * left today; at LUNARCRUSH_SIGNER_MIN_REMAINING or fewer this signer stops counting until the
-   * day resets, so the collector can still take readings (the signer leaves them unverified meanwhile).
-   * A key LunarCrush refuses (401, 403) sits out an hour; a topic the plan does not cover (402) is
-   * left unverified.
+   * LunarCrush through the keys, each count through the usable one with the most calls left. Every
+   * answer says how many calls its key has left; once the keys have LUNARCRUSH_SIGNER_MIN_REMAINING or
+   * fewer together, this signer stops counting until the earliest reset, so the collector can still
+   * take readings (the signer leaves them unverified meanwhile). A key LunarCrush refuses (401, 403)
+   * sits out an hour. A 402 passes the count to the next key; a key refused what another answered sits
+   * out a day (its plan is the limit), and a topic every key is refused stays unverified.
    */
   private async countLunarcrush(ref: ReadingRef): Promise<number> {
-    if (!this.lunarcrushKey) throw new Error("lunarcrush: this signer has no key");
+    if (!this.hasLunarcrush) throw new Error("lunarcrush: this signer has no key");
     if (!ref.topic) throw new Error("lunarcrush: no topic");
     if (this.clock() < this.lunarcrushPausedUntil) throw new Error(this.lunarcrushPause);
-    const res = await this.get(this.lanes.lunarcrush, lunarcrushSeriesUrl(ref.topic, ref.from, ref.to, this.o.lunarcrushApi ?? LUNARCRUSH_API), { authorization: `Bearer ${this.lunarcrushKey}` });
-    const remaining = Number(res.headers.get("x-rate-limit-day-remaining"));
-    const reset = Number(res.headers.get("x-rate-limit-day-reset"));
-    if (res.headers.has("x-rate-limit-day-remaining") && Number.isFinite(remaining)) {
-      this.lunarcrushRemaining = remaining;
-      if (remaining <= (this.o.lunarcrushMinRemaining ?? LUNARCRUSH_SIGNER_MIN_REMAINING)) {
-        this.lunarcrushPausedUntil = Number.isFinite(reset) && reset * 1000 > this.clock() ? reset * 1000 : this.clock() + 3_600_000;
-        this.lunarcrushPause = "lunarcrush: the day's calls are kept for the collector";
+    const tried = new Set<(typeof this.lunarcrushKeys)[number]>();
+    const refusedPlan: Array<(typeof this.lunarcrushKeys)[number]> = [];
+    for (;;) {
+      const now = this.clock();
+      const usable = this.lunarcrushKeys.filter((k) => k.outUntil <= now && !tried.has(k));
+      if (usable.length === 0) throw new Error(refusedPlan.length > 0 ? "lunarcrush: the topic needs a paid plan" : "lunarcrush: every key is out");
+      const k = usable.reduce((best, x) => ((x.remaining ?? Number.POSITIVE_INFINITY) > (best.remaining ?? Number.POSITIVE_INFINITY) ? x : best));
+      tried.add(k);
+      const res = await this.get(this.lanes.lunarcrush, lunarcrushSeriesUrl(ref.topic, ref.from, ref.to, this.o.lunarcrushApi ?? LUNARCRUSH_API), { authorization: `Bearer ${k.key}` });
+      const remaining = Number(res.headers.get("x-rate-limit-day-remaining"));
+      const reset = Number(res.headers.get("x-rate-limit-day-reset"));
+      if (res.headers.has("x-rate-limit-day-remaining") && Number.isFinite(remaining)) k.remaining = remaining;
+      if (Number.isFinite(reset) && reset > 0) k.resetAt = reset * 1000;
+      if (res.status === 401 || res.status === 403) {
+        k.outUntil = this.clock() + 3_600_000;
+        k.outReason = `key refused (HTTP ${res.status})`;
+        continue;
+      }
+      if (res.status === 402) {
+        refusedPlan.push(k);
+        continue;
+      }
+      for (const r of refusedPlan) {
+        r.outUntil = this.clock() + 86_400_000;
+        r.outReason = "its plan does not cover this endpoint (402)";
+      }
+      this.pauseWhenLow();
+      try {
+        return parseLunarcrushSeries(this.json(res, "lunarcrush"), ref.topic, ref.from, ref.to);
+      } catch (e) {
+        if (e instanceof LunarcrushNoReading) throw new Error(e.message);
+        throw e;
       }
     }
-    if (res.status === 401 || res.status === 403) {
-      this.lunarcrushPausedUntil = this.clock() + 3_600_000;
-      this.lunarcrushPause = `lunarcrush: key refused (HTTP ${res.status})`;
-      throw new Error(this.lunarcrushPause);
-    }
-    if (res.status === 402) throw new Error("lunarcrush: the topic needs a paid plan");
-    try {
-      return parseLunarcrushSeries(this.json(res, "lunarcrush"), ref.topic, ref.from, ref.to);
-    } catch (e) {
-      if (e instanceof LunarcrushNoReading) throw new Error(e.message);
-      throw e;
-    }
+  }
+
+  /** Stops counting LunarCrush while the usable keys, every one of them read, have the collector's share or less left together. */
+  private pauseWhenLow(): void {
+    const now = this.clock();
+    const usable = this.lunarcrushKeys.filter((k) => k.outUntil <= now);
+    if (usable.length === 0 || usable.some((k) => k.remaining === null)) return;
+    if (usable.reduce((a, k) => a + k.remaining!, 0) > (this.o.lunarcrushMinRemaining ?? LUNARCRUSH_SIGNER_MIN_REMAINING)) return;
+    const resets = usable.map((k) => k.resetAt).filter((r): r is number => r !== null && r > now);
+    this.lunarcrushPausedUntil = resets.length > 0 ? Math.min(...resets) : now + 3_600_000;
+    this.lunarcrushPause = "lunarcrush: the keys' remaining calls are kept for the collector";
   }
 
   /**

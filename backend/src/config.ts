@@ -69,11 +69,13 @@ const schema = z.object({
   ADMIN_WALLETS: addresses,
 
   /**
-   * LunarCrush (sources/lunarcrush.ts): one key of the account whose daily calls the collector, the
-   * radar and the signers share. LUNARCRUSH_RESERVE of the day's calls are left for the signers'
-   * own counts and the radar; the collector renews a live trend's reading every
-   * LUNARCRUSH_REFRESH_SEC and a candidate's every LUNARCRUSH_CANDIDATE_REFRESH_SEC.
+   * LunarCrush (sources/lunarcrush.ts): keys, comma-separated, each with its account's allowance of
+   * calls; every call goes through the key with the most left. LUNARCRUSH_RESERVE calls, over every
+   * key, are left for the signers' own counts and the radar; the collector renews a live trend's
+   * reading every LUNARCRUSH_REFRESH_SEC and a candidate's every LUNARCRUSH_CANDIDATE_REFRESH_SEC.
+   * LUNARCRUSH_API_KEY (one key) is read too.
    */
+  LUNARCRUSH_API_KEYS: z.string().default("").transform(list),
   LUNARCRUSH_API_KEY: optional(z.string().min(16)),
   LUNARCRUSH_API_BASE: z.string().url().default("https://lunarcrush.com/api4/public"),
   LUNARCRUSH_RESERVE: z.coerce.number().int().min(0).default(150),

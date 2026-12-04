@@ -59,9 +59,10 @@ void chain.trends().catch((e: Error) => log.warn({ err: e.message }, "registry w
 const sourceStats = new SourceStats(backendErrors);
 // One record of which proxy routes answer, shared by the keyless fallback and GDELT's lanes.
 const routeHealth = new RouteHealth();
-// LunarCrush: one key of one account; every call counts against that account's daily calls.
-const lunarcrush = cfg.LUNARCRUSH_API_KEY ? new Lunarcrush(cfg.LUNARCRUSH_API_KEY, sourceStats.track("lunarcrush", fetch), { base: cfg.LUNARCRUSH_API_BASE, reserve: cfg.LUNARCRUSH_RESERVE }) : null;
-if (!lunarcrush) log.warn({}, "no LUNARCRUSH_API_KEY: trends are measured without LunarCrush");
+// LunarCrush: every call goes through the key whose account has the most calls left.
+const lunarcrushKeys = [...new Set([...cfg.LUNARCRUSH_API_KEYS, ...(cfg.LUNARCRUSH_API_KEY ? [cfg.LUNARCRUSH_API_KEY] : [])])];
+const lunarcrush = lunarcrushKeys.length > 0 ? new Lunarcrush(lunarcrushKeys, sourceStats.track("lunarcrush", fetch), { base: cfg.LUNARCRUSH_API_BASE, reserve: cfg.LUNARCRUSH_RESERVE }) : null;
+if (!lunarcrush) log.warn({}, "no LUNARCRUSH_API_KEYS: trends are measured without LunarCrush");
 const nansenRing = cfg.NANSEN_API_KEYS.length > 0 ? new KeyRing(sql, "nansen", cfg.NANSEN_API_KEYS, { daily: cfg.NANSEN_DAILY_CREDITS_PER_KEY }) : null;
 const nansen = nansenRing ? new Nansen(nansenRing, cfg.NANSEN_API_BASE, cfg.NANSEN_CHAINS, sourceStats.track("nansen", fetch)) : null;
 // Keyless sources only; nothing keyed ever gets this fetch. Every route serves it, each source
@@ -233,7 +234,7 @@ const system = new SystemMonitor({
   errors: backendErrors,
   secrets: secretsOf({
     keys: [
-      cfg.LUNARCRUSH_API_KEY,
+      ...lunarcrushKeys,
       ...cfg.HELIUS_API_KEYS,
       ...cfg.NANSEN_API_KEYS,
       cfg.AI_API_KEY,

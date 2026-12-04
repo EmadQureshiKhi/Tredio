@@ -87,7 +87,8 @@ describe("LunarCrush", () => {
 
     const refused = make(fakeFetch([[/./, () => json({ error: "Unauthorized" }, 401)]]), now);
     await expect(refused.creators("gta 6", from, to)).rejects.toThrow("401");
-    expect(refused.status().resting).toMatchObject({ reason: "the key was refused (HTTP 401)", until: c.t + LUNARCRUSH_KEY_REST_MS });
+    expect(refused.status().resting?.reason).toContain("the key was refused (HTTP 401)");
+    expect(refused.status().resting?.until).toBe(c.t + LUNARCRUSH_KEY_REST_MS);
   });
 
   test("a topic answered under another name is no reading, never zero, and is not asked again for hours", async () => {
@@ -97,6 +98,71 @@ describe("LunarCrush", () => {
     await expect(lc.creators("jensen huang", from, to)).rejects.toBeInstanceOf(LunarcrushNoReading);
     expect(lc.skips("jensen huang")).toBe(true);
     expect(lc.status().noData[0]).toMatchObject({ topic: "jensen huang" });
+  });
+
+  test("several keys: each call goes through the key with the most calls left, and the reserve counts them all", async () => {
+    const { now } = clock();
+    const left: Record<string, number> = { ["a".repeat(40)]: 500, ["b".repeat(40)]: 900, ["c".repeat(40)]: 700 };
+    const used: string[] = [];
+    const f = fakeFetch([
+      [
+        /time-series/,
+        (_u, init) => {
+          const key = ((init?.headers as Record<string, string>).authorization ?? "").replace("Bearer ", "");
+          used.push(key[0]!);
+          left[key]! -= 1;
+          return json(series("gta 6", 1), 200, allowance(left[key]!));
+        },
+      ],
+    ]);
+    const lc = new Lunarcrush(Object.keys(left), f.impl, { reserve: 100, now, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, now) });
+    // Unread keys go first, to learn their allowance; then the one with the most left.
+    for (let i = 0; i < 5; i++) await lc.creators("gta 6", from, to);
+    expect(used).toEqual(["a", "b", "c", "b", "b"]);
+    expect(lc.status().remaining).toBe(499 + 897 + 699);
+    expect(lc.status().keys.map((k) => k.key)).toEqual(["...aaaa", "...bbbb", "...cccc"]);
+    expect(JSON.stringify(lc.status())).not.toContain("a".repeat(40));
+  });
+
+  test("several keys: a key whose plan does not cover the endpoint sits out a day, a topic every key is refused sits out, and a rate-limited key passes the call on", async () => {
+    const { now } = clock();
+    const free = "f".repeat(40);
+    const paid = "p".repeat(40);
+    const f = fakeFetch([
+      [
+        /time-series/,
+        (url, init) => {
+          const key = ((init?.headers as Record<string, string>).authorization ?? "").replace("Bearer ", "");
+          if (url.includes("bella%20ramsey") || key === free) return json({ error: "You must have an active Individual or higher subscription to use this endpoint." }, 402, allowance(99));
+          return json(series("gta 6", 1), 200, allowance(800));
+        },
+      ],
+    ]);
+    const lc = new Lunarcrush([free, paid], f.impl, { now, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, now) });
+    expect(await lc.creators("gta 6", from, to)).toBe(24);
+    // The free key was refused what the paid one answered: its plan is the limit, so it sits out.
+    expect(lc.status().keys[0]!.out?.reason).toContain("plan");
+    await lc.creators("gta 6", from, to);
+    expect(f.calls.filter((c) => ((c.init?.headers as Record<string, string>).authorization ?? "").endsWith(free))).toHaveLength(1);
+    // Every usable key refused this topic: the topic needs a paid plan.
+    await expect(lc.creators("bella ramsey", from, to)).rejects.toBeInstanceOf(LunarcrushLocked);
+    expect(lc.skips("bella ramsey")).toBe(true);
+
+    let limited = true;
+    const g = fakeFetch([
+      [
+        /time-series/,
+        (_u, init) => {
+          const key = ((init?.headers as Record<string, string>).authorization ?? "").replace("Bearer ", "");
+          if (key === free && limited) return new Response("Too Many Requests", { status: 429 });
+          return json(series("gta 6", 1), 200, allowance(key === free ? 900 : 100));
+        },
+      ],
+    ]);
+    const two = new Lunarcrush([free, paid], g.impl, { reserve: 0, now, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, now) });
+    expect(await two.creators("gta 6", from, to)).toBe(24);
+    expect(two.status().keys[0]!.out?.reason).toContain("429");
+    limited = false;
   });
 
   test("reads the trending list, keeping only well-formed topics", async () => {

@@ -7,9 +7,9 @@
 //
 // Counting again: REVIEWS_URL is where the AI reviews listings recorded are read (the backend's
 // public GET /v1/reviews/<hash>; a review is kept once its bodies hash to the chain's values).
-// LUNARCRUSH_API_KEY (optional, hosts only) lets this signer count LunarCrush readings too: a key of
-// the collector's account, which stops counting once LUNARCRUSH_MIN_REMAINING of the account's
-// daily calls are left; VERIFY_WAIT_MS bounds how long a proposal waits on the counts.
+// LUNARCRUSH_API_KEYS (optional, comma-separated; LUNARCRUSH_API_KEY for one) lets this signer count
+// LunarCrush readings too, each through the key with the most calls left, until the keys have
+// LUNARCRUSH_MIN_REMAINING calls left together; VERIFY_WAIT_MS bounds how long a proposal waits on the counts.
 //
 // Requests are authorized by the coordinator's signature over the exact body (COORDINATOR_KEY, its
 // public key): a signer then holds nothing that would open another host, so reading one host's settings
@@ -77,6 +77,7 @@ const wouldRefuse = { count: 0, last: null as string | null };
 // The backend that serves the reviews listings recorded (anyone's copy works: each is checked against the chain's hashes). #mainnet
 const reviewsUrl = env.REVIEWS_URL || (cluster === "devnet" ? "https://api.tredio.bid" : null);
 const verifier = new Verifier({
+  lunarcrushKeys: keysFrom(env.LUNARCRUSH_API_KEYS),
   lunarcrushKey: env.LUNARCRUSH_API_KEY?.trim() || undefined,
   lunarcrushMinRemaining: env.LUNARCRUSH_MIN_REMAINING ? Number(env.LUNARCRUSH_MIN_REMAINING) : undefined,
   reviewsUrl,

@@ -308,6 +308,33 @@ describe("a signer counts the readings again", () => {
     expect((await v.check(item(other), METHOD, soon(), NOW)).reason).toBe("lunarcrush reading: its terms are not the ones the trend's listing binds");
   });
 
+  test("LunarCrush: a signer counts through its keys, the one with the most calls left first, and sets aside a key whose plan does not cover the endpoint", async () => {
+    const calls: string[] = [];
+    const left: Record<string, number> = { free: 99, a: 300, b: 800 };
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes("lunarcrush")) return apis({ bluesky: 400, wikipedia: 30_000 }).impl(input, init);
+      const key = ((init?.headers as Record<string, string>).authorization ?? "").replace("Bearer ", "");
+      calls.push(key);
+      if (key === "free") return Response.json({ error: "You must have an active Individual or higher subscription to use this endpoint." }, { status: 402, headers: { "x-rate-limit-day-remaining": "99" } });
+      left[key]! -= 1;
+      const u = new URL(url);
+      const start = Number(u.searchParams.get("start"));
+      const data = Array.from({ length: 24 }, (_, h) => ({ time: start + h * 3_600, contributors_created: h === 0 ? 1_871 : 0 }));
+      return Response.json({ config: { topic: "grand theft auto vi" }, data }, { headers: { "x-rate-limit-day-remaining": String(left[key]), "x-rate-limit-day-reset": String(NOW + DAY) } });
+    }) as typeof fetch;
+    const v = new Verifier({ fetchImpl: impl, spacingMs: quick, lunarcrushKeys: ["free", "a", "b"] });
+    const first = await v.check(item(gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") })), METHOD, soon(), NOW);
+    expect(first.counted.lunarcrush).toBe(1_871);
+    // The free key was refused (402) and the next answered: it sits out; the counts go to the key with the most left.
+    expect(calls).toEqual(["free", "a"]);
+    const end = hourEnd - 3_600;
+    const other: Reading = { value: 1_871, windowSec: DAY, observedAt: end, ref: { topic: "grand theft auto vi", from: end - DAY, to: end } };
+    await v.check(item(gtaReadings(400, 30_000, { lunarcrush: other })), METHOD, soon(), NOW);
+    expect(calls.at(-1)).toBe("b");
+    expect(v.lunarcrushRemaining).toBe(299 + 799);
+  });
+
   test("LunarCrush: a signer stops counting when the account's day is nearly spent, leaving the rest to the collector", async () => {
     const a = apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { remaining: 40 });
     const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1" });

@@ -60,6 +60,26 @@ export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushR
           </>
         )}
       </div>
+      {s.keys && s.keys.length > 0 ? (
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="LunarCrush keys" data-testid="lunarcrush-keys">
+          {s.keys.map((k) => (
+            <li key={k.key} className="flex items-baseline justify-between gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-[13px]">
+              <span className="font-mono text-xs text-fg">{k.key}</span>
+              <span className="min-w-0 text-right text-muted [overflow-wrap:anywhere]">
+                {k.out ? (
+                  <span className="text-warn">
+                    {k.out.reason}, back <Age at={k.out.until} now={now} />
+                  </span>
+                ) : k.remaining !== null ? (
+                  <span className="tabular-nums">{formatNumber(k.remaining)} left</span>
+                ) : (
+                  "not used yet"
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {s.lastError ? (
         <div className="mt-2">
           <ErrorText current={current}>{s.lastError}</ErrorText>
