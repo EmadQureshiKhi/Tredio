@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
+import { p256 } from "@noble/curves/nist.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { getAddressDecoder, getAddressEncoder, getBase58Decoder } from "@solana/kit";
 import { approvalMessage, ownerApprovalDigest, ownerRequests, pdas, solvePuzzle, ticketMessage, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
 import { SignupPuzzle } from "../src/activation/puzzle";
@@ -231,6 +233,27 @@ describe("database-backed", () => {
     expect(await approvals.check(ACCOUNT, ownerRequests.follow(EXECUTOR.address, {}), signedBy(WALLET))).toMatchObject({ status: 403 });
     expect(await approvals.check(ACCOUNT, request, signedBy(WALLET))).toBeNull();
     expect(await approvals.check(ACCOUNT, request, signedBy(WALLET))).toMatchObject({ status: 403, body: { error: "this approval is no longer valid; try again" } });
+  });
+
+  test("a passkey owner's approval passes only under the program's passkey rules: user verified, from the app, for this digest", async () => {
+    const sk = p256.utils.randomSecretKey();
+    const passkey = Buffer.from(p256.getPublicKey(sk, true)).toString("hex");
+    const approvals = new OwnerApprovals(sql, async (a) => (a === ACCOUNT ? { wallet: null, passkey } : null), "devnet", "tredio.bid", () => NOW * 1000);
+    const request = ownerRequests.linkIdentity(STRANGER.address);
+    const challenge = (await approvals.issue(ACCOUNT, "link-identity"))!;
+    const digest = ownerApprovalDigest({ cluster: "devnet", account: ACCOUNT, request, nonce: challenge.nonce, expiresAt: challenge.expiresAt });
+    const assertion = (flags: number, origin = "https://app.tredio.bid") => {
+      const client = Buffer.from(`{"type":"webauthn.get","challenge":"${Buffer.from(digest).toString("base64url")}","origin":"${origin}","crossOrigin":false}`);
+      const auth = new Uint8Array([...sha256(new TextEncoder().encode("tredio.bid")), flags, 0, 0, 0, 7]);
+      const sig = p256.sign(sha256(new Uint8Array([...auth, ...sha256(Uint8Array.from(client))])), sk, { prehash: false });
+      return { kind: "passkey", nonce: challenge.nonce, authenticator_data: Buffer.from(auth).toString("base64url"), client_data_json: client.toString("base64url"), signature: Buffer.from(sig).toString("hex") };
+    };
+    // User present but not verified (a tap), and a page on another origin: the program refuses both, so the API does too.
+    expect(await approvals.check(ACCOUNT, request, assertion(0x01))).toMatchObject({ status: 403 });
+    expect(await approvals.check(ACCOUNT, request, assertion(0x05, "https://evil.example"))).toMatchObject({ status: 403 });
+    // Refusals spend nothing: the owner's verified approval from the app still passes, once.
+    expect(await approvals.check(ACCOUNT, request, assertion(0x05))).toBeNull();
+    expect(await approvals.check(ACCOUNT, request, assertion(0x05))).toMatchObject({ status: 403, body: { error: "this approval is no longer valid; try again" } });
   });
 
   test("signatures are spent in Postgres by their bytes, once, until their window passes", async () => {

@@ -4,6 +4,7 @@ import { findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstructionAs
 import { inlineSignatureInstruction, ownerChallenge as sdkOwnerChallenge, passkeyInstruction, ticketMessage, tredio } from "@tredio/sdk/browser";
 import { DEPLOYMENT } from "@/lib/config";
 import { base64Decode, concatBytes } from "@/lib/solana/encoding";
+import { COMMITMENT, rpc } from "@/lib/solana/rpc";
 import { FIRST_INSTRUCTION } from "@/lib/solana/tx";
 import type { Assertion } from "./webauthn";
 
@@ -53,9 +54,23 @@ async function withdrawAccounts(action: OwnerAction, destinationOwner: Address |
   return { destination: action.destination, tokenProgram: TOKEN_PROGRAM_ADDRESS };
 }
 
-/** The destination's USDC token account, created if missing (paid by `payer`). */
-async function destinationAta(action: OwnerAction, payer: TransactionSigner, destinationOwner: Address | null): Promise<Instruction[]> {
+/** Whether an account lives at `address` now (a read that fails counts as no, so the opening is kept). */
+async function exists(address: Address): Promise<boolean> {
+  try {
+    return (await rpc.getAccountInfo(address, { ...COMMITMENT, encoding: "base64", dataSlice: { offset: 0, length: 0 } }).send()).value !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The destination's USDC token account, opened by `payer` only when it is missing. The sponsor opens a
+ * given token account on its rent once for each account (apps/relayer/src/token-accounts.ts), so a withdrawal to
+ * one that exists leaves the opening out, and needs nothing from that once.
+ */
+export async function destinationAta(action: OwnerAction, payer: TransactionSigner, destinationOwner: Address | null, present: (a: Address) => Promise<boolean> = exists): Promise<Instruction[]> {
   if (action.__kind !== "Withdraw" || !destinationOwner) return [];
+  if (await present(await usdcAccountOf(destinationOwner))) return [];
   return [await getCreateAssociatedTokenIdempotentInstructionAsync({ payer, owner: destinationOwner, mint: DEPLOYMENT.accounts.usdcMint })];
 }
 

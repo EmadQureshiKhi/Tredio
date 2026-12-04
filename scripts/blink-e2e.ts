@@ -44,6 +44,7 @@ if (args.includes("--local")) {
     usdcMint: address(deployment.accounts.usdcMint),
     lookupTable: address(deployment.accounts.lookupTable),
     faucetDailyLimit: BigInt(deployment.params.faucetDailyLimit),
+    config: address(deployment.accounts.config),
   });
   const routes = blinkRoutes({ chain, cluster: "devnet", registry: address(deployment.accounts.registry), usdcMint: address(deployment.accounts.usdcMint), appUrl: "https://app.tredio.bid" });
   call = (path, init) => Promise.resolve(routes.request(path.replace(/^\/v1\/actions/, ""), init));
@@ -116,7 +117,7 @@ const long = action!.links!.actions.find((x) => x.label.startsWith("Long"));
 if (long) {
   const title = await trade(long.href.replace(/amount=\d+/, "amount=2"));
   if (!/^Long 2x (requested|open)$/.test(title)) fail(`expected a long, the card says "${title}"`);
-}
+} else console.log("skip  no Long button: perp opens are paused, or the trend has no perp market");
 
 // 5. A demo label, so the site tags the account as the team's test account.
 const admin = await loadKeypair(process.env.ADMIN_KEYPAIR ?? join(KEYS, "deployer.json"));

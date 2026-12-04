@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { approvalMessage, type Cluster, OWNER_ACTIONS, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerApprovalDigest, verifyPasskeyAssertion } from "@tredio/sdk";
+import { approvalMessage, type Cluster, OWNER_ACTIONS, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerApprovalDigest } from "@tredio/sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Sql } from "../db";
+import { verifyPasskeyAssertion } from "./passkey-assertion";
 import { type AccountReader, verifyMessageSignature } from "./solana-auth";
 import { rateLimit } from "./rate-limit";
 import { ChainUnavailableError, type SignedIn, type UserVars } from "./user-auth";
@@ -12,7 +13,9 @@ import { ChainUnavailableError, type SignedIn, type UserVars } from "./user-auth
  * keep acting after the session that asked for them is revoked, so a session token alone cannot
  * make them. The app asks for a nonce, the account's owner signs the action's digest with it (its
  * wallet signs a message, its passkey makes an assertion), and the action's route verifies that
- * against the owner the account names on chain, then spends the nonce.
+ * against the owner the account names on chain, then spends the nonce. A passkey's assertion is
+ * checked by the program's own rules (passkey-assertion.ts): user verified, a `webauthn.get` from the
+ * app's origin for exactly this digest, for the relying party the program names.
  */
 
 /** How long the app has between asking for a nonce and sending the approved request. */

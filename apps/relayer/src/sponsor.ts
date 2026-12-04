@@ -24,6 +24,7 @@ import {
 } from "@solana/kit";
 import { tredio } from "@tredio/sdk";
 import type { Allowed, AllowanceSource } from "./allowance";
+import type { TokenAccountClaim, TokenAccountLedger } from "./token-accounts";
 
 export const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111" as Address;
 export const ED25519 = "Ed25519SigVerify111111111111111111111111111" as Address;
@@ -110,6 +111,8 @@ export interface Checked {
   instructions: string[];
   /** The most the transaction's fees can cost: 5,000 lamports a signature (precompile signatures too) and the priority fee at its compute unit limit. */
   maxFee: number;
+  /** Token accounts it opens on the sponsor's rent, each the destination of a withdrawal beside it (see `TokenAccountLedger`). */
+  tokenAccounts: TokenAccountClaim[];
 }
 
 /**
@@ -171,6 +174,10 @@ export interface Policy {
 }
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+
+/** Why an opening is refused (the app reads a refusal ending "is not sponsored" as one its wallet may pay for itself). */
+const NO_LEDGER = "opening a token account on the sponsor's rent without its ledger";
+export const ALREADY_OPENED = "the sponsor already opened this USDC token account once for this account, so opening it again";
 
 /** Lamports a signature costs (the transaction's own and every precompile's). */
 export const LAMPORTS_PER_SIGNATURE = 5_000;
@@ -254,10 +261,10 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   const programs: Address[] = [];
   const names: string[] = [];
   const acts: Act[] = [];
-  /** Token accounts opened on the sponsor's rent, and the destinations of withdrawals in this transaction. */
-  const opened: Address[] = [];
-  const destinations: Address[] = [];
-  let tokenAccounts = 0;
+  /** Token accounts opened on the sponsor's rent (with the wallet each belongs to), and the destinations of withdrawals in this transaction (with the account each withdraws from). */
+  const opened: Array<{ tokenAccount: Address; owner: Address | undefined }> = [];
+  const destinations: Array<{ destination: Address; account: Address | undefined }> = [];
+  let openings = 0;
   let price = 0n;
   let units: number | null = null;
   let precompileSignatures = 0;
@@ -271,10 +278,10 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       // program. The mint must be named in full (a lookup table's entry is not read here).
       const mint = keys[ix.accountIndices?.[3] ?? keys.length];
       if (!policy.usdcMint || mint !== policy.usdcMint) throw new SponsorError("a token account is sponsored only for Tredio's USDC, its mint named in full");
-      if (++tokenAccounts > 1) throw new SponsorError("a sponsored transaction opens at most one token account");
+      if (++openings > 1) throw new SponsorError("a sponsored transaction opens at most one token account");
       const opens = keys[ix.accountIndices?.[1] ?? keys.length];
       if (!opens) throw new SponsorError("a sponsored token account must be named in full");
-      opened.push(opens);
+      opened.push({ tokenAccount: opens, owner: keys[ix.accountIndices?.[2] ?? keys.length] });
     }
     if (program === COMPUTE_BUDGET) {
       const d = ix.data ?? new Uint8Array();
@@ -315,7 +322,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       else if (name === "closePosition" && at("position")) acts.push({ kind: "position", position: at("position")! });
       if (name === "ownerCall" || name === "ownerCallPasskey") {
         const action = ownerAction(name, ix.data!);
-        if (action?.__kind === "Withdraw") destinations.push(action.destination);
+        if (action?.__kind === "Withdraw") destinations.push({ destination: action.destination, account });
       }
     } else names.push(program);
     programs.push(program);
@@ -329,7 +336,13 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   }
   // A token account is opened on the sponsor's rent only as the destination a withdrawal in the same
   // transaction names (the owner signed that destination), never beside any other owner request.
-  for (const a of opened) if (!destinations.includes(a)) throw new SponsorError("a token account is opened on the sponsor's rent only as the destination of a withdrawal in the same transaction");
+  const tokenAccounts: TokenAccountClaim[] = [];
+  for (const o of opened) {
+    const w = destinations.find((d) => d.destination === o.tokenAccount);
+    if (!w) throw new SponsorError("a token account is opened on the sponsor's rent only as the destination of a withdrawal in the same transaction");
+    if (!o.owner || !w.account) throw new SponsorError("a sponsored token account's owner and the account withdrawing to it must be named in full");
+    tokenAccounts.push({ tokenAccount: o.tokenAccount, owner: o.owner, account: w.account });
+  }
   const limit = Math.min(units ?? DEFAULT_UNITS_PER_INSTRUCTION * msg.instructions.length, MAX_UNITS);
   const maxFee = LAMPORTS_PER_SIGNATURE * (msg.header.numSignerAccounts + precompileSignatures) + priorityFee(price, limit);
   // Every signer but the sponsor must have signed already, and correctly.
@@ -345,7 +358,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
     others.push(s);
   }
   if (!first) throw new SponsorError("a sponsored transaction needs a signer besides the sponsor");
-  return { tx, signer: first, signers: others, acts, programs, instructions: names, maxFee };
+  return { tx, signer: first, signers: others, acts, programs, instructions: names, maxFee, tokenAccounts };
 }
 
 /** An owner request's action, or null when its data does not decode. */
@@ -399,6 +412,11 @@ export interface SponsorDeps {
   rereadMs?: number;
   /** Requests handled at once before more are answered 429 (default `MAX_IN_FLIGHT`). */
   maxInFlight?: number;
+  /**
+   * Where token accounts opened on the sponsor's rent are claimed, once each, ever (token-accounts.ts).
+   * Without one, the sponsor opens none: such a transaction is refused and the app's wallet pays.
+   */
+  tokenAccounts?: TokenAccountLedger;
   now?: () => number;
   log?: (fields: Record<string, unknown>, msg: string) => void;
 }
@@ -439,6 +457,7 @@ export class Sponsor {
     let hold: Hold | null = null;
     try {
       const c = await check(wireBase64, this.d.sponsor.address, this.d.policy, this.d.limits);
+      if (c.tokenAccounts.length > 0 && !this.d.tokenAccounts) throw new SponsorError(`${NO_LEDGER} is not sponsored`);
       const own = await this.limitsForTransaction(c);
       // No await from the limit checks to the hold: what requests in flight hold counts in every check,
       // so requests sent together cannot all pass the same one. The hold comes after the signatures are
@@ -465,6 +484,21 @@ export class Sponsor {
       // The fee is charged on top of what the simulation shows moving.
       const lamports = Math.max(0, Number(before - BigInt(after))) + LAMPORTS_PER_SIGNATURE * Object.keys(signed.signatures).length;
       hold.resize(lamports);
+      // A token account it opens is claimed now, once the simulation showed the transaction works (a
+      // failing or forged one claims nothing), and before it goes out: a claim that exists already means
+      // the sponsor opened that token account once for this trading account, and its owner may have
+      // closed it since to keep the rent.
+      for (const t of c.tokenAccounts) {
+        let first: boolean;
+        try {
+          first = await this.d.tokenAccounts!.claim(t);
+        } catch (e) {
+          // Unknown is refused as unavailable, so the app's wallet pays instead of the sponsor paying twice.
+          this.d.log?.({ tokenAccount: t.tokenAccount, error: redact(String((e as Error)?.message ?? e)).slice(0, 200) }, "token account ledger did not answer");
+          throw new SponsorError("the sponsor cannot open token accounts right now; try again in a little while", 503);
+        }
+        if (!first) throw new SponsorError(`${ALREADY_OPENED} is not sponsored`);
+      }
       const signature = await this.d.rpc.sendTransaction(wire, { encoding: "base64", skipPreflight: true, maxRetries: 3n }).send();
       hold.commit(lamports);
       this.sponsored++;

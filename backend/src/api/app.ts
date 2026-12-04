@@ -43,6 +43,7 @@ import { type Candidate, type CandidateStatus, type Reading, type Rotation, SOUR
 import { ADMIN_SESSION_SEC, adminAuth, bearer, issueSession, tokenExpiry, tokenHash } from "./admin-auth";
 import { byIp, rateLimit } from "./rate-limit";
 import { rpcRelayRoutes } from "./rpc-relay";
+import { SponsoredTokenAccounts, sponsoredTokenAccountRoutes } from "./sponsored-token-accounts";
 import type { IndexerReader } from "../indexer";
 import { depositRoutes } from "../deposits/routes";
 import { type ActivationTickets, activationTicketRoutes } from "../activation/tickets";
@@ -268,6 +269,7 @@ export function createApp(d: AppDeps): Hono {
         lookupTable: dep.accounts.lookupTable ? address(dep.accounts.lookupTable) : null,
         // Raw USDC units, as the deployment records it (#mainnet: no faucet, so 0).
         faucetDailyLimit: d.cfg.cluster === "devnet" ? BigInt(dep.params.faucetDailyLimit ?? 0) : 0n,
+        config: address(dep.accounts.config),
       });
     app.route(
       "/v1/actions",
@@ -518,6 +520,12 @@ export function createApp(d: AppDeps): Hono {
     if (!isAccount(account)) return c.json({ error: "bad account" }, 400);
     return fromIndexer(c, async (ix) => standingView(account, await ix.standing(account)));
   });
+  // For the sponsor: the withdrawal token accounts it opened on its rent, each once for each trading account (sponsored-token-accounts.ts).
+  // Only the deployment's sponsor key may claim; not a signed-in route.
+  app.route(
+    "/",
+    sponsoredTokenAccountRoutes({ ledger: new SponsoredTokenAccounts(d.store.sql), sponsor: d.cfg.deployment.roles.sponsor, cluster: d.cfg.cluster, used, limit: rateLimit(600, 60_000, (c) => `sponsor-claims:${ipLimit(c)}`, now), now }),
+  );
   app.get("/v1/trends/:identifier/stats", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
     // A new listing has no trades yet: an empty answer, not an error (the app hides the strip).

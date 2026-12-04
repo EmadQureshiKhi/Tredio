@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder, type V0CompiledTransactionMessage } from "@solana/kit";
 import { pdas, TREDIO_FAUCET_PROGRAM_ADDRESS, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
-import { ACTION_VERSION, type BlinkChain, blinkAmount, blinkRoutes } from "../src/api/blinks";
+import { ACTION_VERSION, type BlinkChain, blinkAmount, blinkRoutes, PAUSE_PERPS } from "../src/api/blinks";
 
 const NOW = Date.parse("2026-12-04T08:00:00Z");
 const WALLET = "4Nd1mY2k1ZrxD8E9fPZ8D2SVkLW6EqFQ8mYV6Dsx9h3c";
@@ -24,6 +24,7 @@ function chain(over: Partial<BlinkChain> = {}): BlinkChain & { simulated: string
     position: async () => ({ up: 9_090_000n, down: 0n }),
     perpRequest: async () => ({ state: "pending-open", isLong: true, margin: 10_000_000n }),
     lookupTable: async () => null,
+    paused: async () => 0,
   };
   return Object.assign({ ...base, ...over }, { simulated });
 }
@@ -98,6 +99,38 @@ describe("Blinks (Solana Actions)", () => {
     const r = await post(app, "/trend/person:jensen-huang/up?amount=5", { account: WALLET });
     expect(r.status).toBe(422);
     expect(((await r.json()) as { message: string }).message).toContain("24-hour series is not open");
+  });
+
+  test("while the program pauses perp opens, the Blink offers Up and Down only and refuses Long and Short before reading the wallet", async () => {
+    let holdingsRead = 0;
+    // Other areas' bits (book, reports) do not take the perp buttons away; the perps bit does.
+    const other = routes(chain({ paused: async () => 1 << 2 }));
+    const shown = (await (await other.request("/trend/person:jensen-huang")).json()) as { links: { actions: Array<{ label: string }> } };
+    expect(shown.links.actions.map((x) => x.label)).toEqual(["Up 5 USDC", "Down 5 USDC", "Long 2x · 10 USDC", "Short 2x · 10 USDC", "Trade"]);
+    const app = routes(
+      chain({
+        paused: async () => PAUSE_PERPS | (1 << 4),
+        holdings: async () => (holdingsRead++, { account: null, walletUsdc: 0n, faucetLeft: 1_000_000_000n, lamports: 1_000_000_000n }),
+        bestAsks: async () => ({ up: null, down: 480 }),
+      }),
+    );
+    const a = (await (await app.request("/trend/person:jensen-huang")).json()) as { description: string; links: { actions: Array<{ label: string; parameters?: Array<{ name: string; label: string; options?: Array<{ value: string }> }> }> } };
+    expect(a.links.actions.map((x) => x.label)).toEqual(["Up 5 USDC", "Down 5 USDC", "Trade"]);
+    const kind = a.links.actions[2]!.parameters!.find((p) => p.name === "kind")!;
+    expect(kind.label).toBe("Up or Down");
+    expect(kind.options!.map((o) => o.value)).toEqual(["up", "down"]);
+    expect(a.description).not.toContain("2x attention perp");
+    expect(a.description).toContain("New attention perps are paused");
+    for (const side of ["long", "short"]) {
+      const r = await post(app, `/trend/person:jensen-huang/${side}?amount=10`, { account: WALLET });
+      expect(r.status).toBe(422);
+      expect(((await r.json()) as { message: string }).message).toBe("New attention perps are paused on Tredio for now; open ones still close and settle. Up and Down on Jensen Huang still trade.");
+    }
+    expect(holdingsRead).toBe(0);
+    // Up and Down still trade, and a side nobody sells no longer points at a perp.
+    expect((await post(app, "/trend/person:jensen-huang/down?amount=5", { account: WALLET })).status).toBe(200);
+    const none = await post(app, "/trend/person:jensen-huang/up?amount=5", { account: WALLET });
+    expect(((await none.json()) as { message: string }).message).toBe("Nobody is selling Up on Jensen Huang right now; try the other side.");
   });
 
   test("refusals say what to do: an amount out of range, an unknown kind, no wallet, no SOL, nobody selling, a failing simulation", async () => {
