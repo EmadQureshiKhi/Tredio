@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { getAddressDecoder } from "@solana/kit";
-import { decodeReport, ED25519_PROGRAM, meetsThreshold, reportBytes, signEd25519, signedPayloadOf, signerSetOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
+import { getAddressDecoder, getBase58Decoder } from "@solana/kit";
+import { decodeReport, ED25519_PROGRAM, instructionsOf, meetsThreshold, reportBytes, signEd25519, signedPayloadOf, signerSetOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
 
 const registry = getAddressDecoder().decode(new Uint8Array(32).fill(7));
 const seeds = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
@@ -66,6 +66,22 @@ describe("the oracle audit", () => {
     expect(signerSetOf([ix(Uint8Array.from(init))], registry)).toEqual({ signers: members, threshold: 3 });
     const submit = tredio.getSubmitReportInstruction({ config: registry, registry, report: new Uint8Array(80) });
     expect(signerSetOf([ix(Uint8Array.from(submit.data))], registry)).toBeNull();
+  });
+
+  test("finds a set_signers the multisig's vault made by CPI inside its execute, as the admin does now", () => {
+    const admin = members[3]!;
+    const other = getAddressDecoder().decode(new Uint8Array(32).fill(9));
+    const squads = getAddressDecoder().decode(new Uint8Array(32).fill(7));
+    const keys = [admin, squads, TREDIO_PROGRAM_ADDRESS, other, registry] as string[];
+    const set = tredio.getSetSignersInstructionDataEncoder().encode({ signers: members.slice(0, 3), threshold: 2 });
+    const b58 = (b: Uint8Array) => getBase58Decoder().decode(b);
+    const top = [{ programIdIndex: 1, accounts: [0], data: b58(new Uint8Array([1, 2, 3])) }];
+    const inner = [{ index: 0, instructions: [{ programIdIndex: 2, accounts: [3, 4, 0], data: b58(Uint8Array.from(set)) }] }];
+    const ixs = instructionsOf(keys, top, inner);
+    expect(ixs.map((i) => i.program)).toEqual([squads, TREDIO_PROGRAM_ADDRESS]);
+    expect(signerSetOf(ixs, registry)).toEqual({ signers: members.slice(0, 3), threshold: 2 });
+    // Looking only at the transaction's own instructions misses it.
+    expect(signerSetOf(instructionsOf(keys, top, []), registry)).toBeNull();
   });
 
   test("a report is judged by the set it names: three of four old members pass three of five, not four of six", () => {

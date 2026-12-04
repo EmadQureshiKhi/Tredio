@@ -91,7 +91,8 @@ if (cmd === "operator") {
     await tredio.getSetPausedInstructionAsync({ authority: key, paused: config.paused }),
   ]).then(() => false, () => true);
   console.log(refused ? "the old admin key is refused" : "WARNING: the old admin key was not refused");
-  D.roles = { ...D.roles, admin: D.squads.vault };
+  // The audit walks every admin's transactions for signer-set changes, so the old key is kept on record.
+  D.roles = { ...D.roles, admin: D.squads.vault, formerAdmins: [...new Set([...(D.roles.formerAdmins ?? []), key.address])] };
   D.squads.admin = sent.signature;
   writeFileSync(FILE, `${JSON.stringify(D, null, 2)}\n`);
 } else if (cmd) {

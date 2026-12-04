@@ -20,7 +20,10 @@
     "sponsor": "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU",
     "ticketSigner": "5SoKEUZBNTdg9eBC7WeokysGj3WTHyV7KZG6iLCdv5CM",
     "treasury": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5",
-    "operator": "FJ4gjiwpCPivg5FG8jdHxWZNevHBQFHgxrvnKRGRrmup"
+    "operator": "FJ4gjiwpCPivg5FG8jdHxWZNevHBQFHgxrvnKRGRrmup",
+    "formerAdmins": [
+      "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5"
+    ]
   },
   "oracle": {
     "hosts": [

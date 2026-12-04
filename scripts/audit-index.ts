@@ -26,7 +26,7 @@ import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
-const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { accounts: { registry: Address; config: Address } };
+const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { accounts: { registry: Address; config: Address }; roles?: { formerAdmins?: string[] } };
 const arg = (name: string) => {
   const i = process.argv.indexOf(name);
   return i >= 0 ? process.argv[i + 1] : undefined;
@@ -63,23 +63,25 @@ async function checkAll(signatures: Signature[]): Promise<CheckedTx[]> {
   return found;
 }
 
-// 0. The signer sets in force over the window. Only the admin (read from the program's config) changes
-// them, so every change is a transaction both the admin and the registry appear in: walk the registry's
-// history back through the window, fetch only the transactions the admin also signed, and if the set
+// 0. The signer sets in force over the window. Only the admin changes them, so every change is a
+// transaction both an admin and the registry appear in: walk the registry's history back through the
+// window, fetch only the transactions an admin also appears in (the config's admin now, the multisig's
+// vault whose execute carries the call, and the admins before it, `roles.formerAdmins`), and if the set
 // changed inside the window, keep walking back to the change that was in force when the window opened.
-const admin = (await tredio.fetchConfig(rpc, D.accounts.config)).data.admin;
+const admins = [...new Set([(await tredio.fetchConfig(rpc, D.accounts.config)).data.admin as string, ...((D.roles?.formerAdmins ?? []) as string[])])];
 const adminSigs = new Set<string>();
-const adminPages = signaturesOf(rpc, admin, 500_000);
-let adminReached = Number.POSITIVE_INFINITY;
+const adminWalks = admins.map((a) => ({ pages: signaturesOf(rpc, a as Address, 500_000), reached: Number.POSITIVE_INFINITY }));
 async function adminBack(to: number) {
-  while (adminReached >= to) {
-    const n = await adminPages.next();
-    if (n.done) {
-      adminReached = Number.NEGATIVE_INFINITY;
-      return;
+  for (const w of adminWalks) {
+    while (w.reached >= to) {
+      const n = await w.pages.next();
+      if (n.done) {
+        w.reached = Number.NEGATIVE_INFINITY;
+        break;
+      }
+      if (!n.value.err) adminSigs.add(n.value.signature);
+      if (n.value.blockTime !== null) w.reached = Number(n.value.blockTime);
     }
-    if (!n.value.err) adminSigs.add(n.value.signature);
-    if (n.value.blockTime !== null) adminReached = Number(n.value.blockTime);
   }
 }
 const changes: SignerSetChange[] = [];

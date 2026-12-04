@@ -133,15 +133,30 @@ export function signerSetOf(instructions: Array<{ program: string; accounts: str
   return found;
 }
 
+type CompiledIx = { programIdIndex: number; accounts: readonly number[]; data: string };
+
+/**
+ * A transaction's instructions in execution order, its own and those other programs made by CPI: the
+ * admin is a Squads vault, so a `set_signers` arrives inside the multisig's execute, not at the top.
+ */
+export function instructionsOf(keys: readonly string[], top: readonly CompiledIx[], inner: ReadonlyArray<{ index: number; instructions: readonly CompiledIx[] }>): Array<{ program: string; accounts: string[]; data: Uint8Array }> {
+  const b58 = getBase58Encoder();
+  const decode = (ix: CompiledIx) => ({ program: keys[ix.programIdIndex]!, accounts: ix.accounts.map((i) => keys[i]!), data: Uint8Array.from(b58.encode(ix.data)) });
+  const out: Array<{ program: string; accounts: string[]; data: Uint8Array }> = [];
+  top.forEach((ix, i) => {
+    out.push(decode(ix));
+    for (const group of inner) if (group.index === i) out.push(...group.instructions.map(decode));
+  });
+  return out;
+}
+
 /** Fetches one transaction; the signer set it installed on `registry`, or null. */
 export async function signerChangeIn(rpc: Rpc<SolanaRpcApi>, signature: Signature, registry: Address): Promise<SignerSetChange | null> {
   const tx = await rpc.getTransaction(signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
   if (!tx || tx.meta?.err) return null;
   const loaded = tx.meta?.loadedAddresses;
   const keys = [...(tx.transaction.message.accountKeys as unknown as string[]), ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])] as string[];
-  const b58 = getBase58Encoder();
-  const ixs = tx.transaction.message.instructions.map((ix) => ({ program: keys[ix.programIdIndex]!, accounts: (ix.accounts as readonly number[]).map((i) => keys[i]!), data: Uint8Array.from(b58.encode(ix.data)) }));
-  const set = signerSetOf(ixs, registry);
+  const set = signerSetOf(instructionsOf(keys, tx.transaction.message.instructions as never, (tx.meta?.innerInstructions ?? []) as never), registry);
   return set ? { signature, slot: BigInt(tx.slot), blockTime: tx.blockTime === null ? null : Number(tx.blockTime), ...set } : null;
 }
 
