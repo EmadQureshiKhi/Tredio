@@ -90,8 +90,8 @@ describe.skipIf(!TEST_DATABASE_URL)("following the programs", () => {
       const f = follower(db.sql, chain);
       await f.poll();
       expect(await snapshot(db.sql)).toEqual(expected);
-      expect(await count(db.sql, "events")).toBe(74);
-      expect(f.status).toMatchObject({ chainSlot: 1000, syncedSlot: 1000, eventsStored: 74, unknownEvents: 1, truncatedTransactions: 0, lastError: null });
+      expect(await count(db.sql, "events")).toBe(75);
+      expect(f.status).toMatchObject({ chainSlot: 1000, syncedSlot: 1000, eventsStored: 75, unknownEvents: 1, truncatedTransactions: 0, lastError: null });
       expect(f.status.cursors).toEqual({ tredio: { slot: 121, signature: "sig-121-0" }, faucet: { slot: 102, signature: "sig-102-0" } });
       expect(await readCursor(db.sql, FAUCET)).toMatchObject({ signature: "sig-102-0", slot: 102, syncedSlot: 1000 });
       // The failed transaction was never fetched.
@@ -111,7 +111,7 @@ describe.skipIf(!TEST_DATABASE_URL)("following the programs", () => {
       const fetched = chain.calls.transaction;
       await again.poll();
       expect(chain.calls.transaction).toBe(fetched);
-      expect(await count(db.sql, "events")).toBe(75);
+      expect(await count(db.sql, "events")).toBe(76);
     } finally {
       await db.drop();
     }

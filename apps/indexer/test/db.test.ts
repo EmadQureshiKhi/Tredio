@@ -31,7 +31,7 @@ describe.skipIf(!TEST_DATABASE_URL)("derived tables", () => {
   });
 
   test("raw events, the unknown one included, and the cursors", async () => {
-    expect(EVENTS).toBe(74);
+    expect(EVENTS).toBe(75);
     expect(await count(sql, "events")).toBe(EVENTS);
     expect(await count(sql, "events where name = 'Unknown'")).toBe(1);
     expect(await count(sql, "events where slot = 120")).toBe(0);
@@ -138,9 +138,9 @@ describe.skipIf(!TEST_DATABASE_URL)("derived tables", () => {
     expect(byKey[`${BOB}#0`]).toMatchObject({ status: "refunded", refund_reason: 2, margin: null });
     expect(byKey[`${BOB}#1`]).toMatchObject({ status: "liquidated", liquidator: ALICE, reward: "100000", equity: "-5000", payout: "0", exit_index: n(125n * M) });
     expect(await rows(sql`select kind from perp_history where owner = ${ALICE} order by slot, log_index`)).toEqual(
-      ["requested_open", "opened", "requested_close", "refunded", "requested_close", "socialized_loss", "closed"].map((kind) => ({ kind })),
+      ["requested_open", "opened", "requested_close", "refunded", "requested_close", "late_close", "socialized_loss", "closed"].map((kind) => ({ kind })),
     );
-    expect(await count(sql, "perp_history")).toBe(12);
+    expect(await count(sql, "perp_history")).toBe(13);
     expect(await rows(sql`select trend, at, cum_long, cum_short, mark from perp_funding order by slot`)).toEqual([
       { trend: 1, at: ts(1600), cum_long: "0", cum_short: "0", mark: n(70n * M) },
       { trend: 1, at: ts(1700), cum_long: "1000", cum_short: "-900", mark: n(90n * M) },
