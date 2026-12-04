@@ -1,9 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { AdminApi } from "./support/backend";
+import type { AdminApi } from "./support/backend";
 import { signInAsAdmin } from "./support/session";
-import { adminKey } from "./support/wallet";
-
-const api = new AdminApi(adminKey());
 
 const card = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 
@@ -15,7 +12,7 @@ test("shows backend health as /v1/admin/health reports it", async ({ page }) => 
   const res = await detail;
   expect(res.request().headers().authorization).toMatch(/^Bearer \S+/);
   // The report the page itself received: on a live stack a trend may list between two reads.
-  const h = (await res.json()) as Awaited<ReturnType<typeof api.health>>;
+  const h = (await res.json()) as Awaited<ReturnType<AdminApi["health"]>>;
 
   await expect(page.getByTestId("health-banner")).toBeVisible();
   await expect(card(page, "Database")).toContainText(h.db === "ok" ? "Connected" : "Down");
