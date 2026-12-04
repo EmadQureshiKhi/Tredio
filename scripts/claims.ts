@@ -1,31 +1,41 @@
 /**
- * The claims in JUDGES.md, as data and checked: every file a claim points to exists, every test it
- * names exists in the repository, and every devnet transaction it cites is found and succeeded.
+ * The claims in JUDGES.md, as data and checked. Every claim cites at least one test or devnet
+ * transaction, besides the files it points to:
+ * - a program test is cited as a link whose text is the test's name and whose target is its Rust file
+ *   ([`a_known_next_move_cannot_be_traded`](programs/tests/tests/perps.rs)), and that file must define it as a `#[test]`;
+ * - a TypeScript test is cited as a link to its `*.test.ts` file, which must exist and hold tests;
+ * - a transaction is cited as an explorer link, and must be found, have succeeded and run (or change) a Tredio program.
  *
- *   pnpm claims            check every claim (read-only; needs network for the transactions)
- *   pnpm claims --write    also write claims.json (the machine-readable list) from JUDGES.md
+ *   pnpm claims            check every claim: files, tests and transactions (read-only, keyless; needs network for the transactions)
  *   pnpm claims --offline  skip the transactions
+ *   pnpm claims --run      also run every cited TypeScript test file with bun, each from its own package, and fail when one fails
+ *                          (a database test file is skipped, and says so, without TEST_DATABASE_URL; the cited Rust tests run with `pnpm test:programs`)
+ *   pnpm claims --write    also write claims.json (the machine-readable list) from JUDGES.md; without it, a claims.json that differs fails
  *
  * SOLANA_CLUSTER picks the cluster (devnet). Reads go through Tredio's read-only relay, then Solana's public endpoint;
  * `--direct` reads only the public endpoint, and HELIUS_API_KEYS or SOLANA_RPC_URLS use those providers (scripts/lib/read-rpc.ts).
  */
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import type { Address, Signature } from "@solana/kit";
 import { pdas, UPGRADEABLE_LOADER } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+/** The program metadata program, which holds each program's IDL on chain. */
+const PROGRAM_METADATA = "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S";
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
 const args = new Set(process.argv.slice(2));
 
 export interface Claim {
   claim: string;
-  /** Repository paths the claim points to. */
+  /** Repository paths the claim points to (its test files among them). */
   files: string[];
-  /** Test names it cites (Rust or TypeScript). */
-  tests: string[];
+  /** Program tests it cites by name, each with the Rust file that defines it. */
+  tests: Array<{ name: string; file: string }>;
+  /** TypeScript test files it cites (`pnpm claims --run` runs them). */
+  testFiles: string[];
   /** Commands that check it. */
   commands: string[];
   /** Devnet transactions that show it. */
@@ -38,56 +48,92 @@ export interface Claim {
 export function parseClaims(md: string): Claim[] {
   const start = md.indexOf("## Claims and how to check them");
   if (start < 0) throw new Error("JUDGES.md has no claims table");
+  const end = md.indexOf("\n## ", start + 1);
   const rows = md
-    .slice(start)
+    .slice(start, end < 0 ? undefined : end)
     .split("\n")
     .filter((l) => l.startsWith("| ") && !l.startsWith("| Claim") && !l.startsWith("| ---"));
   return rows.map((row) => {
     const [claim = "", where = "", how = ""] = row.split(" | ").map((c) => c.replace(/^\| /, "").replace(/ \|$/, "").trim());
-    const links = (s: string) => [...s.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map((m) => m[1]!).filter((p) => !/^https?:/.test(p));
-    const files = [...new Set([...links(where), ...links(how)].map((p) => p.replace(/^\.\//, "")))];
+    const cells = `${where}\n${how}`;
+    const links = [...cells.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map((m) => m[1]!).filter((p) => !/^https?:/.test(p));
+    const files = [...new Set(links.map((p) => p.replace(/^\.\//, "")))];
+    const tests = [...new Map([...cells.matchAll(/\[`([a-z][a-z0-9_]+)`\]\(\.?\/?([^)#]+\.rs)(?:#[^)]*)?\)/g)].map((m) => [`${m[1]}@${m[2]}`, { name: m[1]!, file: m[2]! }])).values()];
+    const testFiles = files.filter((f) => f.endsWith(".test.ts"));
     const transactions = [...new Set([...how.matchAll(/explorer\.solana\.com\/tx\/([1-9A-HJ-NP-Za-km-z]{60,90})/g)].map((m) => m[1]!))];
-    const tests = [...new Set([...how.matchAll(/`([a-z][a-z0-9_]{6,})`/g)].map((m) => m[1]!).filter((t) => t.includes("_")))];
     const commands = [...new Set([...how.matchAll(/`((?:pnpm|bun|cargo|cd|docker) [^`]+)`/g)].map((m) => m[1]!))];
     const check = how.replace(/\[`?([^\]`]+)`?\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
-    return { claim, files, tests, commands, transactions, check };
+    return { claim, files, tests, testFiles, commands, transactions, check };
   });
 }
 
-/** Every source file a named test could live in. */
-function testSources(): string {
-  const dirs = ["programs/tests/tests", "programs/tredio/src", "apps", "backend/test", "packages", "frontend/test", "admin/e2e", "frontend/e2e"];
-  const out: string[] = [];
-  const walk = (d: string) => {
-    for (const f of readdirSync(d)) {
-      if (f === "node_modules" || f === "target" || f.startsWith(".")) continue;
-      const p = join(d, f);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(rs|ts)$/.test(f)) out.push(readFileSync(p, "utf8"));
-    }
-  };
-  for (const d of dirs) if (existsSync(join(ROOT, d))) walk(join(ROOT, d));
-  return out.join("\n");
+/** Problems with a claim's files and tests, read from the repository alone. */
+export function localProblems(c: Claim, root = ROOT): string[] {
+  const problems: string[] = [];
+  const read = (f: string) => readFileSync(join(root, f), "utf8");
+  for (const f of c.files) if (!existsSync(join(root, f))) problems.push(`missing file ${f}`);
+  for (const t of c.tests) {
+    // The name must be a test the file defines: `#[test]` (other attributes may follow it) right before `fn name(`.
+    const defined = existsSync(join(root, t.file)) && new RegExp(`#\\[test\\]\\s*(?:#\\[[^\\]]*\\]\\s*)*(?:pub\\s+)?fn\\s+${t.name}\\s*\\(`).test(read(t.file));
+    if (!defined) problems.push(`${t.file} defines no test named ${t.name}`);
+  }
+  for (const f of c.testFiles) {
+    if (/(^|\/)e2e\//.test(f) || f.includes(".live.")) problems.push(`${f} is a live browser spec, not a test pnpm claims can run`);
+    else if (existsSync(join(root, f)) && !/\btest\(/.test(read(f))) problems.push(`${f} holds no tests`);
+  }
+  if (c.tests.length === 0 && c.testFiles.length === 0 && c.transactions.length === 0) problems.push("cites no test and no devnet transaction, only files");
+  return problems;
+}
+
+/** The package a test file belongs to: the nearest directory above it with a package.json. */
+function packageOf(file: string): string {
+  let dir = dirname(join(ROOT, file));
+  while (dir.startsWith(ROOT) && !existsSync(join(dir, "package.json"))) dir = dirname(dir);
+  return dir;
+}
+
+/** A backend test file that opens the test database itself, which throws without TEST_DATABASE_URL (as backend/test/run.ts tells them apart). */
+const opensDatabase = (source: string) => /\btestDb\(|\bschemaClient\(/.test(source);
+
+/**
+ * Runs a test file with bun from its own package. "skip" when it needs a database that is not there: a
+ * backend file that opens one, or a file whose every test skipped itself (the Autopilot and indexer
+ * suites skip without TEST_DATABASE_URL), since nothing was checked; "fail" with the end of its output.
+ */
+function runTestFile(file: string): { result: "pass" | "skip" | "fail"; ms: number; note?: string; tail?: string } {
+  const started = performance.now();
+  if (opensDatabase(readFileSync(join(ROOT, file), "utf8")) && !process.env.TEST_DATABASE_URL) return { result: "skip", ms: 0 };
+  const cwd = packageOf(file);
+  const p = Bun.spawnSync(["bun", "test", `./${relative(cwd, join(ROOT, file))}`], { cwd, env: process.env, stdout: "pipe", stderr: "pipe" });
+  const ms = Math.round(performance.now() - started);
+  const out = `${p.stdout.toString()}\n${p.stderr.toString()}`.trim();
+  if (p.exitCode !== 0) return { result: "fail", ms, tail: out.split("\n").slice(-15).join("\n") };
+  const count = (what: string) => Number(new RegExp(`^\\s*(\\d+) ${what}$`, "m").exec(out)?.[1] ?? 0);
+  const [pass, skip] = [count("pass"), count("skip")];
+  if (pass === 0) return { result: "skip", ms };
+  return { result: "pass", ms, ...(skip ? { note: `${skip} skipped` } : {}) };
 }
 
 async function main() {
   const claims = parseClaims(readFileSync(join(ROOT, "JUDGES.md"), "utf8"));
+  const json = `${JSON.stringify({ source: "JUDGES.md", checkWith: "pnpm claims", cluster: CLUSTER, claims }, null, 2)}\n`;
+  const jsonPath = join(ROOT, "claims.json");
+  let failed = 0;
   if (args.has("--write")) {
-    writeFileSync(join(ROOT, "claims.json"), `${JSON.stringify({ source: "JUDGES.md", checkWith: "pnpm claims", cluster: CLUSTER, claims }, null, 2)}\n`);
+    writeFileSync(jsonPath, json);
     console.log(`wrote claims.json: ${claims.length} claims`);
+  } else if (!existsSync(jsonPath) || readFileSync(jsonPath, "utf8") !== json) {
+    failed++;
+    console.log("FAIL  claims.json is not the list JUDGES.md gives: run pnpm claims --write");
   }
-  const sources = testSources();
   const rpc = args.has("--offline") ? null : readRpc(CLUSTER);
   const deployment = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { programs: Record<string, string>; squads?: { program: string } };
   const ours = new Set(Object.values(deployment.programs));
   // Each program's data account under the upgradeable loader (an authority change names it, not the program).
   const programData = await Promise.all([...ours].map((id) => pdas.programData(id as Address)));
-  let failed = 0;
-  let filesOnly = 0;
+  let named = 0;
   for (const c of claims) {
-    const problems: string[] = [];
-    for (const f of c.files) if (!existsSync(join(ROOT, f))) problems.push(`missing file ${f}`);
-    for (const t of c.tests) if (!new RegExp(`(fn ${t}\\b|["'\`][^"'\`]*${t})`).test(sources)) problems.push(`no test named ${t}`);
+    const problems = localProblems(c);
     if (rpc) {
       for (const sig of c.transactions) {
         const tx = await rpc
@@ -107,19 +153,32 @@ async function main() {
           // upgradeable loader, directly or from Squads, with the program among its writable accounts.
           const loaderOrSquads = called.some((p) => p === UPGRADEABLE_LOADER || p === deployment.squads?.program);
           const changesOurs = loaderOrSquads && [...ours, ...programData].some((id) => keys.includes(id));
-          if (!called.some((p) => p !== undefined && ours.has(p)) && !commitment && !changesOurs) problems.push(`transaction ${sig.slice(0, 8)} calls neither Tredio program nor changes one`);
+          // A program's IDL is written through the program metadata program, naming the program it describes.
+          const idlOfOurs = called.includes(PROGRAM_METADATA) && [...ours].some((id) => keys.includes(id));
+          if (!called.some((p) => p !== undefined && ours.has(p)) && !commitment && !changesOurs && !idlOfOurs) problems.push(`transaction ${sig.slice(0, 8)} calls neither Tredio program nor changes one`);
         }
       }
     }
     if (problems.length) failed++;
-    // A claim with no test and no transaction is checked only as far as its files exist: say so.
-    const onlyFiles = c.tests.length === 0 && c.transactions.length === 0;
-    if (onlyFiles) filesOnly++;
-    const evidence = onlyFiles ? `${c.files.length} files; read them to check it` : `${c.files.length} files, ${c.tests.length} tests, ${c.transactions.length} transactions`;
+    named += c.tests.length;
+    const evidence = [`${c.files.length} files`, `${c.tests.length} program tests`, `${c.testFiles.length} test files`, `${c.transactions.length} transactions`].join(", ");
     console.log(`${problems.length ? "FAIL" : "ok  "}  ${c.claim}  (${evidence})${problems.length ? `\n        ${problems.join("\n        ")}` : ""}`);
   }
-  const scope = `${claims.length - filesOnly} with tests or transactions checked, ${filesOnly} resting on the files they cite`;
-  console.log(failed ? `claims: ${failed} of ${claims.length} did not check out (${scope})` : `claims: all ${claims.length} check out: ${scope}${rpc ? "" : " (transactions skipped)"}`);
+  if (args.has("--run")) {
+    const files = [...new Set(claims.flatMap((c) => c.testFiles))].filter((f) => existsSync(join(ROOT, f)) && statSync(join(ROOT, f)).isFile());
+    console.log(`\nRunning the ${files.length} TypeScript test files the claims cite (bun test, each from its package)`);
+    const tally = { pass: 0, skip: 0, fail: 0 };
+    for (const f of files) {
+      const r = runTestFile(f);
+      tally[r.result]++;
+      const how = r.result === "skip" ? "needs TEST_DATABASE_URL, a Postgres database it may truncate" : `${(r.ms / 1000).toFixed(1)} s${r.note ? `, ${r.note}` : ""}`;
+      console.log(`${r.result === "pass" ? "ok  " : r.result === "skip" ? "skip" : "FAIL"}  ${f}  (${how})${r.tail ? `\n${r.tail.replace(/^/gm, "        ")}` : ""}`);
+    }
+    if (tally.fail) failed++;
+    console.log(`test files: ${tally.pass} passed, ${tally.fail} failed, ${tally.skip} skipped without a database; the ${named} program tests named run with pnpm test:programs`);
+  }
+  const scope = `${claims.length} claims, each with a test or a devnet transaction${rpc ? "" : " (transactions not read)"}`;
+  console.log(failed ? `claims: ${failed} problem${failed === 1 ? "" : "s"} (${scope})` : `claims: all check out: ${scope}${args.has("--run") ? ", and every cited test file that ran passed" : ""}`);
   process.exit(failed ? 1 : 0);
 }
 

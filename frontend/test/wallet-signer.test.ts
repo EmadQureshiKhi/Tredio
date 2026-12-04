@@ -14,7 +14,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
-import { type SolanaWallet, walletSigner } from "../src/lib/account/wallets";
+import { type SolanaWallet, walletOrder, walletSigner } from "../src/lib/account/wallets";
 import { onlyBudgetChanged } from "../src/lib/solana/budget-change";
 import { mayChangeMessage, SignerChangedMessage } from "../src/lib/solana/tx";
 
@@ -133,5 +133,12 @@ describe("wallet signer", () => {
     expect(onlyBudgetChanged(base.messageBytes, base.messageBytes, address)).toBe(false);
     expect(onlyBudgetChanged(base.messageBytes, tx(SPONSOR, "So11111111111111111111111111111111111111112").messageBytes, SPONSOR)).toBe(false);
     expect(onlyBudgetChanged(tx(address).messageBytes, tx(SPONSOR).messageBytes, SPONSOR)).toBe(false);
+  });
+});
+
+describe("the wallet list", () => {
+  test("Solflare comes first, then Phantom, then every other wallet by name", () => {
+    const names = ["Backpack", "Phantom", "Coinbase Wallet", "Solflare", "Glow"].map((name) => ({ name }));
+    expect(names.sort(walletOrder).map((w) => w.name)).toEqual(["Solflare", "Phantom", "Backpack", "Coinbase Wallet", "Glow"]);
   });
 });

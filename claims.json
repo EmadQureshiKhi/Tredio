@@ -7,41 +7,64 @@
       "claim": "The index needs 4 of 6 signers",
       "files": [
         "programs/tredio/src/registry.rs",
-        "programs/tests/tests/oracle.rs"
+        "programs/tests/tests/oracle.rs",
+        "programs/tests/tests/cpi.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "listing_needs_the_threshold",
+          "file": "programs/tests/tests/oracle.rs"
+        },
+        {
+          "name": "reports_update_clamp_and_refuse",
+          "file": "programs/tests/tests/oracle.rs"
+        },
+        {
+          "name": "a_report_nobody_signed_is_refused_through_cpi",
+          "file": "programs/tests/tests/cpi.rs"
+        }
+      ],
+      "testFiles": [],
       "commands": [
         "pnpm verify"
       ],
       "transactions": [],
-      "check": "`pnpm verify` reads the signer set and threshold from the registry and re-checks the newest report; oracle.rs shows a report below threshold, with a repeated signer or over other bytes refused."
+      "check": "`pnpm verify` reads the signer set and threshold from the registry and re-checks the newest report; listing_needs_the_threshold refuses a listing below threshold or signed by one key three times, reports_update_clamp_and_refuse a report below threshold or altered after signing, and a_report_nobody_signed_is_refused_through_cpi signatures carried in through another program."
     },
     {
       "claim": "Every report is publicly audited",
       "files": [
         "scripts/audit-index.ts",
-        ".github/workflows/audit.yml"
+        ".github/workflows/audit.yml",
+        "packages/sdk/test/audit.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "packages/sdk/test/audit.test.ts"
+      ],
       "commands": [
         "pnpm audit:index"
       ],
       "transactions": [],
-      "check": "`pnpm audit:index` fetches each report transaction and verifies every Ed25519 signature over the exact bytes the registry received, as the program counts them, replaying every change of the signer set."
+      "check": "`pnpm audit:index` fetches each report transaction and verifies every Ed25519 signature over the exact bytes the registry received, as the program counts them, replaying every change of the signer set; audit.test.ts checks those helpers on reports altered after signing, with a repeated signer, and against the signer set in force when each landed."
     },
     {
       "claim": "One signer runs in an attested enclave",
       "files": [
         "deploy/enclave",
-        "packages/sdk/src/enclave.ts"
+        "packages/sdk/src/enclave.ts",
+        "packages/sdk/test/enclave.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "packages/sdk/test/enclave.test.ts"
+      ],
       "commands": [
         "pnpm verify:enclave",
         "docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>"
       ],
       "transactions": [],
-      "check": "`pnpm verify:enclave`; the status page shows the same check, and `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image."
+      "check": "`pnpm verify:enclave`; the status page shows the same check, and `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image; enclave.test.ts refuses a token signed by an unknown key, altered after signing, or naming another image, signer, nonce or coordinator."
     },
     {
       "claim": "Signers count every reading again themselves",
@@ -52,6 +75,9 @@
         "apps/oracle/test/verify.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "apps/oracle/test/verify.test.ts"
+      ],
       "commands": [],
       "transactions": [],
       "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count at that moment carry at most half of it; a reading that names nothing to count again is refused outright; an index needs two live sources and no source carries more than half. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage; each signer's `/health` shows its counts."
@@ -63,6 +89,9 @@
         "apps/oracle/test/signer-auth.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "apps/oracle/test/signer-auth.test.ts"
+      ],
       "commands": [],
       "transactions": [],
       "check": "Each signer answers only requests the coordinator signed over the exact body; signer-auth.test.ts refuses unsigned, re-signed, stale, altered and token-only requests."
@@ -70,11 +99,16 @@
     {
       "claim": "A perp request fills at the report after it, never at a price already on chain",
       "files": [
-        "programs/tredio/src/instructions/perps.rs"
+        "programs/tredio/src/instructions/perps.rs",
+        "programs/tests/tests/perps.rs"
       ],
       "tests": [
-        "a_known_next_move_cannot_be_traded"
+        {
+          "name": "a_known_next_move_cannot_be_traded",
+          "file": "programs/tests/tests/perps.rs"
+        }
       ],
+      "testFiles": [],
       "commands": [
         "bun scripts/e2e-devnet.ts"
       ],
@@ -83,98 +117,176 @@
         "3vyxdCkLTUcyUpPFj18a9q1hqn7jmpqWNFHLnCLHX5hiyadiCUCjw6E8zTqzwgE6vqACLZdzfVYc74tVeBHhBymW",
         "63MLG3ppkbvwc9dN9WFvtukYDRSDK5eUNTsQmbG2TkPJoafjvsPYE8vaw41UU6jFnoEDsCokT44ijswa1FpfPcLd"
       ],
-      "check": "The test `a_known_next_move_cannot_be_traded`; in the team's scripted end-to-end run on devnet (`bun scripts/e2e-devnet.ts`) a 3x long was requested (3aju7wk4), the next report landed (3vyxdCkL), and the request filled at that report (63MLG3pp)."
+      "check": "The test a_known_next_move_cannot_be_traded; in the team's scripted end-to-end run on devnet (`bun scripts/e2e-devnet.ts`) a 3x long was requested (3aju7wk4), the next report landed (3vyxdCkL), and the request filled at that report (63MLG3pp)."
     },
     {
       "claim": "Up/Down trades on an on-chain order book",
       "files": [
-        "programs/tredio/src/instructions/book.rs"
+        "programs/tredio/src/instructions/book.rs",
+        "programs/tests/tests/book.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "maker_taker_fills_and_fees",
+          "file": "programs/tests/tests/book.rs"
+        },
+        {
+          "name": "a_capped_sweep_never_rests_across_the_book",
+          "file": "programs/tests/tests/book.rs"
+        }
+      ],
+      "testFiles": [],
       "commands": [],
       "transactions": [
         "2rhkpx9f2ZiZZEFgQ5ywi96kyhgejqaGEZagF3ZcLyTFWHg7MsAtN6ZvpA2T4Yke3eCbFgFgN8iaENkYPqYYmEv4"
       ],
-      "check": "A session buy that swept the book (2rhkpx9f); each market is one account whose orders anyone can decode with the on-chain IDL."
+      "check": "A session buy that swept the book (2rhkpx9f); each market is one account whose orders anyone can decode with the on-chain IDL; maker_taker_fills_and_fees fills makers and takers with their fees, and a_capped_sweep_never_rests_across_the_book keeps the book from crossing."
     },
     {
       "claim": "Every open series is fully backed, and the vault covers what it owes",
       "files": [
-        "scripts/verify.ts"
+        "scripts/verify.ts",
+        "programs/tests/tests/fuzz.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "random_sequences_keep_the_invariants",
+          "file": "programs/tests/tests/fuzz.rs"
+        },
+        {
+          "name": "random_seat_contests_keep_the_invariants",
+          "file": "programs/tests/tests/fuzz.rs"
+        }
+      ],
+      "testFiles": [],
       "commands": [
         "pnpm verify"
       ],
       "transactions": [],
-      "check": "`pnpm verify` sums every account, series backing, seat, resting order, fee, the perps pool and the coins, and compares the total with the vault's balance; the fuzzer checks the same after every random step."
+      "check": "`pnpm verify` sums every account, series backing, seat, resting order, fee, the perps pool and the coins, and compares the total with the vault's balance; the fuzzer checks the same after every random step (random_sequences_keep_the_invariants, random_seat_contests_keep_the_invariants)."
     },
     {
       "claim": "Winnings pay 1 USDC a token",
       "files": [
-        "programs/tredio/src/instructions/series.rs"
+        "programs/tredio/src/instructions/series.rs",
+        "programs/tests/tests/series.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "a_series_from_open_to_payout",
+          "file": "programs/tests/tests/series.rs"
+        },
+        {
+          "name": "ties_go_down_and_missing_values_void",
+          "file": "programs/tests/tests/series.rs"
+        }
+      ],
+      "testFiles": [],
       "commands": [
         "pnpm verify"
       ],
       "transactions": [
         "3rqyyY1YvxEh7G5cnFvU9zLozXry1pkUf1BDhmz51iYGjeERNdQVH2decUXwPSAaY2B96EwMPBWidarkaMYwZbqS"
       ],
-      "check": "A redemption of winnings (3rqyyY1Y); `pnpm verify` checks that every settled series paid the side its settlement index chose."
+      "check": "A redemption of winnings (3rqyyY1Y); `pnpm verify` checks that every settled series paid the side its settlement index chose; a_series_from_open_to_payout and ties_go_down_and_missing_values_void settle and pay out series."
     },
     {
       "claim": "Sessions are enforced on chain",
       "files": [
         "programs/tredio/src/state.rs",
         "programs/tredio/src/auth.rs",
-        "programs/tests/tests/series.rs"
+        "programs/tests/tests/series.rs",
+        "programs/tests/tests/accounts.rs"
       ],
       "tests": [
-        "a_session_acts_only_within_its_grant"
+        {
+          "name": "a_session_acts_only_within_its_grant",
+          "file": "programs/tests/tests/series.rs"
+        },
+        {
+          "name": "sessions_coexist_with_their_own_limits",
+          "file": "programs/tests/tests/accounts.rs"
+        },
+        {
+          "name": "deposit_session_and_withdraw",
+          "file": "programs/tests/tests/accounts.rs"
+        }
       ],
+      "testFiles": [],
       "commands": [
         "pnpm verify"
       ],
       "transactions": [],
-      "check": "Each session has an action bitmask, an end time and a daily USDC cap the program checks on every call; `pnpm verify` counts the active ones, and the tests refuse a spent cap, an expired key, an action outside the grant (`a_session_acts_only_within_its_grant` in programs/tests/tests/series.rs) and a session key that tries to withdraw, revoke or grant itself more."
+      "check": "Each session has an action bitmask, an end time and a daily USDC cap the program checks on every call; `pnpm verify` counts the active ones, and the tests refuse a spent cap, an expired key, an action outside the grant (a_session_acts_only_within_its_grant, sessions_coexist_with_their_own_limits) and a session key that tries to withdraw, revoke or grant itself more (deposit_session_and_withdraw)."
     },
     {
       "claim": "A passkey owns an account",
       "files": [
-        "programs/tredio/src/auth.rs"
+        "programs/tredio/src/auth.rs",
+        "backend/src/api/passkey-assertion.ts",
+        "programs/tests/tests/passkey.rs",
+        "programs/tests/tests/regressions.rs",
+        "backend/test/passkey-assertion.test.ts"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "passkey_owner_requests",
+          "file": "programs/tests/tests/passkey.rs"
+        },
+        {
+          "name": "a_passkey_request_needs_user_verification_from_the_apps_origin",
+          "file": "programs/tests/tests/regressions.rs"
+        },
+        {
+          "name": "real_chromium_client_data_passes",
+          "file": "programs/tredio/src/auth.rs"
+        }
+      ],
+      "testFiles": [
+        "backend/test/passkey-assertion.test.ts"
+      ],
       "commands": [],
       "transactions": [
         "5nnzCkiZD2ZgtWCn6RFVPWvrMYKzCUhUt2NKGqtfG8DzWKCtKzm47P2JV8f8zRdvbibQ3B1Xjy5V8RrHLDJCB2eg"
       ],
-      "check": "A passkey sign-up, opening the account and granting the session in one transaction through the secp256r1 precompile (5nnzCkiZ); the program's client-data parser is tested on assertions captured from Chromium's virtual authenticator, and the live passkey spec signs up through a real browser authenticator."
+      "check": "A passkey sign-up, opening the account and granting the session in one transaction through the secp256r1 precompile (5nnzCkiZ); passkey_owner_requests and a_passkey_request_needs_user_verification_from_the_apps_origin refuse replays, other passkeys, a tap without user verification and other origins, and real_chromium_client_data_passes parses assertions captured from Chromium's virtual authenticator; the API checks owner approvals by passkey under the same rules (passkey-assertion.test.ts), and the live passkey spec signs up through a real browser authenticator."
     },
     {
       "claim": "No SOL needed",
       "files": [
-        "apps/relayer"
+        "apps/relayer",
+        "apps/relayer/test/sponsor.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "apps/relayer/test/sponsor.test.ts"
+      ],
       "commands": [],
       "transactions": [
         "2Gpg3iPkm6ZZ6EGXVYQ4rCRxjx1mBkpJF3tb6QGF7HNoytd2kiUuY9bjL6gWXwo1NQXQ1Tyc7hPZz3idFFPvm651",
         "5dRvvVMNcp67oBgBh114Jx5AfsraZ8THrVnZu5DwpXdbrRXqeSPbJw9iCsJrBG8AbcMiZqNmpxMhvstAz169uqPC"
       ],
-      "check": "The sponsor is the fee payer of the transactions above; it pays only for allowlisted person-facing instructions, a wallet that only sets its own priority fee, as Solflare does, is still sponsored (a withdrawal approved in the Solflare extension, 2Gpg3iPk), and one that changes anything else pays its own fee instead (5dRvvVMN)."
+      "check": "The sponsor is the fee payer of the transactions above; it pays only for allowlisted person-facing instructions, a wallet that only sets its own priority fee, as Solflare does, is still sponsored (a withdrawal approved in the Solflare extension, 2Gpg3iPk), and one that changes anything else pays its own fee instead (5dRvvVMN); sponsor.test.ts checks what it co-signs, where its address may stand, its budgets and the token accounts it opens once each."
     },
     {
       "claim": "Fake accounts gain little, with no identity check",
       "files": [
         "backend/src/activation/puzzle.ts",
         "packages/sdk/src/standing.ts",
-        "apps/relayer/src/allowance.ts"
+        "apps/relayer/src/allowance.ts",
+        "backend/test/puzzle.test.ts",
+        "packages/sdk/test/standing.test.ts",
+        "apps/relayer/test/allowance.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "backend/test/puzzle.test.ts",
+        "packages/sdk/test/standing.test.ts",
+        "apps/relayer/test/allowance.test.ts"
+      ],
       "commands": [],
       "transactions": [],
-      "check": "A sign-up solves a proof of work bound to the new account (about a million SHA-256 hashes, in Web Workers while the passkey prompt is up) before the API signs its ticket, and each account a network opens in an hour after its first three doubles it; `GET /v1/accounts/<account>/standing` shows the sponsor's allowance growing with days traded and volume; the trader and caller boards rank only accounts with a record."
+      "check": "A sign-up solves a proof of work bound to the new account (about a million SHA-256 hashes, in Web Workers while the passkey prompt is up) before the API signs its ticket, and each account a network opens in an hour after its first three doubles it; `GET /v1/accounts/<account>/standing` shows the sponsor's allowance growing with days traded and volume; the trader and caller boards rank only accounts with a record. puzzle.test.ts, standing.test.ts and allowance.test.ts check each part."
     },
     {
       "claim": "No single key can change the programs",
@@ -184,6 +296,7 @@
         "scripts/verify.ts"
       ],
       "tests": [],
+      "testFiles": [],
       "commands": [
         "pnpm verify",
         "bun scripts/squads.ts status"
@@ -204,23 +317,32 @@
         "backend/test/blinks.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "backend/test/blinks.test.ts"
+      ],
       "commands": [
         "bun scripts/blink-e2e.ts"
       ],
       "transactions": [
         "5r2M1x7pmMPU1tpmUGKzt92GRcGZnpyxC2Y6PkhWHD8cZMZuVZ2yuELU3fh99zuy5JvwNTS45Nxi5D2158GKmfW5"
       ],
-      "check": "A new wallet's one transaction, signed and paid by the wallet, that opened its Tredio account, drew test USDC, deposited and bought Up (5r2M1x7p); `bun scripts/blink-e2e.ts` repeats it from a new wallet, blinks.test.ts checks the action's shape and transaction, and `frontend/e2e/blink.live.spec.ts` trades through the app's Blink viewer."
+      "check": "A new wallet's one transaction, signed and paid by the wallet, that opened its Tredio account, drew test USDC, deposited and bought Up (5r2M1x7p); `bun scripts/blink-e2e.ts` repeats it from a new wallet, blinks.test.ts checks the action's shape and transaction (and that it offers no perp while perp opens are paused), and `frontend/e2e/blink.live.spec.ts` trades through the app's Blink viewer."
     },
     {
       "claim": "Solflare is supported",
       "files": [
-        "frontend/src/lib/account/wallets.ts"
+        "frontend/src/lib/account/wallets.ts",
+        "frontend/test/wallet-signer.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "frontend/test/wallet-signer.test.ts"
+      ],
       "commands": [],
-      "transactions": [],
-      "check": "The app lists Wallet Standard wallets with Solflare first."
+      "transactions": [
+        "2Gpg3iPkm6ZZ6EGXVYQ4rCRxjx1mBkpJF3tb6QGF7HNoytd2kiUuY9bjL6gWXwo1NQXQ1Tyc7hPZz3idFFPvm651"
+      ],
+      "check": "The app lists Wallet Standard wallets with Solflare first, and a Solflare withdrawal went out with the sponsor paying although the wallet set its own priority fee (2Gpg3iPk); wallet-signer.test.ts checks the order and that a wallet changing only its fee keeps the sponsor."
     },
     {
       "claim": "The deployed programs are this source",
@@ -229,11 +351,15 @@
         "SECURITY.md"
       ],
       "tests": [],
+      "testFiles": [],
       "commands": [
         "pnpm verify"
       ],
-      "transactions": [],
-      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild."
+      "transactions": [
+        "5ZdmwYCxHfwVHwLApEohvYgbumbTZzANHbqpkE61aNyr9rEKcRxMLKpa9KFy3tkvm2sYWKhHjuNiheCAu9bUjdGQ",
+        "2QkpfXBiVoF61GA3tQvY58yVXdpBiLcZRn6WpWRRKKAF8vBmNQtuos1HWtAfCjtMaguexjxaVi8eD4CQisVoQhZp"
+      ],
+      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild; the multisig upgraded `tredio` to its reproducible build `1e0fd88a` (5ZdmwYCx) and `tredio_faucet` to `4713b25a` (2QkpfXBi), each the build `deployments/devnet.json` recorded then."
     },
     {
       "claim": "The IDLs are on chain",
@@ -241,84 +367,131 @@
         "programs/idl"
       ],
       "tests": [],
+      "testFiles": [],
       "commands": [],
-      "transactions": [],
-      "check": "Published through the program metadata program; `anchor idl fetch` returns the same IDL as programs/idl."
+      "transactions": [
+        "4NXaFzsb9BUmPk7AkjEKSvzEBjcA8yKTGGjymiazjgjbWz3nTPXr5p37xoqaxFgvekEBmLrNhmm7dEKRRL7M4uC9",
+        "5HqkuEDtG4EPMKBbDWhP6WMdP5GvCAojRWuKrHgr3rbSnAvMaemig4TvXXQXLKXHPQ3M3iUi8MsKgNLTebXY3gVm"
+      ],
+      "check": "Published through the program metadata program (`tredio`'s IDL written in 4NXaFzsb, the faucet's in 5HqkuEDt); `anchor idl fetch` returns the same IDL as programs/idl."
     },
     {
       "claim": "The money rules are proved",
       "files": [
-        "proofs/README.md"
+        "proofs/README.md",
+        "programs/tests/tests/model.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "series_sequences_match_the_model",
+          "file": "programs/tests/tests/model.rs"
+        },
+        {
+          "name": "the_clamp_matches_the_model",
+          "file": "programs/tests/tests/model.rs"
+        },
+        {
+          "name": "the_taker_fee_matches_the_model",
+          "file": "programs/tests/tests/model.rs"
+        }
+      ],
+      "testFiles": [],
       "commands": [
         "cd proofs && lake build && lake env lean Axioms.lean",
         "cargo test --release --test model"
       ],
       "transactions": [],
-      "check": "`cd proofs && lake build && lake env lean Axioms.lean`: 15 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program."
+      "check": "`cd proofs && lake build && lake env lean Axioms.lean`: 15 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program (series_sequences_match_the_model, the_clamp_matches_the_model, the_taker_fee_matches_the_model)."
     },
     {
       "claim": "Trend coins open with their first buy",
       "files": [
-        "programs/tredio/src/instructions/coins.rs"
+        "programs/tredio/src/instructions/coins.rs",
+        "programs/tests/tests/coins.rs",
+        "apps/relayer/test/sponsor.test.ts"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "name": "buy_sell_and_curation_shares",
+          "file": "programs/tests/tests/coins.rs"
+        }
+      ],
+      "testFiles": [
+        "apps/relayer/test/sponsor.test.ts"
+      ],
       "commands": [],
       "transactions": [
         "244oKGxyPrK1PT5UXy7v81imA8m2D8b7ErFHLN6uFEtuy9xvzpvWfJWKGrY2P39zqP9xr3Hg19DapUNkegZwQPSC"
       ],
-      "check": "A coin's curve created together with a session buy (244oKGxy)."
+      "check": "A coin's curve created together with a session buy (244oKGxy); buy_sell_and_curation_shares trades a coin on its curve, and the sponsor pays for an opening only beside a buy (sponsor.test.ts)."
     },
     {
       "claim": "Autopilot trades only through a session the owner grants",
       "files": [
         "apps/autopilot",
-        "packages/autopilot"
+        "packages/autopilot",
+        "apps/autopilot/test/executor.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "apps/autopilot/test/executor.test.ts"
+      ],
       "commands": [],
       "transactions": [
         "4vmBaz7LBAEefnBhcYucxUxdt15yMmwyYdy64qM9uZTnqzgDJvgjLN8Gsdnv4NcAP4SbYV36pbqGvdvwVc54js5K"
       ],
-      "check": "A grant to Autopilot's key with a 50 USDC daily cap and Autopilot's actions only (4vmBaz7L); the executor re-reads the session before every trade and pauses the rule when it ends."
+      "check": "A grant to Autopilot's key with a 50 USDC daily cap and Autopilot's actions only (4vmBaz7L); the executor re-reads the session before every trade and pauses the rule when it ends (executor.test.ts, which needs a database)."
     },
     {
       "claim": "Paid signals are committed before anyone can read them",
       "files": [
-        "backend/src/signals"
+        "backend/src/signals",
+        "packages/autopilot/test/signals.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "packages/autopilot/test/signals.test.ts"
+      ],
       "commands": [],
       "transactions": [
         "5jvQSuaQGu9p7nRzGMuT3482gL2W1Xqa41n7wFku8qaFhv3UZtowcvCHakCCecrFeGj4gAHfkAJk5XEYqxmTr8j4",
         "5jaH1YZXtMcgwnc7HzWgFxiQvECqGNXjav6QoZGqLEBZv7azUpTHvjVrX2bLrfNm9eQiuP8jEKyim99P8D5ZuymC"
       ],
-      "check": "A leader's commitment memo (5jvQSuaQ) and a buyer's early-access payment (5jaH1YZX)."
+      "check": "A leader's commitment memo (5jvQSuaQ) and a buyer's early-access payment (5jaH1YZX); signals.test.ts checks that the commitment covers every field the leader chose and that a week's key opens that week's signals only."
     },
     {
       "claim": "Attention sits beside price",
       "files": [
         "backend/src/markets/phoenix.ts",
-        "frontend/src/features/trend/MarketCard.tsx"
+        "frontend/src/features/trend/MarketCard.tsx",
+        "backend/test/phoenix.test.ts"
       ],
       "tests": [],
+      "testFiles": [
+        "backend/test/phoenix.test.ts"
+      ],
       "commands": [],
       "transactions": [],
-      "check": "A trend matching a Phoenix perpetual shows its mark price, funding and open interest and both series on one percent axis; read only, from Phoenix's public API."
+      "check": "A trend matching a Phoenix perpetual shows its mark price, funding and open interest and both series on one percent axis; read only, from Phoenix's public API; phoenix.test.ts checks the quotes, the ticker matching and an outage."
     },
     {
       "claim": "Agents can verify and pay",
       "files": [
         "packages/mcp/README.md",
-        "backend/src/x402"
+        "backend/src/x402",
+        "packages/mcp/test/verify.test.ts",
+        "packages/mcp/test/x402.test.ts",
+        "backend/test/x402.test.ts"
       ],
-      "tests": [
-        "verify_index"
+      "tests": [],
+      "testFiles": [
+        "packages/mcp/test/verify.test.ts",
+        "packages/mcp/test/x402.test.ts",
+        "backend/test/x402.test.ts"
       ],
       "commands": [],
       "transactions": [],
-      "check": "The MCP server's `verify_index` checks a value's signatures itself; `GET /v1/x402` lists the paid routes, settled as USDC transfers on Solana through the sponsor."
+      "check": "The MCP server's `verify_index` checks a value's signatures itself (verify.test.ts); `GET /v1/x402` lists the paid routes, settled as USDC transfers on Solana through the sponsor (x402.test.ts pays only within its limits, and x402.test.ts checks the paid routes, with a database)."
     }
   ]
 }

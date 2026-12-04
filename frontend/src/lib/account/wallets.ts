@@ -29,14 +29,16 @@ export function isUsable(w: Wallet): w is SolanaWallet {
   return Boolean(f[StandardConnect] && f[SolanaSignTransaction] && f[SolanaSignMessage]) && (w.chains.length === 0 || w.chains.some((c) => c === CHAIN || c === "solana:devnet" || c === "solana:mainnet"));
 }
 
-/** Wallets on this page that Tredio can use, Solflare first, then Phantom, then the rest by name. */
+/** The order wallets are offered in: Solflare first, then Phantom, then the rest by name. */
+export function walletOrder(a: { name: string }, b: { name: string }): number {
+  const rank = (n: string) => (/solflare/i.test(n) ? 0 : /phantom/i.test(n) ? 1 : 2);
+  return rank(a.name) - rank(b.name) || a.name.localeCompare(b.name);
+}
+
+/** Wallets on this page that Tredio can use, in `walletOrder`. */
 export function listWallets(): SolanaWallet[] {
   if (typeof window === "undefined") return [];
-  const rank = (n: string) => (/solflare/i.test(n) ? 0 : /phantom/i.test(n) ? 1 : 2);
-  return getWallets()
-    .get()
-    .filter(isUsable)
-    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+  return getWallets().get().filter(isUsable).sort(walletOrder);
 }
 
 /** Calls `cb` whenever a wallet registers or leaves; returns the unsubscribe. */
