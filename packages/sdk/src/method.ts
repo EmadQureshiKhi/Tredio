@@ -60,7 +60,7 @@ export const METHOD_BEFORE_LUNARCRUSH: Method = {
 };
 
 /** When the move to LunarCrush starts (unix seconds), and how long it takes. */
-export const LUNARCRUSH_TRANSITION_FROM_SEC = Date.UTC(2026, 11, 4, 16, 0, 0) / 1000;
+export const LUNARCRUSH_TRANSITION_FROM_SEC = Date.UTC(2026, 11, 4, 6, 0, 0) / 1000;
 export const LUNARCRUSH_TRANSITION_SEC = 86_400;
 
 /**
