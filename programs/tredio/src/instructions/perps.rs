@@ -8,7 +8,9 @@
 //! to be stale: `request_perp` records the order with the registry's current run id and escrows
 //! the margin; `execute_perp` (anyone; the keeper) fills it at the first index a newer report set,
 //! read from the registry's history even if later reports exist. A request cannot be cancelled;
-//! it is refunded only if no newer report arrives before its deadline. While a report's raw value
+//! an open is refunded if no newer report arrives before its deadline, and a close always completes
+//! (at the worse of the oldest and latest checkpoints if its report left the history before anyone
+//! executed it, so waiting is never worth anything to its owner). While a report's raw value
 //! is more than `GAP_BPS` away from its clamped index, the next reports' direction is known, so
 //! new positions in that direction are refused until the index catches up.
 //!
@@ -21,7 +23,7 @@ use anchor_lang::prelude::*;
 
 use crate::error::TredioError;
 use crate::math::{mul_div_ceil, mul_div_floor, UWAD};
-use crate::registry::{Registry, Trend, INDEX_SCALE, STATUS_ACTIVE, STATUS_RETIRED};
+use crate::registry::{Fill, Registry, Trend, INDEX_SCALE, STATUS_ACTIVE, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
 
 const ONE_USDC: u128 = 1_000_000;
@@ -521,19 +523,45 @@ pub struct ExecutePerp<'info> {
 /// How long after its deadline a pending open may still fill at the report that answered it.
 pub const EXECUTE_GRACE_SECS: i64 = 300;
 
-/// Anyone fills a pending request at the first index a newer report set, or refunds it after its
-/// deadline (an open answered in time but executed more than `EXECUTE_GRACE_SECS` after its
-/// deadline refunds too). Refusals of the order itself refund it instead of failing, so the keeper's call
-/// always clears it.
+/// The index a close fills at once the first report after its request has left the history: the
+/// worse for the trader of the oldest checkpoint still held and the latest, so an owner who lets a
+/// close wait (or executes it themself) gains nothing over closing at the latest report.
+pub fn late_close_index(is_long: bool, oldest: u64, latest: u64) -> u64 {
+    if is_long {
+        oldest.min(latest)
+    } else {
+        oldest.max(latest)
+    }
+}
+
+#[event]
+pub struct LateCloseFilled {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub request_run: u64,
+    pub oldest_run: u64,
+    pub oldest_index: u64,
+    pub latest_run: u64,
+    pub latest_index: u64,
+    pub exit_index: u64,
+}
+
+/// Anyone fills a pending request at the first index a newer report set. An open refunds after its
+/// deadline (and when answered in time but executed more than `EXECUTE_GRACE_SECS` after its
+/// deadline, or when that first index left the history). A close has no deadline: it completes at
+/// the first report after it, at the worse of the oldest and latest checkpoints once that report
+/// left the history (`late_close_index`), or at the final index when the trend retired first.
+/// Refusals of the order itself (its acceptable index) refund or reopen it instead of failing, so
+/// the keeper's call always clears it.
 pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let (fill, retired, gap_long, gap_short, active) = {
+    let (fill, retired, gap_long, gap_short, active, final_index, retired_at) = {
         let reg = ctx.accounts.registry.load()?;
         let p = &ctx.accounts.position;
         require!(p.state == PENDING_OPEN || p.state == PENDING_CLOSE, TredioError::NotPending);
         let t = reg.slot_of(p.slot, p.trend_number)?;
         let gap = |a: u64, b: u64| (a as u128) * BPS > (b as u128) * (BPS + GAP_BPS);
-        (t.first_after(p.request_run), t.status == STATUS_RETIRED, gap(t.raw, t.index), gap(t.index, t.raw), t.status == STATUS_ACTIVE)
+        (t.fill_after(p.request_run), t.status == STATUS_RETIRED, gap(t.raw, t.index), gap(t.index, t.raw), t.status == STATUS_ACTIVE, t.index, t.status_since)
     };
     let m = &mut ctx.accounts.market;
     if m.trend_number == 0 {
@@ -544,31 +572,54 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     if e.bump == 0 {
         e.bump = ctx.bumps.earner;
     }
-    let Some(cp) = fill else {
-        require!(now > ctx.accounts.position.deadline || retired, TredioError::NotYet);
+    let p = &ctx.accounts.position;
+    let acceptable = |index: u64| if p.is_long == (p.state == PENDING_OPEN) { index <= p.acceptable_index } else { index >= p.acceptable_index };
+    if p.state == PENDING_CLOSE {
+        let index = match fill {
+            Fill::At(cp) => cp.index,
+            Fill::Gone { oldest, latest } => {
+                let index = late_close_index(p.is_long, oldest.index, latest.index);
+                emit!(LateCloseFilled {
+                    account: p.account,
+                    seq: p.seq,
+                    request_run: p.request_run,
+                    oldest_run: oldest.run,
+                    oldest_index: oldest.index,
+                    latest_run: latest.run,
+                    latest_index: latest.index,
+                    exit_index: index
+                });
+                index
+            }
+            // The trend retired with no report after the request: it settles at the final index, as `settle_retired` would.
+            Fill::NotYet if retired => return close(ctx, final_index, retired_at, true),
+            Fill::NotYet => return err!(TredioError::NotYet),
+        };
+        if !acceptable(index) {
+            return refund_or_reopen(ctx, 2);
+        }
+        return close(ctx, index, now, false);
+    }
+    let Fill::At(cp) = fill else {
+        // No newer report in time, or its first one left the history: the open is refunded.
+        require!(now > p.deadline || retired, TredioError::NotYet);
         return refund_or_reopen(ctx, 1);
     };
-    let p = &ctx.accounts.position;
-    let acceptable = if p.is_long == (p.state == PENDING_OPEN) { cp.index <= p.acceptable_index } else { cp.index >= p.acceptable_index };
-    if !acceptable {
+    if !acceptable(cp.index) {
         return refund_or_reopen(ctx, 2);
     }
-    if p.state == PENDING_OPEN {
-        // Executed long after its deadline (the keeper stalled), an open refunds instead of filling
-        // at an old price: nobody gets to pick when to open at a price already public.
-        if now > p.deadline.saturating_add(EXECUTE_GRACE_SECS) {
-            return refund_or_reopen(ctx, 1);
-        }
-        if !active {
-            return refund_or_reopen(ctx, 3);
-        }
-        if (p.is_long && gap_long) || (!p.is_long && gap_short) {
-            return refund_or_reopen(ctx, 7);
-        }
-        open(ctx, cp.index, cp.run, now)
-    } else {
-        close(ctx, cp.index, now, false)
+    // Executed long after its deadline (the keeper stalled), an open refunds instead of filling
+    // at an old price: nobody gets to pick when to open at a price already public.
+    if now > p.deadline.saturating_add(EXECUTE_GRACE_SECS) {
+        return refund_or_reopen(ctx, 1);
     }
+    if !active {
+        return refund_or_reopen(ctx, 3);
+    }
+    if (p.is_long && gap_long) || (!p.is_long && gap_short) {
+        return refund_or_reopen(ctx, 7);
+    }
+    open(ctx, cp.index, cp.run, now)
 }
 
 /// A pending open is refunded and its account closed; a pending close goes back to open.
@@ -851,6 +902,15 @@ mod tests {
         assert_eq!(open_terms(123_456_789, 27_500, 50_012_345).unwrap(), (123_118_213, 338_576, 338_575_085, 6_769_830_228_916_480_520));
         assert_eq!(notional(5_982_053_820_000_000_000, 50 * P).unwrap(), 299_102_691);
         assert_eq!(split_fee(299_103), (179_461, 44_865, 74_777));
+    }
+
+    #[test]
+    fn a_late_close_takes_the_worse_price_for_the_trader() {
+        // A long sells: the lower of the two; a short buys back: the higher.
+        assert_eq!(late_close_index(true, 50 * P, 52 * P), 50 * P);
+        assert_eq!(late_close_index(true, 58 * P, 52 * P), 52 * P);
+        assert_eq!(late_close_index(false, 50 * P, 52 * P), 52 * P);
+        assert_eq!(late_close_index(false, 58 * P, 52 * P), 58 * P);
     }
 
     #[test]

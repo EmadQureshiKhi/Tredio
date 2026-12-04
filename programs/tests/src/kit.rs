@@ -96,6 +96,18 @@ impl Sent {
         assert!(self.err.is_some(), "expected {name}, but it succeeded");
         assert!(self.logs.iter().any(|l| l.contains(name)), "expected {name}, got {:?}\n{}", self.err, self.logs.join("\n"));
     }
+
+    /// Every event of type `T` the transaction emitted, in order.
+    pub fn events<T: anchor_lang::Discriminator + anchor_lang::AnchorDeserialize>(&self) -> Vec<T> {
+        use base64::Engine as _;
+        self.logs
+            .iter()
+            .filter_map(|l| l.strip_prefix("Program data: "))
+            .filter_map(|b| base64::engine::general_purpose::STANDARD.decode(b).ok())
+            .filter(|d| d.len() >= 8 && d[..8] == *T::DISCRIMINATOR)
+            .filter_map(|d| T::try_from_slice(&d[8..]).ok())
+            .collect()
+    }
 }
 
 pub fn upgradeable_loader() -> Address {

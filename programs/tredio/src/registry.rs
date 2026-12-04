@@ -112,7 +112,7 @@ impl Params {
 
 #[zero_copy]
 #[repr(C)]
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq, Eq)]
 pub struct Checkpoint {
     pub at: i64,
     pub index: u64,
@@ -132,6 +132,18 @@ pub struct Settled {
 
 pub const SETTLED_FINAL: u64 = 1;
 pub const SETTLED_MISSED: u64 = 2;
+
+/// Where a pending perp request fills (`Slot::fill_after`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fill {
+    /// The first index a report newer than the request set.
+    At(Checkpoint),
+    /// The history no longer shows which checkpoint came first after the request: only the oldest
+    /// one still held and the latest are known.
+    Gone { oldest: Checkpoint, latest: Checkpoint },
+    /// No report newer than the request yet.
+    NotYet,
+}
 
 #[zero_copy]
 #[repr(C)]
@@ -368,14 +380,16 @@ impl Slot {
         }
     }
 
-    /// The first index set by a report newer than `run`, if the history still holds it. Once the
-    /// history is full and its oldest entry is already newer than `run`, the first one may have
-    /// rolled out, so there is no answer (a later checkpoint would let a caller pick the moment).
-    pub fn first_after(&self, run: u64) -> Option<Checkpoint> {
-        if self.history_len as usize == HISTORY_LEN && self.history[self.history_head as usize].run > run {
-            return None;
+    /// Where a request made at registry run `run` fills: the first index a newer report set, while
+    /// the history still holds it. Once the history is full and its oldest entry is already newer
+    /// than `run`, the first one may have rolled out: only the oldest checkpoint still held and the
+    /// latest are known (a later checkpoint chosen freely would let a caller pick the moment).
+    pub fn fill_after(&self, run: u64) -> Fill {
+        let (head, len) = (self.history_head as usize, self.history_len as usize);
+        if len == HISTORY_LEN && self.history[head].run > run {
+            return Fill::Gone { oldest: self.history[head], latest: self.history[(head + len - 1) % HISTORY_LEN] };
         }
-        (0..self.history_len as usize).map(|k| self.history[(self.history_head as usize + k) % HISTORY_LEN]).find(|c| c.run > run)
+        (0..len).map(|k| self.history[(head + k) % HISTORY_LEN]).find(|c| c.run > run).map_or(Fill::NotYet, Fill::At)
     }
 
     /// The settlement of `expiry`: (finalized, value). A retired trend settles every expiry at or

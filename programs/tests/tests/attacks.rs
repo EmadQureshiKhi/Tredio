@@ -417,6 +417,46 @@ fn v4_small_orders_cannot_hold_every_seat() {
     assert_eq!(usdc(&o, &newcomer), 100 * USDC);
 }
 
+/// V6: a perp close fills at the first report after its request; if nobody executed it while the
+/// trend's 96-checkpoint history still held that report, the position went back to open. The close
+/// now completes, at whichever of the oldest checkpoint still held and the latest one is worse for
+/// the trader, so waiting buys the owner nothing.
+#[test]
+fn v6_a_pending_close_completes_after_its_report_left_the_history() {
+    let mut p = perps(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
+    let pos = p.request_open(a, &s, 100 * USDC);
+    p.report(50 * P, 10);
+    let payer = p.o.s.w.payer.pubkey();
+    p.execute(a, pos, payer).ok();
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
+    p.o.s
+        .w
+        .send(
+            &[&s],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestClose { acceptable_index: 0 },
+                vec![r(p.o.s.config), r(p.o.registry), w(a), w(pos), rs(s.pubkey())],
+            )],
+        )
+        .ok();
+    // 97 reports go by unexecuted: up to 58 points, then down to 52, so the history's oldest entry
+    // (about 50.6) and its latest (52) are both above the first report after the request (50.5).
+    for i in 0..97u64 {
+        let index = if i < 80 { 50 * P + 500_000 + i * 100_000 } else { 58 * P - (i - 80) * 375_000 };
+        p.report(index, 10);
+    }
+    let oldest = p.o.slot(0).history[p.o.slot(0).history_head as usize].index;
+    let latest = p.o.slot(0).index;
+    let sent = p.execute(a, pos, payer);
+    sent.ok();
+    assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.lamports == 0).unwrap_or(true), "the close completed, the position is gone");
+    let closed = sent.events::<tredio::instructions::PositionClosed>();
+    assert_eq!(closed.len(), 1, "closed once");
+    assert_eq!(closed[0].exit_index, oldest.min(latest), "at the worse of the oldest held and the latest index for a long");
+}
+
 /// A withdrawal into the vault itself (which would take the amount off the owner's balance and
 /// keep it) is refused by Anchor's duplicate mutable account check.
 #[test]
