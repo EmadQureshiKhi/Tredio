@@ -11,7 +11,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 2. Draw test USDC on the deposit page, open a trend, and buy Up or open a perp.
    The trade needs no second prompt: your session key signs it, within limits the program enforces.
 3. Open the status page to see the oracle's signer set, the enclave signer's attestation, the last report and the service fleet.
-4. Open any trend that is trading to see its index, the sources behind it and the book; one linked to a Phoenix market (Jensen Huang's testimony, linked to NVDA) shows that market's price beside its index.
+4. Open any trend that is trading to see its index, the sources behind it and the book; one that matches a Phoenix market (Microsoft, `equity:msft`, matched to Phoenix's MSFT by its ticker) shows that market's price beside its index.
    A trend with fewer than two live sources holds its index and pauses trading until a second source reads it again; the status page counts those apart.
 5. Clone the repository and run `pnpm install && pnpm verify` to check the claims below against devnet.
 
