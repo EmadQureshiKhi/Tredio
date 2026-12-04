@@ -179,6 +179,20 @@ interface Cached {
 const MAX_CACHE = 20_000;
 /** How long an unavailable answer is kept before the same reading is asked again. */
 const RETRY_AFTER_MS = 120_000;
+/** A LunarCrush count that failed for good for its window (another topic, no data, missing hours, a paid topic): not asked again for six hours. */
+export const LUNARCRUSH_REFUSED_RETRY_MS = 6 * 3_600_000;
+/** Any other failed LunarCrush count (a timeout, a rest, a 5xx): asked again in fifteen minutes. */
+export const LUNARCRUSH_RETRY_MS = 15 * 60_000;
+
+/**
+ * When a failed count is asked again. Most sources are free, so two minutes. LunarCrush's calls are a
+ * fixed pool the collector and every signer share, and each signer asks again on its own: a failure
+ * there waits longer, so one reading that cannot be counted again never drains the pool.
+ */
+export function retryAfterMs(source: CountedSource, message: string): number {
+  if (source !== "lunarcrush") return RETRY_AFTER_MS;
+  return /asked for|answered for|no data|hourly buckets|paid plan|no topic/i.test(message) ? LUNARCRUSH_REFUSED_RETRY_MS : LUNARCRUSH_RETRY_MS;
+}
 
 /** What a signer counted for one trend's readings. */
 export interface ItemCheck {
@@ -302,11 +316,11 @@ export class Verifier {
     }
     const running = this.pending.get(key);
     if (running) return running;
-    // A value stays good while the reading can still count (a week covers every window); a failure is asked again in two minutes.
+    // A value stays good while the reading can still count (a week covers every window); a failure is asked again later (retryAfterMs).
     const keep = this.clock() + 7 * 86_400_000;
     const job = this.countNow(source, ref)
       .then((value): Outcome => this.remember(key, { kind: "value", value }, keep))
-      .catch((e: Error): Outcome => this.remember(key, { kind: "unavailable", reason: e.message.slice(0, 160) }, this.clock() + RETRY_AFTER_MS))
+      .catch((e: Error): Outcome => this.remember(key, { kind: "unavailable", reason: e.message.slice(0, 160) }, this.clock() + retryAfterMs(source, e.message)))
       .finally(() => this.pending.delete(key));
     this.pending.set(key, job);
     return job;
