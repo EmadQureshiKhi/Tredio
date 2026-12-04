@@ -52,6 +52,13 @@ export interface CollectorConfig {
   lunarcrushRefreshSec: number;
   /** Candidates' LunarCrush refresh; defaults to twice lunarcrushRefreshSec. */
   lunarcrushCandidateRefreshSec?: number;
+  /**
+   * LunarCrush readings per tick. Each costs one call here and one at each signer host that counts
+   * it again, so the collector's reserve must cover the hosts' counts of a full tick above the
+   * point where they stop (LUNARCRUSH_RESERVE >= the signers' LUNARCRUSH_MIN_REMAINING + hosts * this):
+   * every reading the collector takes, the signers can still count.
+   */
+  maxLunarcrushPerTick?: number;
   gdeltRefreshSec: number;
   nansenRefreshSec: number;
   wikipediaRefreshSec: number;
@@ -72,6 +79,7 @@ export interface CollectorConfig {
 }
 
 export const DEFAULT_BLUESKY_REFRESH_SEC = 1_800;
+export const DEFAULT_LUNARCRUSH_PER_TICK = 8;
 export const DEFAULT_GDELT_TICK_BUDGET_MS = 40_000;
 /**
  * After an empty GDELT answer, a trend whose last reading still counts is asked again this soon (or
@@ -344,7 +352,7 @@ export class Collector {
           const rank = (t: Tracked) => (t.live ? (others(t) < METHOD.minSources ? 0 : 1) : 2);
           return rank(a) - rank(b) || age(b, "lunarcrush") - age(a, "lunarcrush");
         });
-      for (const t of queue) {
+      for (const t of queue.slice(0, this.cfg.maxLunarcrushPerTick ?? DEFAULT_LUNARCRUSH_PER_TICK)) {
         const topic = t.lunarcrushTopic!;
         try {
           const n = await lc.creators(topic, to - MENTIONS_WINDOW_SEC, to);

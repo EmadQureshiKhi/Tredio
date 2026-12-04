@@ -63,7 +63,7 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 | Source | Weight | Clip | Saturation `K` | `maxAgeSec` | Fades from |
 | - | - | - | - | - | - |
-| LunarCrush | 0.6 | 200,000 | 20,000 | 28,800 | 21,600 |
+| LunarCrush | 0.6 | 200,000 | 20,000 | 43,200 | 32,400 |
 | Bluesky | 0.2 | 10,000 | 1,000 | 7,200 | 5,400 |
 | GDELT | 0.15 | 20,000 | 3,000 | 43,200 | 32,400 |
 | Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 | 129,600 |
@@ -98,9 +98,14 @@ A reading is the number of distinct creators who posted about the topic in each 
 LunarCrush keeps classifying posts for hours after they are made: on 2026-12-04, closed hours of Spotify Wrapped (60 to 440 creators an hour) changed by 0 to 4 creators over the following hours, so a window counted again comes back within a fraction of a percent.
 An hour in which nobody posted carries no count and adds zero; an answer missing an hour is incomplete and is no reading.
 
-One account's keys share its daily calls (LunarCrush's terms forbid spreading calls over accounts or keys to get around that limit).
-Each answer says how many calls the account has left today; the collector keeps a reserve for the signers and the radar (`LUNARCRUSH_RESERVE`), renews a live trend's reading every four hours and a candidate's every eight, and serves live trends that wait for a second source first.
-A reading costs one call at the collector and one at each signer host that counts it again, so seven live trends cost about 250 calls a day.
+A cashtag topic comes back under its asset's topic (`$sol` as `solana`), which is the asset the ticker names, so it counts; any other topic must come back under its own name.
+
+One account's keys share its calls (LunarCrush's terms forbid spreading calls over accounts or keys to get around its limits).
+Each answer says how many calls the account has left (`x-rate-limit-day-remaining`); the collector keeps a reserve (`LUNARCRUSH_RESERVE`, 150) and takes at most eight readings a tick, and the signers stop counting at 60 calls left, so every reading the collector takes, the five hosts can still count again.
+The collector renews a live trend's reading every six hours and a candidate's every twelve, and serves live trends that wait for a second source first.
+A reading costs one call at the collector and one at each signer host that counts it again, so seven live trends cost about 170 calls a day.
+On the free plan the calls are a one-time allowance of about a thousand, not a daily one (the remaining count fell with every call and did not return): at that pace LunarCrush lasts about five days, after which its readings fade out of every index over three hours (each update clamped to 20%).
+LunarCrush's Light plan (2,000 calls a day) keeps it going.
 A topic that needs a paid plan, or a key LunarCrush refuses, only takes LunarCrush out of that trend's blend: the trend keeps its other sources.
 
 ## What a signer checks before it signs

@@ -52,6 +52,9 @@ describe("LunarCrush readings", () => {
 
   test("a topic answered under another name, an unknown topic and a missing hour are no reading, never zero", () => {
     expect(() => parseLunarcrushSeries(series("$huang", () => 1), "jensen huang", from, to)).toThrow(LunarcrushNoReading);
+    // A cashtag comes back under its asset's topic: that is the asset, so it counts.
+    expect(parseLunarcrushSeries(series("solana", () => 2), "$sol", from, to)).toBe(48);
+    expect(() => parseLunarcrushSeries({ config: {}, data: series("x", () => 1).data }, "$sol", from, to)).toThrow(LunarcrushNoReading);
     expect(() => parseLunarcrushSeries({ config: { topic: "zz unknown" }, data: [] }, "zz unknown", from, to)).toThrow(LunarcrushNoReading);
     expect(() => parseLunarcrushSeries(series("gta 6", () => 5, 23), "gta 6", from, to)).toThrow(LunarcrushNoReading);
     expect(() => parseLunarcrushSeries({ error: "You must have an active Individual or higher subscription" }, "gta 6", from, to)).toThrow("malformed");

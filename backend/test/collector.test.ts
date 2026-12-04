@@ -305,6 +305,15 @@ describe("Collector", () => {
     expect(f.calls).toHaveLength(1);
   });
 
+  test("LunarCrush takes at most a tick's share of readings, so the signers can always count what it took", async () => {
+    for (let i = 0; i < 12; i++) await store.insertCandidate(candidate(`topic:c${i}`, { keywords: [`C${i}`], article: null }));
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 1)]]);
+    const s = sources();
+    const report = await new Collector(store, fakeChain([]), { ...s.deps, lunarcrush: lunarcrushOf(f) }, { ...cfg, maxLunarcrushPerTick: 8 }, quietLog).tick(NOW);
+    expect(report.measured.lunarcrush).toBe(8);
+    expect(f.calls).toHaveLength(8);
+  });
+
   test("a LunarCrush reading is renewed once its window is the refresh interval older, not every tick", async () => {
     await store.insertCandidate(candidate("topic:starlink"));
     const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 3)]]);

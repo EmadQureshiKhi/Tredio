@@ -130,7 +130,8 @@ export class Radar {
     const lc = this.feeds.lunarcrush;
     if (lc && run % (this.cfg.lunarcrushEvery ?? 3) === 0) {
       try {
-        const topics = await lc.trending(100);
+        // LunarCrush's list mixes in its own categories ("coins ai", "stocks technology"): those are groupings, not trends.
+        const topics = (await lc.trending(200)).filter((t) => !/^(coins|stocks|category|categories) /.test(t.topic));
         const rise = (t: { rank: number; rankHourAgo: number | null }) => (t.rankHourAgo === null ? 0 : t.rankHourAgo - t.rank);
         const picked = [...topics].sort((a, b) => rise(b) - rise(a) || a.rank - b.rank).slice(0, this.cfg.maxTopics ?? 12);
         for (const t of picked) {

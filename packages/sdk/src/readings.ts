@@ -226,15 +226,17 @@ export class LunarcrushNoReading extends Error {
 /**
  * Distinct creators per hour summed over the window's 24 buckets. LunarCrush answers a topic it
  * does not know under another name (`jensen huang` comes back as the `$huang` coin) or with no
- * buckets at all; both are no reading (LunarcrushNoReading), never a count of zero. A topic it
- * knows has a bucket for every hour, so a missing bucket means an incomplete answer; a bucket in
- * which nobody posted leaves `contributors_created` out, and counts zero.
+ * buckets at all; both are no reading (LunarcrushNoReading), never a count of zero. A cashtag is
+ * the one exception: LunarCrush answers it under its asset's topic (`$sol` comes back as `solana`),
+ * which is the asset the ticker names. A topic it knows has a bucket for every hour, so a missing
+ * bucket means an incomplete answer; a bucket in which nobody posted leaves `contributors_created`
+ * out, and counts zero.
  */
 export function parseLunarcrushSeries(json: unknown, topic: string, fromSec: number, toSec: number): number {
   const j = json as { config?: { topic?: unknown }; data?: unknown } | null;
   if (!j || typeof j !== "object" || !Array.isArray(j.data)) throw new Error("lunarcrush: malformed time-series response");
   const named = typeof j.config?.topic === "string" ? j.config.topic : null;
-  if (named !== topic) throw new LunarcrushNoReading(`asked for "${topic}", answered for "${named ?? "nothing"}"`);
+  if (named === null || (named !== topic && !topic.startsWith("$"))) throw new LunarcrushNoReading(`asked for "${topic}", answered for "${named ?? "nothing"}"`);
   if (j.data.length === 0) throw new LunarcrushNoReading(`no data for "${topic}"`);
   const seen = new Set<number>();
   let sum = 0;

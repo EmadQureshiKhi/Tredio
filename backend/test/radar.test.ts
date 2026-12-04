@@ -5,6 +5,8 @@ import { DEFAULT_RADAR, Radar, SOURCE_ATTRIBUTION } from "../src/radar";
 import { Bluesky } from "../src/sources/bluesky";
 import { CoinGecko } from "../src/sources/coingecko";
 import { GeckoTerminal } from "../src/sources/geckoterminal";
+import { Lunarcrush } from "../src/sources/lunarcrush";
+import { CallPacer } from "../src/sources/pacer";
 import { Wikipedia } from "../src/sources/wikipedia";
 import { Store } from "../src/store";
 import { fakeFetch, json, quietLog, testDb } from "./helpers";
@@ -252,3 +254,38 @@ describe("radar with free sources", () => {
     expect(SOURCE_ATTRIBUTION.bluesky_trend).toBeUndefined();
   });
 });
+
+describe("radar with LunarCrush", () => {
+  test("reads LunarCrush's trending topics every few runs, risers first, without its own categories, and the topic leads the keywords", async () => {
+    const topics = {
+      data: [
+        { topic: "coins ai", title: "AI", topic_rank: 1, topic_rank_1h_previous: 4, num_contributors: 383_488, num_posts: 691_338, interactions_24h: 2e9 },
+        { topic: "youtube", title: "YouTube", topic_rank: 3, topic_rank_1h_previous: 3, num_contributors: 186_453, num_posts: 365_177, interactions_24h: 2e9 },
+        { topic: "gta 6", title: "GTA 6", topic_rank: 9, topic_rank_1h_previous: 60, num_contributors: 20_656, num_posts: 23_475, interactions_24h: 9e6 },
+        { topic: "stocks technology", title: "Technology", topic_rank: 12, topic_rank_1h_previous: 90, num_contributors: 9_000, num_posts: 12_000, interactions_24h: 1e6 },
+      ],
+    };
+    const f = fakeFetch([
+      [/topics\/list/, () => json(topics, 200, { "x-rate-limit-day-remaining": "900" })],
+      [/pageviews\/top/, () => json({ items: [{ articles: [] }] })],
+    ]);
+    const lunarcrush = new Lunarcrush("k".repeat(40), f.impl, { pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }) });
+    const wikipedia = new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} });
+    const radar = new Radar(store, wikipedia, new Ai([assessor]), { ...DEFAULT_RADAR, narrativesEvery: 99, lunarcrushEvery: 2, autoApproveConfidence: 0.8 }, quietLog, { lunarcrush });
+    prompts.length = 0;
+    const first = await radar.tick(Date.parse("2026-12-04T12:00:00Z"));
+    expect(first.signals).toBe(2);
+    const prompt = prompts.join("\n");
+    // The riser (60th an hour ago, 9th now) comes first; LunarCrush's own categories never reach the review.
+    expect(prompt.indexOf('"gta 6"')).toBeLessThan(prompt.indexOf('"youtube"'));
+    expect(prompt).not.toContain("coins ai");
+    expect(prompt).not.toContain("stocks technology");
+    const rows = (await store.candidates("approved", 50)).filter((r) => r.source === "lunarcrush_topic");
+    expect(rows.length).toBe(2);
+    for (const r of rows) expect(["gta 6", "youtube"]).toContain(r.keywords[0]!);
+    // Every other run only.
+    await radar.tick(Date.parse("2026-12-04T14:00:00Z"));
+    expect(f.calls.filter((c) => c.url.includes("topics/list"))).toHaveLength(1);
+  });
+});
+

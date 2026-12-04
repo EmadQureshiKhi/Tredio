@@ -72,8 +72,8 @@ const schema = z.object({
   LUNARCRUSH_API_KEY: optional(z.string().min(16)),
   LUNARCRUSH_API_BASE: z.string().url().default("https://lunarcrush.com/api4/public"),
   LUNARCRUSH_RESERVE: z.coerce.number().int().min(0).default(150),
-  LUNARCRUSH_REFRESH_SEC: z.coerce.number().int().min(3600).default(14_400),
-  LUNARCRUSH_CANDIDATE_REFRESH_SEC: z.coerce.number().int().min(3600).default(28_800),
+  LUNARCRUSH_REFRESH_SEC: z.coerce.number().int().min(3600).default(21_600),
+  LUNARCRUSH_CANDIDATE_REFRESH_SEC: z.coerce.number().int().min(3600).default(43_200),
   /** Radar runs between LunarCrush trending-topic calls (one call each). */
   LUNARCRUSH_RADAR_EVERY: z.coerce.number().int().positive().default(3),
   /**

@@ -26,6 +26,6 @@ describe("stale readings", () => {
   });
 
   test("the windows mirror the enclave's maxAgeSec per source", () => {
-    expect(SOURCE_MAX_AGE_SEC).toEqual({ lunarcrush: 28_800, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 });
+    expect(SOURCE_MAX_AGE_SEC).toEqual({ lunarcrush: 43_200, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 });
   });
 });
