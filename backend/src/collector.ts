@@ -1,14 +1,12 @@
-import { boundTerms, gdeltQuery, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
-import type { KeyRing } from "./budget";
+import { ATTENTION_SOURCES, boundTerms, gdeltQuery, LUNARCRUSH_LAG_SEC, lunarcrushTopicOf, METHOD, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { assetClassOf, baseOf, CRYPTO, defaultKeywords, defaultName, tickerOf } from "./identifiers";
 import type { Log } from "./log";
 import { type Bluesky, blueskyQuery } from "./sources/bluesky";
-import type { Elfa } from "./sources/elfa";
 import type { Gdelt } from "./sources/gdelt";
 import { type HackerNews, hnTerms } from "./sources/hackernews";
 import type { Nansen } from "./sources/nansen";
-import { BudgetError } from "./sources/http";
+import { type Lunarcrush, LunarcrushLocked, LunarcrushNoReading, LunarcrushResting } from "./sources/lunarcrush";
 import { PacedError } from "./sources/pacer";
 import type { Wikipedia } from "./sources/wikipedia";
 import { rankQueue, READING_MAX_AGE_SEC } from "./queue";
@@ -16,8 +14,8 @@ import { pickRotation, type RotationRules } from "./rotation";
 import type { Reading, SourceName, Store } from "./store";
 
 /**
- * The measurement collector. API budgets cannot answer the oracle on every run (Elfa's
- * monthly credits, Nansen 10 credits a day, GDELT one request per 5 seconds),
+ * The measurement collector. API budgets cannot answer the oracle on every run (LunarCrush's
+ * daily calls, Nansen 10 credits a day, GDELT one request per 5 seconds),
  * and the keyless ones (Bluesky, Hacker News, Wikipedia) ask clients to keep a polite pace, so this
  * loop measures every tracked trend at a pace each source sustains and keeps the latest reading per
  * source; the oracle reads them all in one call and applies the index method.
@@ -28,8 +26,9 @@ import type { Reading, SourceName, Store } from "./store";
  * article, any other with the spellings of its identifier among its keywords. Every reading records
  * those terms and its exact window (`ref`), so each oracle signer can count it again.
  * Each source refreshes the stalest readings first, and the sources run side by side, so a slow
- * one (GDELT spaces its requests 6 to 10 seconds apart) never delays the others. Elfa's refresh interval stretches with the
- * number of trends, so the day's credits last the whole day, and credits are held back for the radar.
+ * one (GDELT spaces its requests 6 to 10 seconds apart) never delays the others. LunarCrush spends
+ * its daily calls on live trends that wait for a second source first, then the other live trends,
+ * then candidates, and keeps a reserve for the signers' own counts and the radar.
  */
 
 /** Time the oracle needs to update a trend again after a rotation is called off, before the registry would retire it. */
@@ -49,12 +48,13 @@ export interface CollectorConfig {
     /** Net smart-money inflow a crypto candidate needs, as the oracle requires. */
     confirmNetflowUsd: number;
   };
-  elfaRefreshSec: number;
+  /** How often a live trend's LunarCrush reading is renewed (each costs one call, and one per signer that counts it again). */
+  lunarcrushRefreshSec: number;
+  /** Candidates' LunarCrush refresh; defaults to twice lunarcrushRefreshSec. */
+  lunarcrushCandidateRefreshSec?: number;
   gdeltRefreshSec: number;
   nansenRefreshSec: number;
   wikipediaRefreshSec: number;
-  /** Elfa credits per day the radar needs (read each tick: it drops once narratives turn out paid-only); the collector leaves them unspent. */
-  elfaRadarCreditsPerDay: number | (() => number);
   /** Candidates' GDELT refresh; live trends use gdeltRefreshSec. Defaults to gdeltRefreshSec. */
   gdeltCandidateRefreshSec?: number;
   /** GDELT requests per tick (6 to 10 s apart), live trends first. */
@@ -66,8 +66,6 @@ export interface CollectorConfig {
   /** Bluesky searches: refresh per trend and requests per tick (one per trend, a second apart). */
   blueskyRefreshSec?: number;
   maxBlueskyPerTick?: number;
-  /** The oracle's Elfa `maxAgeSec`; the default is READING_MAX_AGE_SEC.elfa. */
-  elfaMaxAgeSec?: number;
   /** Hacker News: refresh per trend and trends per tick (up to three requests each). */
   hnRefreshSec?: number;
   maxHnPerTick?: number;
@@ -81,8 +79,6 @@ export const DEFAULT_GDELT_TICK_BUDGET_MS = 40_000;
  * before the next try. A trend with no reading in use waits its refresh.
  */
 export const GDELT_EMPTY_RETRY_SEC = 3_600;
-/** Elfa refreshes a trend within this share of the oracle's age limit, or narrows to live trends. */
-export const ELFA_USEFUL_SHARE = 0.75;
 export const DEFAULT_HN_REFRESH_SEC = 3_600;
 
 export const MENTIONS_WINDOW_SEC = 86_400;
@@ -97,6 +93,8 @@ export interface Tracked {
   assetClass: number;
   keywords: string[];
   article: string | null;
+  /** The LunarCrush topic its listing binds (the SDK's lunarcrushTopicOf), or null. */
+  lunarcrushTopic: string | null;
   ticker: string | null;
   live: boolean;
 }
@@ -105,7 +103,6 @@ export interface CollectorReport {
   tracked: number;
   measured: Partial<Record<SourceName, number>>;
   failed: Partial<Record<SourceName, number>>;
-  elfaIntervalSec: number;
   listed: string[];
   /** Topics whose trend the oracle let go stale: back in the queue, to be listed again. */
   requeued: string[];
@@ -125,7 +122,7 @@ export class Collector {
     private readonly store: Store,
     private readonly chain: ChainReader,
     private readonly sources: {
-      elfa: { client: Elfa; ring: KeyRing } | null;
+      lunarcrush?: Lunarcrush | null;
       gdelt: Gdelt;
       nansen: Nansen | null;
       wikipedia: Wikipedia;
@@ -156,7 +153,7 @@ export class Collector {
   private async bound(identifier: string, asset: string | null, requestHash: string | null, responseHash: string | null, given: { keywords: string[]; article: string | null }) {
     const terms = boundTerms({ identifier, asset, reviewRequestHash: requestHash, reviewResponseHash: responseHash }, await this.reviewOf(requestHash, responseHash));
     const m = termsToMeasure(terms, given);
-    return { keywords: m.keywords ?? [], article: m.article };
+    return { keywords: m.keywords ?? [], article: m.article, lunarcrushTopic: lunarcrushTopicOf(terms) };
   }
 
   /** Live trends and approved candidates, with what the sources need to measure them. */
@@ -174,6 +171,7 @@ export class Collector {
         assetClass: t.assetClass,
         keywords: terms.keywords,
         article: terms.article,
+        lunarcrushTopic: terms.lunarcrushTopic,
         ticker: m?.ticker ?? tickerOf(base),
         live: true,
       });
@@ -187,6 +185,7 @@ export class Collector {
         assetClass: c.assetClass,
         keywords: terms.keywords,
         article: terms.article,
+        lunarcrushTopic: terms.lunarcrushTopic,
         ticker: c.ticker,
         live: false,
       });
@@ -300,7 +299,7 @@ export class Collector {
     });
     const tracked = await this.tracked();
     const latest = await this.store.latest(tracked.map((t) => t.identifier));
-    const report: CollectorReport = { tracked: tracked.length, measured: {}, failed: {}, elfaIntervalSec: 0, listed, requeued, retired, rotation, notes: [] };
+    const report: CollectorReport = { tracked: tracked.length, measured: {}, failed: {}, listed, requeued, retired, rotation, notes: [] };
     const now = new Date(nowMs);
     const age = (t: Tracked, s: SourceName) => {
       const r: Reading | undefined = latest.get(t.identifier)?.[s];
@@ -322,62 +321,50 @@ export class Collector {
       this.log.warn({ source: s, identifier: t?.identifier, error: e instanceof Error ? e.message.slice(0, 200) : String(e) }, "measurement failed");
     };
 
-    // Elfa: X and Telegram mentions over the last 24 hours.
-    const elfaSection = async () => {
-      const elfa = this.sources.elfa;
-      if (!elfa || tracked.length === 0) return;
-      if (elfa.ring.benched() >= elfa.ring.size) {
-        report.notes.push("elfa: every key is sitting out (rejected, out of quota or proxy down)");
+    // LunarCrush: distinct creators over the 24 whole hours that ended at least an hour ago.
+    const lunarcrushSection = async () => {
+      const lc = this.sources.lunarcrush;
+      if (!lc || tracked.length === 0) return;
+      if (!lc.available) {
+        report.notes.push(`lunarcrush: ${lc.status().resting?.reason ?? "resting"}`);
         return;
       }
-      const radarCredits = typeof this.cfg.elfaRadarCreditsPerDay === "function" ? this.cfg.elfaRadarCreditsPerDay() : this.cfg.elfaRadarCreditsPerDay;
-      const allowance = await elfa.ring.dailyAllowance();
-      const forCollector = Math.max(1, allowance - radarCredits);
-      // Live trends come first. When the budget cannot refresh every tracked trend well inside the
-      // oracle's age limit, live trends get the refresh they need and candidates share what is
-      // left: a live reading that kept expiring would switch the heaviest component on and off, and
-      // the index would jump each time.
-      const measurable = tracked.filter((x) => x.keywords.length > 0);
-      const live = measurable.filter((x) => x.live);
-      const waiting = measurable.filter((x) => !x.live);
-      const intervalFor = (n: number, credits: number) => (credits > 0 ? Math.max(this.cfg.elfaRefreshSec, Math.ceil((n * 86_400) / credits)) : Number.POSITIVE_INFINITY);
-      const usefulSec = ELFA_USEFUL_SHARE * (this.cfg.elfaMaxAgeSec ?? READING_MAX_AGE_SEC.elfa);
-      let liveInterval = intervalFor(measurable.length, forCollector);
-      let waitingInterval = liveInterval;
-      if (liveInterval > usefulSec && live.length > 0) {
-        liveInterval = intervalFor(live.length, forCollector);
-        waitingInterval = intervalFor(waiting.length, forCollector - (live.length * 86_400) / liveInterval);
-        report.notes.push(
-          Number.isFinite(waitingInterval) ? `elfa: live trends first, candidates every ${waitingInterval}s` : `elfa: budget covers live trends only (${live.length} of ${measurable.length})`,
-        );
-      }
-      report.elfaIntervalSec = liveInterval;
-      const due = [...stalest("elfa", liveInterval, (x) => x.live && x.keywords.length > 0), ...stalest("elfa", waitingInterval, (x) => Number.isFinite(waitingInterval) && !x.live && x.keywords.length > 0)];
-      const dayLeft = 1 - (nowMs % 86_400_000) / 86_400_000;
-      const reserve = Math.ceil(radarCredits * dayLeft);
-      for (const t of due) {
-        if ((await elfa.ring.leftToday()) <= reserve) {
-          report.notes.push("elfa: holding the rest of today's credits for the radar");
-          break;
-        }
-        // Calls are spaced out: when the next one is not due, the rest wait for a later pass.
-        const due = elfa.client.nextCallInMs();
-        if (due > 0) {
-          report.notes.push(`elfa: next call in ${Math.ceil(due / 1000)}s`);
-          break;
-        }
-        const to = Math.floor(nowMs / 1000);
+      const nowSec = Math.floor(nowMs / 1000);
+      const to = Math.floor((nowSec - LUNARCRUSH_LAG_SEC) / 3_600) * 3_600;
+      const liveRefresh = this.cfg.lunarcrushRefreshSec;
+      const waitingRefresh = this.cfg.lunarcrushCandidateRefreshSec ?? 2 * liveRefresh;
+      // Other attention sources a trend has in use: a live trend with fewer than the method needs
+      // waits for a second source, so LunarCrush serves it first.
+      const others = (t: Tracked) => ATTENTION_SOURCES.filter((s) => s !== "lunarcrush" && age(t, s) <= READING_MAX_AGE_SEC[s]).length;
+      // A reading's age runs from its window's end, which is at least the lag behind the tick.
+      const due = (t: Tracked, refreshSec: number) => t.lunarcrushTopic !== null && !lc.skips(t.lunarcrushTopic) && age(t, "lunarcrush") >= refreshSec + LUNARCRUSH_LAG_SEC;
+      const queue = tracked
+        .filter((t) => due(t, t.live ? liveRefresh : waitingRefresh))
+        .sort((a, b) => {
+          const rank = (t: Tracked) => (t.live ? (others(t) < METHOD.minSources ? 0 : 1) : 2);
+          return rank(a) - rank(b) || age(b, "lunarcrush") - age(a, "lunarcrush");
+        });
+      for (const t of queue) {
+        const topic = t.lunarcrushTopic!;
         try {
-          const n = await elfa.client.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
-          await this.store.addMeasurement(t.identifier, "elfa", "mentions", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
-          ok("elfa");
+          const n = await lc.creators(topic, to - MENTIONS_WINDOW_SEC, to);
+          await this.store.addMeasurement(t.identifier, "lunarcrush", "creators", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), { topic, from: to - MENTIONS_WINDOW_SEC, to });
+          ok("lunarcrush");
         } catch (e) {
           if (e instanceof PacedError) {
-            report.notes.push(`elfa: next call in ${Math.ceil(e.waitMs / 1000)}s`);
+            report.notes.push(`lunarcrush: next call in ${Math.ceil(e.waitMs / 1000)}s`);
             break;
           }
-          fail("elfa", t, e);
-          if (e instanceof BudgetError) break;
+          if (e instanceof LunarcrushResting) {
+            report.notes.push(e.message);
+            break;
+          }
+          if (e instanceof LunarcrushLocked || e instanceof LunarcrushNoReading) {
+            report.notes.push(`${e.message} (${t.identifier})`);
+            continue;
+          }
+          fail("lunarcrush", t, e);
+          if (!lc.available) break;
         }
       }
     };
@@ -491,7 +478,7 @@ export class Collector {
       }
     };
 
-    await Promise.all([elfaSection(), wikipediaSection(), gdeltSection(), nansenSection(), blueskySection(), hnSection()]);
+    await Promise.all([lunarcrushSection(), wikipediaSection(), gdeltSection(), nansenSection(), blueskySection(), hnSection()]);
     return report;
   }
 }

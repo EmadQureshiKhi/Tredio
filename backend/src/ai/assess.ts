@@ -4,16 +4,16 @@ import { ASSET_CLASSES, type AssetClassName, CRYPTO, EQUITY, makeIdentifier } fr
 import type { Ai, Schema } from "./providers";
 
 /**
- * Turns raw attention signals (Elfa trending tokens and narratives, CoinGecko and GeckoTerminal
- * trending lists, Bluesky trending topics, Wikipedia's most-read articles, pasted links) into trend
+ * Turns raw attention signals (LunarCrush trending topics, CoinGecko and GeckoTerminal trending
+ * lists, Bluesky trending topics, Wikipedia's most-read articles, pasted links) into trend
  * proposals: a registry identifier, a display name, search
  * keywords for the attention sources, a one-line summary, and policy flags. Signals are assessed
  * in batches, one model call per batch.
  */
 
 export type Signal =
-  | { kind: "token"; token: string; mentions24h: number; changePercent: number }
-  | { kind: "narrative"; text: string; links: string[] }
+  /** A topic on LunarCrush's trending list: distinct creators and posts across X, YouTube, TikTok, Reddit, Instagram and news in the last day. */
+  | { kind: "lunarcrush"; topic: string; title: string; creators: number; posts: number; rank: number; rankHourAgo: number | null }
   /** A token on a market data trending list: CoinGecko searches or GeckoTerminal DEX pools. */
   | {
       kind: "market";
@@ -138,7 +138,7 @@ For each signal decide:
 - duplicate_of: if the signal is the same story as an identifier in the existing list, that identifier; otherwise null.
 - asset_class: crypto (a token), equity (a listed company's stock), commodity, fx, person (a public figure), politics (elections, legislation, governments), topic (anything else).
 - slug: short and stable, so the same story always gets the same slug. Crypto and equity use the ticker in lowercase (bitcoin is "btc"). Otherwise 2 to 4 words naming the subject, not the headline ("starlink-mobile", not "spacex-to-acquire-spectrum").
-- keywords: 1 to 5 search terms that count mentions of this subject and little else. Use the cashtag for tokens ("$BTC") plus the full name ("Bitcoin"). Prefer distinctive proper nouns; never generic words like "crypto", "market" or "news".
+- keywords: 1 to 5 search terms that count mentions of this subject and little else. Use the cashtag for tokens ("$BTC") plus the full name ("Bitcoin"). Prefer distinctive proper nouns; never generic words like "crypto", "market" or "news". Put first the phrase people most often use for the subject on social media ("GTA 6" before "Grand Theft Auto VI"): the index counts the LunarCrush topic named by the first keyword. For a LunarCrush trending topic, the first keyword is its topic exactly as given.
 - wikipedia_article: the exact title of the English Wikipedia article about the subject, with underscores, or null if there is none.
 - summary: one neutral line saying what is happening, at most 120 characters. No hype, no advice.
 - policy_flags: every flag that applies. private_individual: centers on a person who is not a public figure. minors: involves children. sexual: sexual content. hate: targets a protected group. self_harm: suicide or self harm. spam_or_scam: promotion, giveaways, likely scams or pump schemes. death_or_injury: a death, killing, execution or injury of specific people. violence_or_disaster: attacks, wars, disasters. election: an election or vote outcome. health: a disease outbreak or medical claim. legal_proceedings: a trial or criminal case.
@@ -158,10 +158,11 @@ export function fence(fields: Record<string, string | null>): string {
 
 function describe(s: Signal, i: number): string {
   switch (s.kind) {
-    case "token":
-      return `${i}. Elfa trending token $${s.token.toUpperCase()}: ${s.mentions24h} mentions in 24h, ${s.changePercent.toFixed(0)}% vs the previous 24h.`;
-    case "narrative":
-      return `${i}. Elfa trending narrative on X: ${fence({ narrative: s.text.slice(0, 600) })}`;
+    case "lunarcrush": {
+      const moved = s.rankHourAgo !== null && s.rankHourAgo !== s.rank ? `, was #${s.rankHourAgo} an hour ago` : "";
+      // Topic names come from what people post, so they are fenced.
+      return `${i}. LunarCrush trending topic #${s.rank}${moved} (${s.creators} creators, ${s.posts} posts in 24h): ${fence({ topic: s.topic.slice(0, 64), title: s.title.slice(0, 120) })}`;
+    }
     case "market": {
       const pct = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(0)}%`;
       const usd = (x: number) => (x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}k`);
@@ -188,13 +189,15 @@ function toAssessment(raw: z.infer<typeof itemParser>, signal: Signal, existing:
   const cls = raw.asset_class as AssetClassName;
   const classIndex = ASSET_CLASSES.indexOf(cls);
   let ticker = raw.ticker?.replace(/^\$/, "").trim().toUpperCase() || null;
-  if (signal.kind === "token" || signal.kind === "market") ticker = signal.token.replace(/^\$/, "").toUpperCase();
+  if (signal.kind === "market") ticker = signal.token.replace(/^\$/, "").toUpperCase();
   if (ticker !== null && !/^[A-Z0-9]{1,15}$/.test(ticker)) ticker = null;
   const tickerClass = classIndex === CRYPTO || classIndex === EQUITY;
   const slug = tickerClass && ticker ? ticker.toLowerCase() : raw.slug;
   const identifier = makeIdentifier(cls, slug);
   if (!identifier) return null;
-  const keywords = [...new Set(raw.keywords.map((k) => k.trim()).filter((k) => k.length > 0 && k.length <= 60))].slice(0, 5);
+  let keywords = [...new Set(raw.keywords.map((k) => k.trim()).filter((k) => k.length > 0 && k.length <= 60))].slice(0, 5);
+  // The first keyword names the LunarCrush topic the index counts: a trending topic's own, as LunarCrush gave it.
+  if (signal.kind === "lunarcrush" && keywords[0]?.toLowerCase() !== signal.topic) keywords = [signal.topic, ...keywords.filter((k) => k.toLowerCase() !== signal.topic)].slice(0, 5);
   if (tickerClass && ticker && !keywords.some((k) => k.toUpperCase() === `$${ticker}`)) keywords.unshift(`$${ticker}`);
   if (keywords.length === 0) return null;
   const duplicateOf = raw.duplicate_of && existing.has(raw.duplicate_of) && raw.duplicate_of !== identifier ? raw.duplicate_of : null;
@@ -268,22 +271,21 @@ export function assessWithoutAi(s: Signal, existing: ReadonlySet<string> = new S
   let article: string | null = null;
   let summary = "";
   switch (s.kind) {
-    case "token":
     case "market":
       if (!/^[A-Za-z0-9]{1,15}$/.test(s.token)) return null;
       cls = "crypto";
       ticker = s.token.toUpperCase();
       name = `$${ticker}`;
-      summary = s.kind === "market" ? `${s.name} is trending on ${s.source === "coingecko" ? "CoinGecko" : "GeckoTerminal"}.` : `${ticker} mentions are rising.`;
+      summary = `${s.name} is trending on ${s.source === "coingecko" ? "CoinGecko" : "GeckoTerminal"}.`;
       break;
     case "wikipedia":
       article = s.article;
       name = titleCase(s.article);
       summary = `One of Wikipedia's most-read articles (${s.views.toLocaleString("en-US")} views).`;
       break;
-    case "narrative":
-      name = titleCase(s.text.split(/[.:!?]/)[0] ?? s.text);
-      summary = s.text.slice(0, 140);
+    case "lunarcrush":
+      name = s.title.trim().slice(0, 80);
+      summary = `Trending on LunarCrush: ${s.creators.toLocaleString("en-US")} creators posted about it in the last day.`;
       break;
     case "social":
       name = titleCase(s.text);
@@ -302,7 +304,8 @@ export function assessWithoutAi(s: Signal, existing: ReadonlySet<string> = new S
     identifier,
     assetClass: ASSET_CLASSES.indexOf(cls),
     displayName: name,
-    keywords: [ticker ? `$${ticker}` : name],
+    // A LunarCrush topic is the first keyword as it stands, so the index counts that topic.
+    keywords: ticker ? [`$${ticker}`] : s.kind === "lunarcrush" && s.topic !== name.toLowerCase() ? [s.topic, name] : [name],
     article,
     ticker,
     summary,

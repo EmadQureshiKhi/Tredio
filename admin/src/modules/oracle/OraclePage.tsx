@@ -7,7 +7,7 @@ import { api } from "@/src/lib/api";
 import { explorerUrl } from "@/src/lib/config";
 import { formatAge, formatNumber, shortAddress, useNow } from "@/src/lib/format";
 import { AddressLink } from "@/src/modules/system/ChainSection";
-import { Tile } from "@/src/modules/system/ElfaSection";
+import { Tile } from "@/src/modules/system/LunarcrushSection";
 import { Age, Chip, Section } from "@/src/modules/system/parts";
 import { type Column, SortableTable } from "@/src/modules/system/Table";
 import type { LoggedListing, LoggedReport, OracleLogView } from "@/src/types/admin";

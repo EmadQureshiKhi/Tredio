@@ -8,6 +8,8 @@ export const ASSET_CLASSES = ["crypto", "equity", "commodity", "fx", "person", "
 export type AssetClass = (typeof ASSET_CLASSES)[number];
 
 export type CandidateSource =
+  | "lunarcrush_topic"
+  /** Earlier social sources: stored candidates keep them; nothing proposes from them now. */
   | "elfa_trending"
   | "elfa_narrative"
   | "wikipedia_top"
@@ -87,7 +89,7 @@ export interface Health {
   /** The registry summary, or the error that stopped reading it. */
   chain: ChainHealth | string;
   /** `ai`: the day's AI provider calls the radar and pasted links share. */
-  budgets: { elfa: KeyBudget | null; nansen: KeyBudget | null; ai?: KeyBudget | null };
+  budgets: { lunarcrush: { remainingToday: number | null; reserve: number; resting: string | null } | null; nansen: KeyBudget | null; ai?: KeyBudget | null };
   /** Whether AI reviews run, and the provider names in fallback order. */
   ai: { reviews: boolean; providers: string[] };
   gdelt: "ok" | "resting";
@@ -140,7 +142,7 @@ export interface WaitlistPage {
 
 /** The admin system view (GET /v1/admin/system, backend/src/system.ts). Times are unix milliseconds. */
 export type Severity = "critical" | "warning" | "info";
-export type SystemArea = "database" | "chain" | "services" | "oracle" | "indexer" | "rpc" | "elfa" | "wallets" | "ai" | "jobs" | "sources" | "freshness";
+export type SystemArea = "database" | "chain" | "services" | "oracle" | "indexer" | "rpc" | "lunarcrush" | "wallets" | "ai" | "jobs" | "sources" | "freshness";
 
 export interface Problem {
   severity: Severity;
@@ -193,56 +195,41 @@ export interface ServiceReport {
   derived: boolean;
 }
 
-export type ElfaKeyState = "ok" | "idle" | "rejected" | "rate-limited" | "quota" | "route-down" | "route-auth" | "error";
-
-export interface ElfaKeyReport {
-  index: number;
-  /** The key's last four characters. */
-  key: string;
-  /** The key's route, host and port. */
-  route: string;
-  state: ElfaKeyState;
-  benchedUntil: number | null;
-  usedToday: number;
-  usedMonth: number;
-  allowanceToday: number;
-  leftToday: number;
-  projectedMonth: number;
-  requests: number;
-  failures: number;
-  lastOkAt: number | null;
-  lastErrorAt: number | null;
+/** LunarCrush's allowance as the backend's client last read it (sources/lunarcrush.ts `status`). */
+export interface LunarcrushStatus {
+  configured: true;
+  remaining: number | null;
+  dayLimit: number | null;
+  resetAt: number | null;
+  reserve: number;
+  calls: { ok: number; refused: number; failed: number };
+  resting: { reason: string; until: number } | null;
   lastError: string | null;
   lastStatus: number | null;
-  plan: string | null;
-  narratives: boolean;
-  busy: boolean;
+  lastOkAt: number | null;
+  locked: Array<{ topic: string; until: number }>;
+  noData: Array<{ topic: string; until: number; reason: string }>;
 }
 
-export interface ElfaKeyCheck {
-  index: number;
-  key: string;
-  route: string;
-  outcome: "ok" | "rejected" | "quota" | "throttled" | "route-down" | "route-auth" | "plan" | "error";
-  status: number | null;
-  plan: string | null;
-  free: boolean | null;
-  usedThisMonth: number | null;
-  monthlyLimit: number | null;
-  remaining: number | null;
-  error: string | null;
-}
-
-export interface ElfaReport {
+export interface LunarcrushReport {
   configured: boolean;
-  keys: ElfaKeyReport[];
-  skipped: string[];
-  unusedRoutes: string[];
-  limits: { dailyPerKey: number; monthlyPerKey: number };
-  totals: { usedToday: number; usedMonth: number; allowanceToday: number; leftToday: number; monthly: number };
-  narrativesAvailable: boolean;
-  fallback: { capBytes: number; bytes: number; requests: number; month: string; pct: number } | null;
-  lastCheck: { at: number; running: boolean; total: number; results: ElfaKeyCheck[] } | null;
+  status: LunarcrushStatus | null;
+  refreshSec: number;
+  candidateRefreshSec: number;
+}
+
+export interface RoutesReport {
+  /** Each route's host and port, never its credentials. */
+  routes: string[];
+  fallback: {
+    capBytes: number;
+    bytes: number;
+    requests: number;
+    month: string;
+    pct: number;
+    sources: Array<{ source: string; bytes: number; requests: number; capBytes: number; allowedBytes: number; pct: number }>;
+    restingRoutes: Array<{ route: string; reason: string; until: number; failures: number }>;
+  } | null;
 }
 
 export type SourceState = "ok" | "idle" | "resting" | "failing" | "off";
@@ -341,7 +328,8 @@ export interface SystemReport {
   };
   services: ServiceReport[];
   rpc: { services: Array<{ service: string; endpoints: RpcEndpoint[] }> };
-  elfa: ElfaReport;
+  lunarcrush: LunarcrushReport;
+  routes: RoutesReport;
   sources: SourceReport[];
   ai: { providers: AiProviderReport[]; leftToday: number | null; dailyCalls: number };
   jobs: JobReport[];

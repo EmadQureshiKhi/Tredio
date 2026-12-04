@@ -87,7 +87,7 @@ export class Gdelt {
 
   /**
    * Whether a request could go now: false while the source rests, or while no lane can send (each
-   * one resting, or not ready: no fallback budget left, its route resting, or its Elfa key busy).
+   * one resting, or not ready: no fallback budget left, or its route resting).
    */
   get available(): boolean {
     const t = this.now();

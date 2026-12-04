@@ -86,7 +86,7 @@ describe("the radar's reviews", () => {
     const quick = { fetchImpl: f.impl, sleep: async () => {} };
     const item = { index: 0, trend_worthy: true, duplicate_of: null, asset_class: "topic", slug: "world cup final", display_name: "World Cup final", keywords: ["World Cup"], wikipedia_article: null, ticker: null, summary: "s", policy_flags: [], confidence: 0.9 };
     const model: Provider = { name: `generativelanguage.googleapis.com:${MODEL}`, generate: async () => ({ value: { items: [item] }, review: REVIEW }) };
-    const radar = new Radar(store, null, new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }), new Ai([model]), { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 }, quietLog, {
+    const radar = new Radar(store, new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }), new Ai([model]), { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 }, quietLog, {
       bluesky: new Bluesky("https://api.bsky.app", quick),
     });
     expect((await radar.tick(Date.parse("2026-10-15T12:00:00Z"))).approved).toBe(1);
@@ -98,7 +98,7 @@ describe("the radar's reviews", () => {
   test("without an AI provider the radar still proposes, unreviewed and waiting for a reviewer", async () => {
     await sql`TRUNCATE candidates, radar_signals CASCADE`;
     const f = signals();
-    const radar = new Radar(store, null, new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }), new Ai([]), { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 }, quietLog, {
+    const radar = new Radar(store, new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }), new Ai([]), { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 }, quietLog, {
       bluesky: new Bluesky("https://api.bsky.app", { fetchImpl: f.impl, sleep: async () => {} }),
     });
     const report = await radar.tick(Date.parse("2026-10-15T12:00:00Z"));

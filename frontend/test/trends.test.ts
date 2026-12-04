@@ -15,8 +15,8 @@ describe("stale readings", () => {
   const now = 1_800_000_000;
 
   test("a reading is stale once it is older than its source's window", () => {
-    expect(staleReading("elfa", { observedAt: now - SOURCE_MAX_AGE_SEC.elfa }, now)).toBe(false);
-    expect(staleReading("elfa", { observedAt: now - SOURCE_MAX_AGE_SEC.elfa - 1 }, now)).toBe(true);
+    expect(staleReading("lunarcrush", { observedAt: now - SOURCE_MAX_AGE_SEC.lunarcrush }, now)).toBe(false);
+    expect(staleReading("lunarcrush", { observedAt: now - SOURCE_MAX_AGE_SEC.lunarcrush - 1 }, now)).toBe(true);
     expect(staleReading("gdelt", { observedAt: now - 6 * 86_400 }, now)).toBe(true);
     expect(staleReading("wikipedia", { observedAt: now - 86_400 }, now)).toBe(false);
   });
@@ -26,6 +26,6 @@ describe("stale readings", () => {
   });
 
   test("the windows mirror the enclave's maxAgeSec per source", () => {
-    expect(SOURCE_MAX_AGE_SEC).toEqual({ elfa: 43_200, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 });
+    expect(SOURCE_MAX_AGE_SEC).toEqual({ lunarcrush: 28_800, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 });
   });
 });

@@ -13,7 +13,7 @@
 //   binds nothing: the readings that need terms cannot be checked until it can.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { WIKIPEDIA_PROJECT } from "./readings";
+import { lunarcrushTopic, WIKIPEDIA_PROJECT } from "./readings";
 
 export const TREND_ASSET_CLASSES = ["crypto", "equity", "commodity", "fx", "person", "politics", "topic"] as const;
 export const MAX_IDENTIFIER_LENGTH = 64;
@@ -201,16 +201,34 @@ export function termsToMeasure(b: BoundTerms, given: { keywords: readonly string
 }
 
 /**
+ * The LunarCrush topic a trend's readings count: its own cashtag for crypto and equity (`$sol`), else
+ * the first keyword its review bound, else its slug's words ("star wars starfighter"). One rule with
+ * no choice in it, so whoever runs the collector cannot pick whichever topic counts the most. Null
+ * while a recorded review is unavailable, or when nothing usable is left.
+ */
+export function lunarcrushTopicOf(b: BoundTerms): string | null {
+  if (b.basis === "unavailable") return null;
+  if (b.ticker) return lunarcrushTopic(`$${b.ticker}`);
+  if (b.keywords && b.keywords.length > 0) return lunarcrushTopic(b.keywords[0]!);
+  return lunarcrushTopic(b.slug.replace(/[-_.:]+/g, " "));
+}
+
+/**
  * Whether a reading's ref names terms the trend binds: "ok", "unbound" (it names a keyword, article,
  * project or ticker the trend does not bind: a signer refuses it), or "unknown" (the terms cannot
  * be checked now: the reading stays unverified).
  */
 export function refBinding(
-  source: "elfa" | "bluesky" | "gdelt" | "hn" | "wikipedia" | "nansen",
-  ref: { keywords?: string[]; article?: string; project?: string; ticker?: string },
+  source: "lunarcrush" | "bluesky" | "gdelt" | "hn" | "wikipedia" | "nansen",
+  ref: { keywords?: string[]; topic?: string; article?: string; project?: string; ticker?: string },
   b: BoundTerms,
 ): "ok" | "unbound" | "unknown" {
   if (source === "nansen") return b.ticker && ref.ticker?.toUpperCase() === b.ticker ? "ok" : "unbound";
+  if (source === "lunarcrush") {
+    if (!ref.topic) return "unbound";
+    if (b.basis === "unavailable") return "unknown";
+    return ref.topic === lunarcrushTopicOf(b) ? "ok" : "unbound";
+  }
   if (source === "wikipedia") {
     if (!ref.article || (ref.project ?? WIKIPEDIA_PROJECT) !== WIKIPEDIA_PROJECT) return "unbound";
     if (b.article) return ref.article === b.article ? "ok" : "unbound";

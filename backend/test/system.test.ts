@@ -47,8 +47,8 @@ describe("the admin system view", () => {
         progress: async () => ({ programs: [{ program: "tredio", slot: 4_800, syncedSlot: 4_900, syncedAt: (NOW - 700) * 1000 }], syncedSlot: 4_900, syncedAt: (NOW - 700) * 1000, eventsProcessed: 10 }),
         oracle: async () => ({ lastRun: null, lastSettlementAt: null, settlements24h: 0 }),
       },
-      elfa: null,
-      elfaLimits: { dailyPerKey: 100, monthlyPerKey: 950 },
+      lunarcrush: null,
+      routes: [],
       fallback: null,
       sources: { stats: () => [], resting: {}, configured: {} },
       ai: { report: () => [], leftToday: null, dailyCalls: 400 },
@@ -81,8 +81,8 @@ describe("the admin system view", () => {
       chain: { cluster: "devnet", trends: async () => [trend("topic:a", NOW - 120), trend("topic:b", NOW - 2_000)], registryState: async () => registry, head: async () => ({ slot: 5_000, time: NOW - 1 }) },
       held: async (ids) => new Set(ids.filter((id) => id === "topic:b")),
       indexer: null,
-      elfa: null,
-      elfaLimits: { dailyPerKey: 100, monthlyPerKey: 950 },
+      lunarcrush: null,
+      routes: [],
       fallback: null,
       sources: { stats: () => [], resting: {}, configured: {} },
       ai: { report: () => [], leftToday: null, dailyCalls: 400 },
@@ -109,8 +109,8 @@ describe("the keyless fallback in the system view", () => {
       store: { ping: async () => {}, jobs: async () => [], readingFreshness: async () => [] },
       chain: { cluster: "devnet", trends: async () => [], registryState: async () => registry, head: async () => ({ slot: 5_000, time: NOW - 1 }) },
       indexer: null,
-      elfa: null,
-      elfaLimits: { dailyPerKey: 100, monthlyPerKey: 950 },
+      lunarcrush: null,
+      routes: [],
       fallback: () => ({
         month: "2026-11",
         bytes: 40 * MB,
@@ -130,16 +130,16 @@ describe("the keyless fallback in the system view", () => {
       now: () => NOW * 1000,
     });
     const r = await monitor.build();
-    expect(r.elfa.configured).toBe(false);
-    expect(r.elfa.fallback).toMatchObject({ month: "2026-11", pct: 13.3 });
-    expect(r.elfa.fallback!.sources.map((x) => [x.source, x.pct])).toEqual([
+    expect(r.lunarcrush.configured).toBe(false);
+    expect(r.routes.fallback).toMatchObject({ month: "2026-11", pct: 13.3 });
+    expect(r.routes.fallback!.sources.map((x) => [x.source, x.pct])).toEqual([
       ["gdelt", 20],
       ["bluesky", 22.2],
     ]);
     const titles = r.problems.map((p) => p.title);
     expect(titles).toContain("The keyless fallback for GDELT has spent what its budget allows so far this month");
     expect(titles.some((t) => t.includes("Bluesky"))).toBe(false);
-    expect(titles).toContain("Fallback route 203.0.113.7:8000 (user ...ab12) refused its credentials (407)");
+    expect(titles).toContain("Proxy route 203.0.113.7:8000 (user ...ab12) refused its credentials (407)");
   });
 });
 

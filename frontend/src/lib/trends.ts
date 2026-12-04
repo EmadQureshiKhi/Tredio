@@ -43,8 +43,9 @@ export function newestListing<T extends { identifier: string; status: string; cr
 }
 
 /**
- * A trend's attention story in a few words: social posts (X and Telegram through Elfa, plus
- * Bluesky), news articles, Wikipedia readers, smart money and Hacker News mentions. Zero news or
+ * A trend's attention story in a few words: social creators (LunarCrush, across X, YouTube, TikTok,
+ * Reddit, Instagram and news) or, without them, Bluesky posts, news articles, Wikipedia readers,
+ * smart money and Hacker News mentions. Zero news or
  * Hacker News counts are left out: GDELT's usually means it did not answer, and most topics never
  * reach Hacker News.
  */
@@ -73,8 +74,9 @@ const count = (n: number, one: string, many: string) => `${compact(n)} ${n === 1
 
 export function attentionStory(t: Trend): string[] {
   const out: string[] = [];
-  const { elfa, bluesky, gdelt, wikipedia, nansen, hn } = t.readings;
-  if (elfa || bluesky) out.push(count((elfa?.value ?? 0) + (bluesky?.value ?? 0), "post", "posts"));
+  const { lunarcrush, bluesky, gdelt, wikipedia, nansen, hn } = t.readings;
+  if (lunarcrush) out.push(count(lunarcrush.value, "creator", "creators"));
+  else if (bluesky) out.push(count(bluesky.value, "post", "posts"));
   if (gdelt && gdelt.value > 0) out.push(count(gdelt.value, "article", "articles"));
   if (wikipedia) out.push(count(wikipedia.value, "reader", "readers"));
   if (nansen) out.push(`smart money ${nansen.value >= 0 ? "+" : "-"}$${compact(Math.abs(nansen.value))}`);

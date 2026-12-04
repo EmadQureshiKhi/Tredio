@@ -1,10 +1,10 @@
 import type { Sql } from "../db";
-import { proxyHost } from "./elfa-proxies";
+import { proxyHost } from "./proxy-routes";
 import type { Fetch, FetchInit } from "./http";
 import { RouteHealth, type RouteRest, routeFailure } from "./route-health";
 
 /**
- * The keyless sources' fallback through the proxy routes (every ELFA_PROXIES entry, paired with a
+ * The keyless sources' fallback through the proxy routes (every PROXY_ROUTES entry, paired with a
  * key or not). A request goes directly first; when a listed keyless host refuses it (403, 429), fails
  * (5xx) or does not answer (a network error or a timeout), it is sent once more through a route,
  * with a timeout of its own. Never the first attempt, and never any other host
@@ -127,9 +127,7 @@ export interface ProxyFallbackOptions {
   capBytes?: number;
   /** GDELT's share of the total. */
   gdeltShare?: number;
-  /** Routes whose Elfa key has a request in flight. */
-  busy?: () => ReadonlySet<string>;
-  /** Shared with Elfa; a fresh one when absent. */
+  /** Shared with GDELT's lanes; a fresh one when absent. */
   health?: RouteHealth;
   /** Keeps the month's usage across restarts; in memory only when absent. */
   store?: FallbackUsageStore | null;
@@ -254,7 +252,7 @@ export class ProxyFallback {
 
   /**
    * Lanes for a client that paces itself (GDELT): one per route, ready while its source's budget
-   * has room at the month's pace, the route is not resting, and its Elfa key is idle.
+   * has room at the month's pace and the route is not resting.
    */
   lanes(fetchImpl: Fetch, source: FallbackSource = "gdelt"): Array<{ id: string; fetch: Fetch; ready: () => boolean }> {
     return this.proxies.map((proxy, i) => ({
@@ -263,7 +261,7 @@ export class ProxyFallback {
         const { proxy: _never, ...plain } = (init ?? {}) as FetchInit;
         return (await this.send(fetchImpl, url, plain, proxy)).res;
       },
-      ready: () => this.fits(source) && this.health.ready(proxy) && !(this.opts.busy?.().has(proxy) ?? false),
+      ready: () => this.fits(source) && this.health.ready(proxy),
     }));
   }
 
@@ -294,13 +292,12 @@ export class ProxyFallback {
     return u.bytes + next <= this.budgets[source] * pacedShare(this.now());
   }
 
-  /** The next route that is not resting, idle ones first, or null when there is none or the source's budget is spent. */
+  /** The next route that is not resting, in turn, or null when there is none or the source's budget is spent. */
   private pick(source: FallbackSource): string | null {
     if (!this.fits(source)) return null;
-    const busy = this.opts.busy?.() ?? new Set<string>();
     const order = this.proxies.map((_, i) => this.proxies[(this.next + i) % this.proxies.length]!).filter((p) => this.health.ready(p));
     if (order.length === 0) return null;
-    const pick = order.find((p) => !busy.has(p)) ?? order[0]!;
+    const pick = order[0]!;
     this.next = (this.proxies.indexOf(pick) + 1) % this.proxies.length;
     return pick;
   }

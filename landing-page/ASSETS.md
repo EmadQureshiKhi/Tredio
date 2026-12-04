@@ -57,7 +57,6 @@ The "Attention data" group shows each source's own logo file, used unmodified, o
 | `public/assets/logos/coingecko.svg` | [CoinGecko brand kit](https://brand.coingecko.com/resources/brand-kit) | [CoinGecko attribution guide](https://brand.coingecko.com/resources/attribution-guide): logo linked to coingecko.com with "Data powered by" beside it, no implied partnership. The guide asks marketing uses to get in touch first. |
 | `public/assets/logos/geckoterminal.svg` | [CoinGecko brand kit](https://brand.coingecko.com/resources/brand-kit) | Same attribution guide, "On-chain data powered by", linked to geckoterminal.com. |
 | `public/assets/logos/wikipedia-wordmark.svg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Wikipedia-wordmark-en_(white).svg) | [Wikimedia trademark policy](https://foundation.wikimedia.org/wiki/Policy:Trademark_policy): unmodified, as a hyperlink to a Wikimedia site, without suggesting endorsement. |
-| `public/assets/logos/elfa.svg` | `elfa-lockup.svg` from [elfa.ai](https://www.elfa.ai) | Its [terms](https://www.elfa.ai/terms) require prior written permission to use its marks. The owner has that permission. |
 | `public/assets/logos/bluesky.svg` | [Bluesky brand assets](https://bsky.social/about/support/icons) (logo with wordmark, blue) | Its [brand guidelines](https://bsky.social/about/support/branding) grant no trademark licence and ask that its logo is not combined with other logos; here it sits in its own card. The owner has permission to show it. |
 
-Hacker News and GDELT appear only in the legal pages, by name.
+LunarCrush appears by name, with "Social data from LunarCrush" as its terms ask; Hacker News and GDELT appear only in the legal pages, by name.

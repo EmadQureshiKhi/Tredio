@@ -71,6 +71,6 @@ describe("readings for the oracle's signers", () => {
     expect(out.gdelt).toEqual({ value: 12, windowSec: 86_400, observedAt: collectedAt });
     // Every other reading carries its keywords and its exact window.
     expect(out.bluesky!.ref).toEqual({ keywords: ["Starlink"], from: collectedAt - 86_400, to: collectedAt });
-    expect(out.elfa).toBeNull();
+    expect(out.lunarcrush).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ export function scrub(text: string, max = 300): string {
       // A cut path ends in "...", so trailing dots after it would only repeat that.
       return rest.length > tail.length ? `${scheme}${host}/...${tail.replace(/^\.+/, "")}` : `${scheme}${host}${tail}`;
     })
-    .replace(/\belfak_[A-Za-z0-9_-]+/g, "***")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer ***")
     .replace(/\b(sk-|sk_|pk_|AIza)[A-Za-z0-9_-]{16,}/g, "$1***")
     .replace(/\s+/g, " ")
     .trim()

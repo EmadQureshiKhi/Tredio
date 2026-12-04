@@ -1,12 +1,10 @@
-import { proxyHost } from "./elfa-proxies";
+import { proxyHost } from "./proxy-routes";
 
 /**
- * Health of each proxy route (ELFA_PROXIES), shared by Elfa, the keyless fallback and GDELT's
- * fallback lanes. A route that cannot be reached, times out or refuses its own credentials (407)
- * rests, and each failure in a row doubles its rest up to an hour, so a dead proxy is tried again
- * about hourly instead of on every request; one answer through it clears the record. Elfa writes
- * here but rests its keys on its own (KeyRing), so a keyless host that hangs never benches an
- * Elfa key.
+ * Health of each proxy route (PROXY_ROUTES), shared by the keyless fallback and GDELT's fallback
+ * lanes. A route that cannot be reached, times out or refuses its own credentials (407) rests, and
+ * each failure in a row doubles its rest up to an hour, so a dead proxy is tried again about hourly
+ * instead of on every request; one answer through it clears the record.
  */
 
 export type RouteFailure = "down" | "auth";

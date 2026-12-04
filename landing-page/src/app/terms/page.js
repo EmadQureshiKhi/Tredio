@@ -44,7 +44,7 @@ const sections = [
     body: (
       <>
         <p>
-          Tredio turns social attention into markets on the Solana network. A radar reads Elfa, Bluesky, Nansen,
+          Tredio turns social attention into markets on the Solana network. A radar reads LunarCrush, Bluesky, Nansen,
           CoinGecko, GeckoTerminal, Wikipedia and other public sources and proposes trends, which a language model
           helps review. An oracle of six signers, all run by the Tredio team and one of them inside a hardware enclave,
           computes an attention index from 0 to 100 for each listed trend; Tredio&apos;s program on Solana records a
@@ -196,7 +196,7 @@ const sections = [
           <li>the language model provider that helps review proposed trends;</li>
           <li>the issuer of USDC, the settlement asset on mainnet (test USDC is a Tredio test token);</li>
           <li>
-            <ExternalLink href="https://www.elfa.ai">Elfa</ExternalLink>,{" "}
+            <ExternalLink href="https://lunarcrush.com">LunarCrush</ExternalLink> (social data),{" "}
             <ExternalLink href="https://bsky.app">Bluesky</ExternalLink>,{" "}
             <ExternalLink href="https://www.wikimedia.org">Wikimedia</ExternalLink> (Wikipedia pageviews),{" "}
             <ExternalLink href="https://www.gdeltproject.org">GDELT</ExternalLink> (news coverage),{" "}

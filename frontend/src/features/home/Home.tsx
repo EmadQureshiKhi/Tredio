@@ -59,7 +59,7 @@ export default function Home() {
             <h1 id="feed-title" className="font-display text-[28px] leading-tight text-text sm:text-[32px]">
               What the world is watching
             </h1>
-            <p className="mt-1 text-[14px] text-text-2">Every card is a live attention index you can trade, measured by the oracle from Bluesky, news, Wikipedia, X and Telegram (through Elfa), Hacker News and smart money; each card&apos;s page shows which sources read it now.</p>
+            <p className="mt-1 text-[14px] text-text-2">Every card is a live attention index you can trade, measured by the oracle from social posts on X, YouTube, TikTok, Reddit and Instagram (through LunarCrush), Bluesky, news, Wikipedia, Hacker News and smart money; each card&apos;s page shows which sources read it now.</p>
           </div>
           <Segmented label="Sort trends" size="sm" value={sort} onChange={setSort} options={[{ value: "hot", label: "Hottest" }, { value: "rising", label: "Rising" }, { value: "new", label: "New" }]} className="w-full sm:w-auto" />
         </div>

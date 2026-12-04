@@ -4,7 +4,7 @@
 # counts the readings again itself from the public APIs over the same windows (with the terms the
 # trend's listing binds), and reads the chain on its own before it signs.
 # Run from this folder: SIGNER_DOMAIN=signer-1.tredio.bid docker compose up -d --build
-# env/signer.env holds COORDINATOR_KEY, SOLANA_CLUSTER, the RPC keys and, optionally, ELFA_API_KEYS
+# env/signer.env holds COORDINATOR_KEY, SOLANA_CLUSTER, the RPC keys and, optionally, LUNARCRUSH_API_KEY
 # (see apps/oracle/.env.example);
 # keys/oracle-signer.json is this signer's keypair. Both are gitignored.
 name: tredio-signer

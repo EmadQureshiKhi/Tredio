@@ -25,9 +25,8 @@ import { resolveCalls } from "./social/routes";
 import { DEFAULT_RADAR, Radar } from "./radar";
 import { Bluesky } from "./sources/bluesky";
 import { CoinGecko } from "./sources/coingecko";
-import { Elfa, type KeyCheck } from "./sources/elfa";
-import { proxyHost, routeElfaKeys } from "./sources/elfa-proxies";
-import { CallPacer } from "./sources/pacer";
+import { Lunarcrush } from "./sources/lunarcrush";
+import { proxyHost } from "./sources/proxy-routes";
 import { pgFallbackUsage, ProxyFallback } from "./sources/proxy-pool";
 import { RouteHealth } from "./sources/route-health";
 import { Gdelt } from "./sources/gdelt";
@@ -56,57 +55,28 @@ chain.lastKnown = (ids) => history.lastKnown(ids);
 // The first page view should not pay for the first registry read.
 void chain.trends().catch((e: Error) => log.warn({ err: e.message }, "registry warm-up failed"));
 
-const elfaRouting = routeElfaKeys(cfg.ELFA_API_KEYS, cfg.ELFA_PROXIES);
-if (cfg.ELFA_API_KEYS.length > 0) {
-  log.info({ keys: elfaRouting.mapping, unusedProxies: elfaRouting.unused }, "elfa key routes");
-  if (elfaRouting.skipped.length > 0) log.warn({ skipped: elfaRouting.skipped }, "elfa keys without a proxy are not used");
-}
-const elfaProxies = new Map(elfaRouting.routes.map((r) => [r.keyId, r.proxy]));
-// Routes an Elfa key uses: the system view reports their failures with the key.
-const elfaPaired: ReadonlySet<string> = new Set(elfaProxies.values());
-const elfaRing =
-  elfaRouting.routes.length > 0
-    ? new KeyRing(
-        sql,
-        "elfa",
-        elfaRouting.routes.map((r) => r.key),
-        { daily: cfg.ELFA_DAILY_CREDITS_PER_KEY, monthly: cfg.ELFA_MONTHLY_CREDITS_PER_KEY, spendBy: cfg.ELFA_SPEND_BY, hourlySlack: cfg.ELFA_HOURLY_SLACK },
-      )
-    : null;
-// Elfa calls go out one at a time, spaced apart, each key resting between its own uses.
-const elfaPacer = new CallPacer("elfa", {
-  minGapMs: cfg.ELFA_MIN_GAP_SEC * 1000,
-  maxGapMs: cfg.ELFA_MAX_GAP_SEC * 1000,
-  keyGapMs: cfg.ELFA_KEY_MIN_GAP_SEC * 1000,
-  keyJitter: 0.3,
-});
 // Every source's requests are counted for the admin system view (sources/stats.ts).
 const sourceStats = new SourceStats(backendErrors);
-// One record of which proxy routes answer, shared by Elfa and the keyless fallback.
+// One record of which proxy routes answer, shared by the keyless fallback and GDELT's lanes.
 const routeHealth = new RouteHealth();
-const elfa = elfaRing
-  ? new Elfa(elfaRing, cfg.ELFA_API_BASE, sourceStats.track("elfa", fetch), (id) => elfaProxies.get(id) ?? null, true, {
-      pacer: elfaPacer,
-      checkGapMs: [cfg.ELFA_CHECK_GAP_MIN_SEC * 1000, cfg.ELFA_CHECK_GAP_MAX_SEC * 1000],
-      routes: routeHealth,
-    })
-  : null;
+// LunarCrush: one key of one account; every call counts against that account's daily calls.
+const lunarcrush = cfg.LUNARCRUSH_API_KEY ? new Lunarcrush(cfg.LUNARCRUSH_API_KEY, sourceStats.track("lunarcrush", fetch), { base: cfg.LUNARCRUSH_API_BASE, reserve: cfg.LUNARCRUSH_RESERVE }) : null;
+if (!lunarcrush) log.warn({}, "no LUNARCRUSH_API_KEY: trends are measured without LunarCrush");
 const nansenRing = cfg.NANSEN_API_KEYS.length > 0 ? new KeyRing(sql, "nansen", cfg.NANSEN_API_KEYS, { daily: cfg.NANSEN_DAILY_CREDITS_PER_KEY }) : null;
 const nansen = nansenRing ? new Nansen(nansenRing, cfg.NANSEN_API_BASE, cfg.NANSEN_CHAINS, sourceStats.track("nansen", fetch)) : null;
-// Keyless sources only; nothing keyed ever gets this fetch. Every route serves it, paired with an
-// Elfa key or not, each source within its own monthly byte budget, counted in the database.
-const proxyFallback = new ProxyFallback(cfg.ELFA_PROXIES, {
+// Keyless sources only; nothing keyed ever gets this fetch. Every route serves it, each source
+// within its own monthly byte budget, counted in the database.
+const proxyFallback = new ProxyFallback(cfg.PROXY_ROUTES, {
   capBytes: cfg.PROXY_FALLBACK_MB_PER_MONTH * 1024 * 1024,
   gdeltShare: cfg.PROXY_FALLBACK_GDELT_SHARE,
-  busy: () => elfa?.busyProxies() ?? new Set(),
   health: routeHealth,
   store: pgFallbackUsage(sql),
   onError: (e) => log.warn({ err: e.message.slice(0, 200) }, "fallback usage could not be saved; it is kept and saved with the next batch"),
 });
 await proxyFallback.load().catch((e: Error) => log.warn({ err: e.message.slice(0, 200) }, "fallback usage could not be read; this month's count starts from zero"));
-if (cfg.ELFA_PROXIES.length > 0) {
+if (cfg.PROXY_ROUTES.length > 0) {
   const mb = (b: number) => Math.round(b / 1024 / 1024);
-  log.info({ routes: cfg.ELFA_PROXIES.map(proxyHost), monthlyMb: Object.fromEntries(Object.entries(proxyFallback.budget).map(([s, b]) => [s, mb(b)])) }, "keyless fallback routes");
+  log.info({ routes: cfg.PROXY_ROUTES.map(proxyHost), monthlyMb: Object.fromEntries(Object.entries(proxyFallback.budget).map(([s, b]) => [s, mb(b)])) }, "keyless fallback routes");
 }
 const keylessFetch = proxyFallback.wrap(fetch);
 const wikipedia = new Wikipedia(cfg.WIKIMEDIA_USER_AGENT, "en.wikipedia", sourceStats.track("wikipedia", keylessFetch));
@@ -142,24 +112,22 @@ const autopilot = {
 };
 const radar = new Radar(
   store,
-  elfa,
   wikipedia,
   ai,
   {
     ...DEFAULT_RADAR,
     narrativesEvery: cfg.NARRATIVES_EVERY,
-    tokensEvery: cfg.ELFA_TOKENS_EVERY,
+    lunarcrushEvery: cfg.LUNARCRUSH_RADAR_EVERY,
     autoApproveConfidence: cfg.AUTO_APPROVE_CONFIDENCE,
   },
   log,
-  { bluesky, coingecko, geckoterminal },
+  { lunarcrush, bluesky, coingecko, geckoterminal },
 );
 
-const radarRunsPerDay = 86_400 / cfg.RADAR_INTERVAL_SEC;
 const collector = new Collector(
   store,
   chain,
-  { elfa: elfa && elfaRing ? { client: elfa, ring: elfaRing } : null, gdelt, nansen, wikipedia, bluesky, hn },
+  { lunarcrush, gdelt, nansen, wikipedia, bluesky, hn },
   {
     rotation:
       cfg.ROTATION === "on"
@@ -174,13 +142,12 @@ const collector = new Collector(
             confirmNetflowUsd: cfg.CRYPTO_CONFIRM_NETFLOW_USD,
           }
         : undefined,
-    elfaRefreshSec: cfg.ELFA_REFRESH_SEC,
+    lunarcrushRefreshSec: cfg.LUNARCRUSH_REFRESH_SEC,
+    lunarcrushCandidateRefreshSec: cfg.LUNARCRUSH_CANDIDATE_REFRESH_SEC,
     gdeltRefreshSec: cfg.GDELT_REFRESH_SEC,
     gdeltCandidateRefreshSec: cfg.GDELT_CANDIDATE_REFRESH_SEC,
     nansenRefreshSec: cfg.NANSEN_REFRESH_SEC,
     wikipediaRefreshSec: cfg.WIKIPEDIA_REFRESH_SEC,
-    // Trending tokens cost 1 credit every ELFA_TOKENS_EVERY runs, narratives 5 every NARRATIVES_EVERY runs while a key may read them.
-    elfaRadarCreditsPerDay: () => Math.ceil(radarRunsPerDay * (1 / cfg.ELFA_TOKENS_EVERY + (elfa?.narrativesAvailable ? 5 / cfg.NARRATIVES_EVERY : 0))),
     // A GDELT request takes 10 to 25 s plus a 6 to 10 s gap: a few per tick, within a time budget.
     maxGdeltPerTick: Math.max(1, Math.floor(cfg.COLLECT_INTERVAL_SEC / 20)),
     // Leaves Wikimedia headroom for the radar's title checks.
@@ -235,7 +202,7 @@ const system = new SystemMonitor({
   held: async (ids, nowSec) => heldTrends(await store.latest(ids), ids, nowSec),
   jobIntervals: { collector: cfg.COLLECT_INTERVAL_SEC, radar: cfg.RADAR_INTERVAL_SEC, history: cfg.HISTORY_INTERVAL_SEC, calls: 60, notify: 15 },
   refreshSec: {
-    elfa: cfg.ELFA_REFRESH_SEC,
+    lunarcrush: cfg.LUNARCRUSH_REFRESH_SEC,
     gdelt: cfg.GDELT_REFRESH_SEC,
     nansen: cfg.NANSEN_REFRESH_SEC,
     wikipedia: cfg.WIKIPEDIA_REFRESH_SEC,
@@ -246,22 +213,9 @@ const system = new SystemMonitor({
   chain,
   rpcReport: () => chain.rpcReport(),
   indexer: indexer ? { progress: () => indexer.progress(), oracle: (nowSec?: number) => indexer.oracle(nowSec) } : null,
-  elfa:
-    elfa && elfaRing
-      ? async () => ({
-          routes: elfaRouting.routes,
-          skipped: elfaRouting.skipped,
-          unusedRoutes: cfg.ELFA_PROXIES.slice(cfg.ELFA_API_KEYS.length),
-          usage: await elfaRing.usage(),
-          benches: elfaRing.benches(),
-          calls: elfa.keyCalls(),
-          busy: elfa.busyProxies(),
-          narrativesAllowed: (id) => elfa.narrativesAllowed(id),
-          narrativesAvailable: elfa.narrativesAvailable,
-        })
-      : null,
-  elfaLimits: { dailyPerKey: cfg.ELFA_DAILY_CREDITS_PER_KEY, monthlyPerKey: cfg.ELFA_MONTHLY_CREDITS_PER_KEY },
-  fallback: cfg.PROXY_FALLBACK_MB_PER_MONTH > 0 && cfg.ELFA_PROXIES.length > 0 ? () => ({ ...proxyFallback.stats, restingRoutes: proxyFallback.restingRoutes(elfaPaired) }) : null,
+  lunarcrush: lunarcrush ? { status: () => lunarcrush.status(), refreshSec: cfg.LUNARCRUSH_REFRESH_SEC, candidateRefreshSec: cfg.LUNARCRUSH_CANDIDATE_REFRESH_SEC } : null,
+  routes: cfg.PROXY_ROUTES,
+  fallback: cfg.PROXY_FALLBACK_MB_PER_MONTH > 0 && cfg.PROXY_ROUTES.length > 0 ? () => ({ ...proxyFallback.stats, restingRoutes: proxyFallback.restingRoutes() }) : null,
   sources: {
     stats: () => sourceStats.report(),
     resting: {
@@ -270,16 +224,16 @@ const system = new SystemMonitor({
       hn: () => !hn.available,
       coingecko: () => !coingecko.http.available,
       geckoterminal: () => !geckoterminal.http.available,
-      elfa: () => elfa?.keysBenched ?? false,
+      lunarcrush: () => (lunarcrush ? !lunarcrush.available : false),
       nansen: () => (nansenRing ? nansenRing.benched() >= nansenRing.size : false),
     },
-    configured: { elfa: elfa !== null, nansen: nansen !== null },
+    configured: { lunarcrush: lunarcrush !== null, nansen: nansen !== null },
   },
   ai: { report: () => ai.report(), leftToday: () => aiRing.leftToday(), dailyCalls: cfg.AI_DAILY_CALLS },
   errors: backendErrors,
   secrets: secretsOf({
     keys: [
-      ...cfg.ELFA_API_KEYS,
+      cfg.LUNARCRUSH_API_KEY,
       ...cfg.HELIUS_API_KEYS,
       ...cfg.NANSEN_API_KEYS,
       cfg.AI_API_KEY,
@@ -290,12 +244,11 @@ const system = new SystemMonitor({
       cfg.SIGNALS_MEMO_KEY,
       cfg.SIGNALS_SECRET,
     ],
-    routes: cfg.ELFA_PROXIES,
+    routes: cfg.PROXY_ROUTES,
     urls: [...cfg.SOLANA_RPC_URLS, cfg.DATABASE_URL, cfg.INDEXER_DATABASE_URL],
   }),
   startedAt,
 });
-const elfaCheck = elfa && elfaRouting.routes.length > 0 ? (onResult?: (done: readonly KeyCheck[]) => void) => elfa.checkKeys(elfaRouting.routes, onResult) : null;
 const app = createApp({
   cfg,
   store,
@@ -305,7 +258,8 @@ const app = createApp({
   ai,
   gdelt,
   feeds: { bluesky, hn, coingecko, geckoterminal, proxyFallback },
-  rings: { elfa: elfaRing, nansen: nansenRing, ai: aiRing },
+  rings: { nansen: nansenRing, ai: aiRing },
+  lunarcrush: lunarcrush ? () => lunarcrush.status() : null,
   jobs,
   adminSessionSecret,
   history,
@@ -315,28 +269,14 @@ const app = createApp({
   tickets,
   indexer,
   system,
-  elfaCheck,
   alerts,
   // Read-only market context for trend pages, from Phoenix's public API (no key).
   phoenix: new Phoenix(),
   log,
 });
 const server = Bun.serve({ port: cfg.PORT, fetch: app.fetch, idleTimeout: 60 });
-log.info({ port: server.port, ai: providers.map((p) => p.name), elfaKeys: elfaRing?.size ?? 0, nansenKeys: nansenRing?.size ?? 0, activationTicketSigner: tickets?.address ?? null, signalsMemo: memo?.address ?? null }, "backend listening");
+log.info({ port: server.port, ai: providers.map((p) => p.name), lunarcrush: lunarcrush !== null, nansenKeys: nansenRing?.size ?? 0, activationTicketSigner: tickets?.address ?? null, signalsMemo: memo?.address ?? null }, "backend listening");
 
-// Off by default: usage is counted locally and refusals are learned from normal calls. When on, it
-// runs in the background, one key at a time.
-if (cfg.BACKGROUND === "on" && elfa && cfg.ELFA_SYNC_USAGE === "on") {
-  void elfa
-    .syncUsage(elfaRouting.routes)
-    .then(({ rejected, failed }) => {
-      const of = elfaRouting.routes.length;
-      if (rejected.length > 0) log.warn({ rejected, of }, "elfa rejected some keys as invalid or expired; they sit out and the others carry on");
-      if (failed.length > 0) log.warn({ failed, of }, "elfa usage sync could not reach some keys' proxies; those keys rest and retry");
-      if (!elfa.narrativesAvailable) log.info("elfa trending narratives need a paid plan; the radar reads Bluesky trends instead");
-    })
-    .catch((e: Error) => log.warn({ err: e.message }, "elfa usage sync failed"));
-}
 const on = (job: string) => cfg.BACKGROUND === "on" && !cfg.JOBS_OFF.includes(job);
 jobs.add("collector", cfg.COLLECT_INTERVAL_SEC, () => collector.tick(), { start: on("collector") });
 jobs.add("radar", cfg.RADAR_INTERVAL_SEC, () => radar.tick(), { start: on("radar") });

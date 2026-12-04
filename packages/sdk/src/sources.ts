@@ -3,6 +3,8 @@
 // usable reading, and the app marks older readings as stale: one table, so they cannot drift.
 // Each window is a fraction of what the reading counts: GDELT counts a day of articles, so a
 // 12-hour-old count still says something, and its API refuses shared server addresses often.
-export const SOURCE_MAX_AGE_SEC = { elfa: 43_200, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 } as const;
+// LunarCrush readings end at least an hour before they are taken (readings.ts) and are refreshed
+// every few hours on a small daily allowance, so they count for eight.
+export const SOURCE_MAX_AGE_SEC = { lunarcrush: 28_800, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 } as const;
 
 export type AttentionSource = keyof typeof SOURCE_MAX_AGE_SEC;

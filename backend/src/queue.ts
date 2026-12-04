@@ -19,8 +19,11 @@ export const READING_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = SOURCE_
  */
 const ATTENTION: readonly SourceName[] = ATTENTION_SOURCES;
 
-/** Bluesky carries about a tenth of X's posts: a Bluesky count times this ranks with Elfa's. */
-export const BLUESKY_TO_X = 10;
+/**
+ * LunarCrush counts about three distinct creators for every Bluesky post on the same terms (the live
+ * trends of 2026-12-04 ran from one to five): a Bluesky count times this ranks with LunarCrush's.
+ */
+export const BLUESKY_TO_LUNARCRUSH = 3;
 
 /** A reading's value while the oracle still accepts it, otherwise null. */
 export function usable(r: Reading | undefined, source: SourceName, nowSec: number): number | null {
@@ -28,15 +31,15 @@ export function usable(r: Reading | undefined, source: SourceName, nowSec: numbe
 }
 
 /**
- * A topic's mentions in the last day, on one scale: Elfa's X and Telegram count when it has a
- * usable one, else Bluesky's scaled to X, else Elfa's last count however old. The queue ranks
- * candidates by it, and rotation compares a live trend with the queue by it.
+ * A topic's social attention in the last day, on one scale: LunarCrush's distinct creators when it
+ * has a usable reading, else Bluesky's posts scaled to LunarCrush, else LunarCrush's last count
+ * however old. The queue ranks candidates by it, and rotation compares a live trend with the queue by it.
  */
 export function mentionsOf(r: Partial<Record<SourceName, Reading>> | undefined, nowSec: number): number {
-  const elfa = usable(r?.elfa, "elfa", nowSec);
-  if (elfa !== null) return elfa;
+  const lunarcrush = usable(r?.lunarcrush, "lunarcrush", nowSec);
+  if (lunarcrush !== null) return lunarcrush;
   const bluesky = usable(r?.bluesky, "bluesky", nowSec);
-  return bluesky !== null ? bluesky * BLUESKY_TO_X : (r?.elfa?.value ?? 0);
+  return bluesky !== null ? bluesky * BLUESKY_TO_LUNARCRUSH : (r?.lunarcrush?.value ?? 0);
 }
 
 export interface QueueOptions {
@@ -57,7 +60,7 @@ export interface QueueOptions {
 
 /**
  * Approved candidates the oracle could list now, in priority order: kept (pinned) topics, community picks, then assets with asset perps
- * (their cards trade them), then the most-mentioned (on X, or on Bluesky while Elfa is silent). The oracle takes the queue in turns, so the
+ * (their cards trade them), then the most-discussed (LunarCrush's creators, or Bluesky's posts while LunarCrush is silent). The oracle takes the queue in turns, so the
  * order decides who goes first in each turn and the filter keeps turns for candidates that can win.
  */
 export function rankQueue(approved: readonly Candidate[], latest: ReadonlyMap<string, Partial<Record<SourceName, Reading>>>, opts: QueueOptions): Candidate[] {
@@ -71,7 +74,7 @@ export function rankQueue(approved: readonly Candidate[], latest: ReadonlyMap<st
       const kept = opts.pinned?.has(c.identifier) ? 1 : 0;
       const confirmed = c.assetClass !== CRYPTO || kept === 1 || (read("nansen") ?? 0) >= Math.max(opts.confirmNetflowUsd, 1e-9);
       const assetPerp = c.assetClass === CRYPTO && c.ticker !== null && opts.tradable.has(c.ticker.toUpperCase()) ? 1 : 0;
-      // Elfa's count when it has one, else Bluesky's scaled to X, so ranking survives an Elfa outage.
+      // LunarCrush's count when it has one, else Bluesky's scaled to it, so ranking survives a LunarCrush outage.
       const pick = opts.picks?.get(c.identifier) ?? 0;
       return { c, ok: measurable && confirmed, kept, pick, assetPerp, mentions: mentionsOf(r, opts.nowSec) };
     })

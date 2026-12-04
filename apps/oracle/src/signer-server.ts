@@ -7,8 +7,9 @@
 //
 // Counting again: REVIEWS_URL is where the AI reviews listings recorded are read (the backend's
 // public GET /v1/reviews/<hash>; a review is kept once its bodies hash to the chain's values).
-// ELFA_API_KEYS (optional, hosts only) lets this signer count Elfa readings too, within
-// ELFA_CALLS_PER_KEY_PER_DAY each; VERIFY_WAIT_MS bounds how long a proposal waits on the counts.
+// LUNARCRUSH_API_KEY (optional, hosts only) lets this signer count LunarCrush readings too: a key of
+// the collector's account, which stops counting once LUNARCRUSH_MIN_REMAINING of the account's
+// daily calls are left; VERIFY_WAIT_MS bounds how long a proposal waits on the counts.
 //
 // Requests are authorized by the coordinator's signature over the exact body (COORDINATOR_KEY, its
 // public key): a signer then holds nothing that would open another host, so reading one host's settings
@@ -75,7 +76,11 @@ const verifyMode: "enforce" | "log" = env.VERIFY_MODE === "log" ? "log" : "enfor
 const wouldRefuse = { count: 0, last: null as string | null };
 // The backend that serves the reviews listings recorded (anyone's copy works: each is checked against the chain's hashes). #mainnet
 const reviewsUrl = env.REVIEWS_URL || (cluster === "devnet" ? "https://api.tredio.bid" : null);
-const verifier = new Verifier({ elfaKeys: keysFrom(env.ELFA_API_KEYS), elfaCallsPerKeyPerDay: Number(env.ELFA_CALLS_PER_KEY_PER_DAY ?? 100), reviewsUrl });
+const verifier = new Verifier({
+  lunarcrushKey: env.LUNARCRUSH_API_KEY?.trim() || undefined,
+  lunarcrushMinRemaining: env.LUNARCRUSH_MIN_REMAINING ? Number(env.LUNARCRUSH_MIN_REMAINING) : undefined,
+  reviewsUrl,
+});
 
 const stats = { signed: 0, refused: 0, lastReason: null as string | null, lastSignedAt: null as number | null, attestations: 0 };
 
@@ -144,7 +149,7 @@ app.get("/health", (c) =>
     startedAt: STARTED_AT,
     ...stats,
     // What this signer counts again itself, and the rules it signs by.
-    verification: { mode: verifyMode, wouldRefuse, elfa: verifier.hasElfa, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
+    verification: { mode: verifyMode, wouldRefuse, lunarcrush: verifier.hasLunarcrush, lunarcrushRemaining: verifier.lunarcrushRemaining, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
   }),
 );
 app.get("/attestation", async (c) => {

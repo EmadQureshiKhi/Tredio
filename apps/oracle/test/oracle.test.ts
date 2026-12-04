@@ -20,19 +20,19 @@ describe("index method", () => {
   });
 
   test("stale readings drop out; smart money and Hacker News never stand in for an attention source", () => {
-    // Bluesky's reading is past its window, so Elfa is alone: no index.
-    expect(measure({ elfa: reading(5000), bluesky: reading(1000, 99_999) }, false, NOW).points).toBeNull();
-    const two = measure({ elfa: reading(5000), wikipedia: reading(150_000), bluesky: reading(1000, 99_999) }, false, NOW);
+    // Bluesky's reading is past its window, so LunarCrush is alone: no index.
+    expect(measure({ lunarcrush: reading(20_000), bluesky: reading(1000, 99_999) }, false, NOW).points).toBeNull();
+    const two = measure({ lunarcrush: reading(20_000), wikipedia: reading(150_000), bluesky: reading(1000, 99_999) }, false, NOW);
     expect(two.points).toBe(100);
-    expect(two.sources).toEqual(["elfa", "wikipedia"]);
+    expect(two.sources).toEqual(["lunarcrush", "wikipedia"]);
     expect(measure({ nansen: reading(1e9) }, true, NOW).points).toBeNull();
-    expect(measure({ elfa: reading(5000), nansen: reading(1e9), hn: reading(300) }, true, NOW).points).toBeNull();
-    const withFlow = measure({ elfa: reading(5000), wikipedia: reading(150_000), nansen: reading(-1e9) }, true, NOW);
-    // Elfa (0.6) and Wikipedia (0.25) at full attention, smart money (0.2) selling hard: Elfa's
-    // weight share (0.57) is capped at a half, the other two share the rest by weight.
+    expect(measure({ lunarcrush: reading(20_000), nansen: reading(1e9), hn: reading(300) }, true, NOW).points).toBeNull();
+    const withFlow = measure({ lunarcrush: reading(20_000), wikipedia: reading(150_000), nansen: reading(-1e9) }, true, NOW);
+    // LunarCrush (0.6) and Wikipedia (0.25) at full attention, smart money (0.2) selling hard:
+    // LunarCrush's weight share (0.57) is capped at a half, the other two share the rest by weight.
     expect(withFlow.points).toBeCloseTo(100 * (0.5 + 0.5 * (0.25 / 0.45)), 1);
     expect(withFlow.netflowUsd).toBe(-1e9);
-    expect(METHOD.elfa.weight).toBe(0.6);
+    expect(METHOD.lunarcrush.weight).toBe(0.6);
   });
 
   test("a GDELT count stays in the blend for 12 hours: it counts a day of articles", () => {
@@ -140,7 +140,7 @@ const chain = (over: Partial<RegistryView> = {}): RegistryView => ({
   ...over,
 });
 const ctx = (over: Partial<CheckContext> = {}): CheckContext => ({ registry: REGISTRY, chain: chain(), now: NOW, method: METHOD, maxSkewSec: 120, minConfirmNetflowUsd: 100_000, ...over });
-const readings = { elfa: reading(2_000), wikipedia: reading(40_000) };
+const readings = { lunarcrush: reading(2_000), wikipedia: reading(40_000) };
 const points = measure(readings, false, NOW).points!;
 
 describe("a signer's checks", () => {
@@ -193,7 +193,7 @@ describe("a signer's checks", () => {
   });
 
   test("refuses an update whose readings leave fewer than two attention sources", () => {
-    const one = { kind: "report" as const, bytes: report(good).bytes, items: [{ slot: 0, number: 1, id: "jensen-huang", readings: { elfa: reading(2_000) } }] };
+    const one = { kind: "report" as const, bytes: report(good).bytes, items: [{ slot: 0, number: 1, id: "jensen-huang", readings: { lunarcrush: reading(2_000) } }] };
     expect(checkReport(one, ctx())).toBe("update 0: fewer live sources than the method needs");
   });
 });

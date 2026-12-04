@@ -22,7 +22,7 @@ export const ownerApprovals = {
   challenge: (action: OwnerApprovalAction) => api<OwnerChallenge>("/v1/owner-approvals", { body: { action }, auth: true }),
 };
 
-export type SourceName = "elfa" | "bluesky" | "gdelt" | "hn" | "nansen" | "wikipedia";
+export type SourceName = "lunarcrush" | "bluesky" | "gdelt" | "hn" | "nansen" | "wikipedia";
 export interface Reading {
   value: number;
   windowSec: number;

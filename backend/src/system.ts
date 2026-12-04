@@ -1,10 +1,8 @@
 import type { AiProviderStats } from "./ai/providers";
-import type { BenchReason, KeyUsage } from "./budget";
 import type { ChainTrend, RegistryState, RpcEndpointStat } from "./chain";
 import { type ErrorLog, type RecentError, scrub } from "./errors";
 import type { IndexedOracle, IndexerProgress } from "./indexer";
-import type { KeyCalls, KeyCheck } from "./sources/elfa";
-import { maskKey } from "./sources/elfa-proxies";
+import type { LunarcrushStatus } from "./sources/lunarcrush";
 import type { FallbackStats } from "./sources/proxy-pool";
 import type { RouteRest } from "./sources/route-health";
 import type { SourceStat } from "./sources/stats";
@@ -13,17 +11,17 @@ import type { SourceName } from "./store";
 
 /**
  * The admin system view (GET /v1/admin/system): every service, the chain and the indexer, the
- * oracle, each Elfa key and its route, the free sources and AI providers, the RPC providers, the
- * wallets, data freshness and recent errors, read in parallel with short timeouts, and a ranked
- * list of what is wrong. It reads what the backend already tracks in memory and each service's
- * own /health; it never spends an Elfa credit. Nothing secret leaves it: keys show as their last
+ * oracle, LunarCrush's allowance, the proxy routes, the free sources and AI providers, the RPC
+ * providers, the wallets, data freshness and recent errors, read in parallel with short timeouts,
+ * and a ranked list of what is wrong. It reads what the backend already tracks in memory and each
+ * service's own /health; it never spends a LunarCrush call. Nothing secret leaves it: keys show as their last
  * four characters, routes as host and port, RPC endpoints as their provider, and a final pass
  * replaces any configured secret that still made it into the text.
  */
 
 export type Severity = "critical" | "warning" | "info";
 export type Tone = "ok" | "warn" | "bad" | "neutral";
-export type Area = "database" | "chain" | "services" | "oracle" | "indexer" | "rpc" | "elfa" | "wallets" | "ai" | "jobs" | "sources" | "freshness";
+export type Area = "database" | "chain" | "services" | "oracle" | "indexer" | "rpc" | "lunarcrush" | "wallets" | "ai" | "jobs" | "sources" | "freshness";
 
 export interface Problem {
   severity: Severity;
@@ -69,47 +67,18 @@ export interface ServiceReport {
   derived: boolean;
 }
 
-export type ElfaKeyState = "ok" | "idle" | "rejected" | "rate-limited" | "quota" | "route-down" | "route-auth" | "error";
-
-export interface ElfaKeyReport {
-  /** 1-based position in ELFA_API_KEYS. */
-  index: number;
-  /** The key's last four characters. */
-  key: string;
-  /** The key's route, host and port only. */
-  route: string;
-  state: ElfaKeyState;
-  benchedUntil: number | null;
-  usedToday: number;
-  usedMonth: number;
-  /** Credits the pacing allows today (spent and left). */
-  allowanceToday: number;
-  leftToday: number;
-  /** Month's usage at today's pace. */
-  projectedMonth: number;
-  requests: number;
-  failures: number;
-  lastOkAt: number | null;
-  lastErrorAt: number | null;
-  lastError: string | null;
-  lastStatus: number | null;
-  plan: string | null;
-  /** May ask for trending narratives (a paid plan). */
-  narratives: boolean;
-  busy: boolean;
+export interface LunarcrushReport {
+  configured: boolean;
+  /** The client's view: the account's calls left today, its reserve, resting, topics sitting out. */
+  status: LunarcrushStatus | null;
+  refreshSec: number;
+  candidateRefreshSec: number;
 }
 
-export interface ElfaReport {
-  configured: boolean;
-  keys: ElfaKeyReport[];
-  /** Keys left out for want of a route (last four characters). */
-  skipped: string[];
-  /** Routes no key uses (host and port). */
-  unusedRoutes: string[];
-  limits: { dailyPerKey: number; monthlyPerKey: number };
-  totals: { usedToday: number; usedMonth: number; allowanceToday: number; leftToday: number; monthly: number };
-  narrativesAvailable: boolean;
-  /** The keyless fallback through the routes this month: the totals, each source against its own budget, and routes resting after a failure. */
+/** The proxy routes and the keyless fallback through them this month: the totals, each source against its own budget, and routes resting after a failure. */
+export interface RoutesReport {
+  /** Each route's host and port, never its credentials. */
+  routes: string[];
   fallback: {
     capBytes: number;
     bytes: number;
@@ -119,10 +88,7 @@ export interface ElfaReport {
     sources: Array<{ source: string; bytes: number; requests: number; capBytes: number; allowedBytes: number; pct: number }>;
     restingRoutes: RouteRest[];
   } | null;
-  lastCheck: { at: number; running: boolean; total: number; results: Array<KeyCheckView> } | null;
 }
-
-export type KeyCheckView = Omit<KeyCheck, "keyId"> & { index: number; key: string; route: string };
 
 export type SourceState = "ok" | "idle" | "resting" | "failing" | "off";
 
@@ -216,7 +182,8 @@ export interface SystemReport {
   };
   services: ServiceReport[];
   rpc: { services: Array<{ service: string; endpoints: RpcEndpoint[] }> };
-  elfa: ElfaReport;
+  lunarcrush: LunarcrushReport;
+  routes: RoutesReport;
   sources: SourceReport[];
   ai: AiReport;
   jobs: JobReport[];
@@ -313,113 +280,30 @@ export function serviceFacts(body: unknown, nowMs: number): { facts: Fact[]; las
   return { facts, lastWorkAt, flags };
 }
 
-const elfaStateOf = (bench: { reason: BenchReason } | undefined, calls: KeyCalls): ElfaKeyState => {
-  if (bench) return bench.reason === "throttled" ? "rate-limited" : bench.reason;
-  if (calls.requests === 0) return "idle";
-  if (calls.lastErrorAt !== null && (calls.lastOkAt === null || calls.lastErrorAt > calls.lastOkAt) && calls.lastOutcome === "error") return "error";
-  return "ok";
-};
-
-/** Days in the month and the day of the month (UTC), for pacing projections. */
-function monthPace(nowMs: number): { day: number; days: number } {
-  const d = new Date(nowMs);
-  const days = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  return { day: d.getUTCDate() - 1 + (d.getUTCHours() * 3600 + d.getUTCMinutes() * 60) / 86_400, days };
-}
-
-export interface ElfaInputs {
-  routes: ReadonlyArray<{ key: string; keyId: string; proxy: string }>;
-  skipped: readonly string[];
-  unusedRoutes: readonly string[];
-  usage: KeyUsage[];
-  benches: Array<{ keyId: string; until: number; reason: BenchReason }>;
-  calls: KeyCalls[];
-  busy: ReadonlySet<string>;
-  narrativesAllowed: (keyId: string) => boolean;
-  narrativesAvailable: boolean;
-}
-
-/** The keyless fallback's stats, with the routes resting after a failure that no Elfa key reports already. */
+/** The keyless fallback's stats, with the routes resting after a failure. */
 export type FallbackInputs = Omit<FallbackStats, "sources"> & { sources?: FallbackStats["sources"]; restingRoutes?: RouteRest[] };
 
-export function elfaReport(
-  e: ElfaInputs | null,
-  nowMs: number,
-  limits: { dailyPerKey: number; monthlyPerKey: number },
-  fallback: FallbackInputs | null,
-  lastCheck: { at: number; results: KeyCheck[]; running?: boolean } | null = null,
-): ElfaReport {
+export function routesReport(routes: readonly string[], fallback: FallbackInputs | null): RoutesReport {
   const pct = (bytes: number, of: number) => (of > 0 ? Math.round((bytes / of) * 1000) / 10 : 0);
-  const fallbackView: ElfaReport["fallback"] =
-    fallback && fallback.capBytes > 0
-      ? {
-          month: fallback.month,
-          bytes: fallback.bytes,
-          capBytes: fallback.capBytes,
-          requests: fallback.requests,
-          pct: pct(fallback.bytes, fallback.capBytes),
-          sources: (fallback.sources ?? []).map((x) => ({ ...x, pct: pct(x.bytes, x.capBytes) })),
-          restingRoutes: fallback.restingRoutes ?? [],
-        }
-      : null;
-  if (!e) {
-    return { configured: false, keys: [], skipped: [], unusedRoutes: [], limits, totals: { usedToday: 0, usedMonth: 0, allowanceToday: 0, leftToday: 0, monthly: 0 }, narrativesAvailable: false, fallback: fallbackView, lastCheck: null };
-  }
-  const pace = monthPace(nowMs);
-  const index = new Map(e.routes.map((r, i) => [r.keyId, i]));
-  const keys = e.routes.map((r, i): ElfaKeyReport => {
-    const u = e.usage.find((x) => x.keyId === r.keyId) ?? { keyId: r.keyId, today: 0, month: 0, left: 0 };
-    const calls = e.calls.find((c) => c.keyId === r.keyId) ?? { keyId: r.keyId, requests: 0, ok: 0, failures: 0, lastOkAt: null, lastErrorAt: null, lastError: null, lastStatus: null, lastOutcome: null, check: null };
-    const bench = e.benches.find((b) => b.keyId === r.keyId);
-    return {
-      index: i + 1,
-      key: maskKey(r.key),
-      route: egressAddress(r.proxy),
-      state: elfaStateOf(bench, calls),
-      benchedUntil: bench?.until ?? null,
-      usedToday: u.today,
-      usedMonth: u.month,
-      allowanceToday: u.today + u.left,
-      leftToday: bench ? 0 : u.left,
-      projectedMonth: pace.day > 0.5 ? Math.round((u.month / pace.day) * pace.days) : u.month,
-      requests: calls.requests,
-      failures: calls.failures,
-      lastOkAt: calls.lastOkAt,
-      lastErrorAt: calls.lastErrorAt,
-      lastError: calls.lastError,
-      lastStatus: calls.lastStatus,
-      plan: calls.check?.plan ?? null,
-      narratives: e.narrativesAllowed(r.keyId),
-      busy: e.busy.has(r.proxy),
-    };
-  });
-  const sum = (f: (k: ElfaKeyReport) => number) => keys.reduce((a, k) => a + f(k), 0);
   return {
-    configured: true,
-    keys,
-    skipped: [...e.skipped],
-    unusedRoutes: e.unusedRoutes.map(egressAddress),
-    limits,
-    totals: { usedToday: sum((k) => k.usedToday), usedMonth: sum((k) => k.usedMonth), allowanceToday: sum((k) => k.allowanceToday), leftToday: sum((k) => k.leftToday), monthly: keys.length * limits.monthlyPerKey },
-    narrativesAvailable: e.narrativesAvailable,
-    fallback: fallbackView,
-    lastCheck: lastCheck
-      ? {
-          at: lastCheck.at,
-          running: lastCheck.running ?? false,
-          total: e.routes.length,
-          results: lastCheck.results.map(({ keyId, ...c }) => {
-            const i = index.get(keyId) ?? -1;
-            const route = e.routes[i];
-            return { ...c, index: i + 1, key: route ? maskKey(route.key) : "?", route: route ? egressAddress(route.proxy) : "?" };
-          }),
-        }
-      : null,
+    routes: routes.map(egressAddress),
+    fallback:
+      fallback && fallback.capBytes > 0
+        ? {
+            month: fallback.month,
+            bytes: fallback.bytes,
+            capBytes: fallback.capBytes,
+            requests: fallback.requests,
+            pct: pct(fallback.bytes, fallback.capBytes),
+            sources: (fallback.sources ?? []).map((x) => ({ ...x, pct: pct(x.bytes, x.capBytes) })),
+            restingRoutes: fallback.restingRoutes ?? [],
+          }
+        : null,
   };
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
-const AREA_RANK: Area[] = ["database", "chain", "services", "oracle", "indexer", "rpc", "wallets", "elfa", "ai", "jobs", "sources", "freshness"];
+const AREA_RANK: Area[] = ["database", "chain", "services", "oracle", "indexer", "rpc", "wallets", "lunarcrush", "ai", "jobs", "sources", "freshness"];
 
 /** Problems most severe first, then by how central their area is. */
 export function rankProblems(problems: readonly Problem[]): Problem[] {
@@ -483,30 +367,24 @@ export function findProblems(r: Omit<SystemReport, "problems" | "status">): Prob
     if (sol !== null && min !== null && sol < min) add("warning", "wallets", `${row.name} holds ${solText(sol)}, under its ${solText(min)} minimum`, `Send SOL to ${row.address}.`);
   }
 
-  const e = r.elfa;
-  if (e.configured) {
-    const out_ = e.keys.filter((k) => k.state !== "ok" && k.state !== "idle");
-    if (e.keys.length > 0 && out_.length === e.keys.length) add("critical", "elfa", "Every Elfa key is out of service", "The radar and collector cannot read Elfa until one recovers.");
-    for (const k of e.keys) {
-      const who = `Elfa key ${k.index} (${k.key}, via ${k.route})`;
-      if (k.state === "rejected") add("warning", "elfa", `${who} was rejected${k.lastStatus ? ` (${k.lastStatus})` : ""}`, k.lastError ?? undefined);
-      else if (k.state === "route-auth") add("warning", "elfa", `${who}: its route refused the credentials`, k.lastError ?? undefined);
-      else if (k.state === "route-down") add("warning", "elfa", `${who}: its route is not answering`, k.lastError ?? undefined);
-      else if (k.state === "error") add("warning", "elfa", `${who} is failing`, k.lastError ?? undefined);
-      else if (k.state === "quota") add("info", "elfa", `${who} is out of credits until tomorrow`);
-      else if (k.state === "rate-limited") add("info", "elfa", `${who} is resting after a rate limit`);
-    }
-    if (e.skipped.length > 0) add("warning", "elfa", `${e.skipped.length} Elfa ${e.skipped.length === 1 ? "key has" : "keys have"} no route and ${e.skipped.length === 1 ? "is" : "are"} not used`, e.skipped.join(", "));
+  const lc = r.lunarcrush.status;
+  if (lc) {
+    const until = (ms: number) => `until ${new Date(ms).toISOString().slice(11, 16)} UTC`;
+    if (lc.resting && /refused/.test(lc.resting.reason)) add("critical", "lunarcrush", `LunarCrush ${lc.resting.reason}`, `No LunarCrush readings ${until(lc.resting.until)}: check LUNARCRUSH_API_KEY. ${lc.lastError ?? ""}`.trim());
+    else if (lc.resting && /reserve/.test(lc.resting.reason)) add("info", "lunarcrush", "LunarCrush's calls for today are down to the reserve", `The collector waits ${until(lc.resting.until)}; the signers and the radar use the ${lc.reserve} calls kept for them.`);
+    else if (lc.resting) add("warning", "lunarcrush", `LunarCrush is resting: ${lc.resting.reason}`, `${until(lc.resting.until)}${lc.lastError ? `; ${lc.lastError}` : ""}`);
+    if (lc.locked.length > 0) add("info", "lunarcrush", `${lc.locked.length} ${lc.locked.length === 1 ? "topic needs" : "topics need"} a paid LunarCrush plan`, lc.locked.map((t) => t.topic).join(", "));
   }
-  if (e.fallback) {
+  const fb = r.routes.fallback;
+  if (fb) {
     const mb = (b: number) => `${Math.round((b / 1024 / 1024) * 10) / 10} MB`;
-    for (const x of e.fallback.sources) {
+    for (const x of fb.sources) {
       if (x.allowedBytes > 0 && x.bytes >= (x.allowedBytes * FALLBACK_WARN_PCT) / 100) {
-        add("warning", "elfa", `The keyless fallback for ${SOURCE_LABELS[x.source] ?? x.source} has spent what its budget allows so far this month`, `${mb(x.bytes)} of ${mb(x.capBytes)} this month; it sends directly only until the pace allows more.`);
+        add("warning", "sources", `The keyless fallback for ${SOURCE_LABELS[x.source] ?? x.source} has spent what its budget allows so far this month`, `${mb(x.bytes)} of ${mb(x.capBytes)} this month; it sends directly only until the pace allows more.`);
       }
     }
-    for (const r of e.fallback.restingRoutes) {
-      add("warning", "elfa", `Fallback route ${r.route} ${r.reason === "auth" ? "refused its credentials (407)" : "is not answering"}`, `Resting until ${new Date(r.until).toISOString().slice(11, 16)} UTC after ${r.failures} ${r.failures === 1 ? "failure" : "failures"} in a row.`);
+    for (const rr of fb.restingRoutes) {
+      add("warning", "sources", `Proxy route ${rr.route} ${rr.reason === "auth" ? "refused its credentials (407)" : "is not answering"}`, `Resting ${`until ${new Date(rr.until).toISOString().slice(11, 16)} UTC`} after ${rr.failures} ${rr.failures === 1 ? "failure" : "failures"} in a row.`);
     }
   }
 
@@ -604,8 +482,9 @@ export interface SystemDeps {
   /** Which live trends the method holds for want of live sources (status.ts `heldTrends`): held, not stale. */
   held?: (identifiers: string[], nowSec: number) => Promise<ReadonlySet<string>>;
   indexer: { progress(): Promise<IndexerProgress | null>; oracle(nowSec?: number): Promise<IndexedOracle> } | null;
-  elfa: (() => Promise<ElfaInputs>) | null;
-  elfaLimits: { dailyPerKey: number; monthlyPerKey: number };
+  lunarcrush: { status: () => LunarcrushStatus; refreshSec: number; candidateRefreshSec: number } | null;
+  /** The proxy routes, credentials included (only their host and port leave this module). */
+  routes: readonly string[];
   fallback: (() => FallbackInputs) | null;
   sources: { stats(): SourceStat[]; resting: Record<string, () => boolean>; configured: Record<string, boolean> };
   ai: { report(): AiProviderStats[]; leftToday: (() => Promise<number>) | null; dailyCalls: number };
@@ -617,7 +496,7 @@ export interface SystemDeps {
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  elfa: "Elfa",
+  lunarcrush: "LunarCrush",
   nansen: "Nansen",
   wikipedia: "Wikipedia",
   gdelt: "GDELT",
@@ -626,7 +505,7 @@ const SOURCE_LABELS: Record<string, string> = {
   coingecko: "CoinGecko",
   geckoterminal: "GeckoTerminal",
 };
-const SOURCE_ORDER = ["elfa", "wikipedia", "gdelt", "bluesky", "hn", "nansen", "coingecko", "geckoterminal"];
+const SOURCE_ORDER = ["lunarcrush", "wikipedia", "gdelt", "bluesky", "hn", "nansen", "coingecko", "geckoterminal"];
 
 /** A source fails when its last error is newer than its last success and recent. */
 const failing = (lastOkAt: number | null, lastErrorAt: number | null, nowMs: number) => lastErrorAt !== null && (lastOkAt === null || lastErrorAt > lastOkAt) && nowMs - lastErrorAt < 3_600_000;
@@ -637,7 +516,6 @@ export class SystemMonitor {
   private events: { at: number; processed: number } | null = null;
   private cache: { at: number; report: SystemReport } | null = null;
   private building: Promise<SystemReport> | null = null;
-  private keyCheck: { at: number; results: KeyCheck[]; running: boolean } | null = null;
 
   constructor(private readonly d: SystemDeps) {}
 
@@ -646,14 +524,6 @@ export class SystemMonitor {
   }
 
   /** The newest manual key check's results so far, shown until the next one. */
-  noteKeyCheck(results: KeyCheck[], opts: { running?: boolean } = {}): void {
-    this.keyCheck = { at: this.now(), results, running: opts.running ?? false };
-    this.cache = null;
-  }
-
-  get lastKeyCheck() {
-    return this.keyCheck;
-  }
 
   /** The report, built at most every `maxAgeMs` however many admins are looking. */
   async report(maxAgeMs = 5000): Promise<SystemReport> {
@@ -683,7 +553,7 @@ export class SystemMonitor {
     const nowMs = this.now();
     const nowSec = Math.floor(nowMs / 1000);
 
-    const [db, head, trends, registry, progress, indexed, jobs, freshness, probes, elfaIn, aiLeft] = await Promise.all([
+    const [db, head, trends, registry, progress, indexed, jobs, freshness, probes, aiLeft] = await Promise.all([
       (async () => {
         const t = Date.now();
         const r = await settle(d.store.ping(), TIMEOUT_MS, "database");
@@ -697,7 +567,6 @@ export class SystemMonitor {
       settle(d.store.jobs(), TIMEOUT_MS, "jobs"),
       settle(d.store.readingFreshness(nowSec), TIMEOUT_MS, "readings"),
       Promise.all(d.services.map(async (s) => ({ s, p: await this.probe(s) }))),
-      d.elfa ? settle(d.elfa(), TIMEOUT_MS, "elfa usage") : Promise.resolve(null),
       d.ai.leftToday ? settle(d.ai.leftToday(), TIMEOUT_MS, "ai budget") : Promise.resolve(null),
     ]);
 
@@ -919,9 +788,11 @@ export class SystemMonitor {
     const rows: WalletRow[] = [];
     for (const s of services) for (const { label, address, sol, min } of s.wallets) if (!rows.some((r) => r.address === address)) rows.push({ name: label === s.name ? s.name : `${s.name} (${label})`, address, sol, min });
 
-    // Elfa.
-    const elfa = elfaReport(elfaIn?.ok ? elfaIn.value : null, nowMs, d.elfaLimits, d.fallback?.() ?? null, this.keyCheck);
-    if (elfaIn && !elfaIn.ok) d.errors.seen("elfa", `usage could not be read: ${elfaIn.error}`);
+    // LunarCrush and the proxy routes.
+    const lunarcrush: LunarcrushReport = d.lunarcrush
+      ? { configured: true, status: d.lunarcrush.status(), refreshSec: d.lunarcrush.refreshSec, candidateRefreshSec: d.lunarcrush.candidateRefreshSec }
+      : { configured: false, status: null, refreshSec: 0, candidateRefreshSec: 0 };
+    const routes = routesReport(d.routes, d.fallback?.() ?? null);
 
     const partial: Omit<SystemReport, "problems" | "status"> = {
       at: nowMs,
@@ -931,7 +802,8 @@ export class SystemMonitor {
       oracle,
       services,
       rpc: { services: serviceRpc },
-      elfa,
+      lunarcrush,
+      routes,
       sources,
       ai,
       jobs: jobRows,

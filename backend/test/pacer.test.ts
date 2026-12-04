@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { KeyRing, keyId } from "../src/budget";
 import type { Sql } from "../src/db";
-import { Elfa } from "../src/sources/elfa";
-import { BudgetError } from "../src/sources/http";
 import { CallPacer, PacedError } from "../src/sources/pacer";
-import { fakeFetch, json, testDb } from "./helpers";
+import { testDb } from "./helpers";
 
 let sql: Sql;
 beforeAll(async () => {
@@ -29,8 +27,6 @@ function clock(start = Date.UTC(2026, 9, 13, 12, 0, 0)) {
 }
 
 const opts = { minGapMs: 20_000, maxGapMs: 90_000, keyGapMs: 600_000, keyJitter: 0.3 };
-const mentionsOk = () => json({ success: true, data: [], metadata: { total: 3 } });
-const keyOf = (init?: RequestInit) => (init?.headers as Record<string, string> | undefined)?.["x-elfa-api-key"];
 
 describe("CallPacer", () => {
   test("runs calls one at a time with a gap between the configured bounds after each", async () => {
@@ -121,94 +117,5 @@ describe("KeyRing hourly release", () => {
     const ring = new KeyRing(sql, "pace-b", ["a", "b", "c"], { daily: 10 }, () => at);
     const lease = await ring.take(1, () => true, (ready) => ready.find((u) => u.keyId === keyId("c"))!);
     expect(lease?.key).toBe("c");
-  });
-});
-
-describe("Elfa with a pacer", () => {
-  test("a call that is not due throws PacedError before spending a credit", async () => {
-    const c = clock();
-    const ring = new KeyRing(sql, "pace-c", ["k1", "k2"], { daily: 30 }, () => new Date(c.now()));
-    const f = fakeFetch([[/keyword-mentions/, mentionsOk]]);
-    const pacer = new CallPacer("elfa", opts, c.now, () => 0, c.sleep);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl, () => null, false, { pacer, random: () => 0, sleep: c.sleep });
-    expect(await elfa.mentions(["x"], 0, 86_400)).toBe(3);
-    const spent = (await ring.usage()).reduce((a, u) => a + u.today, 0);
-    await expect(elfa.mentions(["x"], 0, 86_400)).rejects.toBeInstanceOf(PacedError);
-    expect((await ring.usage()).reduce((a, u) => a + u.today, 0)).toBe(spent);
-    expect(f.calls).toHaveLength(1);
-  });
-
-  test("consecutive calls use different keys while the last one rests, and wait for a rested key when all rest", async () => {
-    const c = clock();
-    const ring = new KeyRing(sql, "pace-d", ["k1", "k2"], { daily: 30 }, () => new Date(c.now()));
-    const f = fakeFetch([[/keyword-mentions/, mentionsOk]]);
-    const pacer = new CallPacer("elfa", opts, c.now, () => 0, c.sleep);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl, () => null, false, { pacer, random: () => 0, sleep: c.sleep });
-    for (let i = 0; i < 3; i++) await elfa.mentions(["x"], 0, 86_400, true);
-    const keys = f.calls.map((x) => keyOf(x.init));
-    expect(keys[0]).not.toBe(keys[1]);
-    expect(keys[2]).toBe(keys[0]);
-    // The third call had to wait for the first key's rest (420 s at the lowest draw).
-    expect(c.now() - Date.UTC(2026, 9, 13, 12, 0, 0)).toBeGreaterThanOrEqual(420_000);
-  });
-
-  test("a weighted draw prefers the key with more credits left", async () => {
-    const c = clock();
-    const ring = new KeyRing(sql, "pace-e", ["rich", "poor"], { daily: 30 }, () => new Date(c.now()));
-    // Spend most of "poor" up front.
-    for (let i = 0; i < 25; i++) await ring.take(1, (id) => id === keyId("poor"));
-    const f = fakeFetch([[/keyword-mentions/, mentionsOk]]);
-    const pacer = new CallPacer("elfa", opts, c.now, () => 0, c.sleep);
-    // A draw at 0.5 of 35 credits (30 + 5) lands on "rich".
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl, () => null, false, { pacer, random: () => 0.5, sleep: c.sleep });
-    await elfa.mentions(["x"], 0, 86_400, true);
-    expect(keyOf(f.calls[0]!.init)).toBe("rich");
-  });
-
-  test("rejected keys are benched after one try each, spaced apart, with no burst", async () => {
-    const c = clock();
-    const ring = new KeyRing(sql, "pace-f", ["dead1", "dead2"], { daily: 30 }, () => new Date(c.now()));
-    const at: number[] = [];
-    const f = fakeFetch([
-      [
-        /keyword-mentions/,
-        () => {
-          at.push(c.now());
-          return json({ code: "ERR_UNAUTHORIZED", message: "Invalid or expired API key" }, 401);
-        },
-      ],
-    ]);
-    const pacer = new CallPacer("elfa", opts, c.now, () => 0, c.sleep);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl, () => null, false, { pacer, random: () => 0, sleep: c.sleep });
-    await expect(elfa.mentions(["x"], 0, 86_400, true)).rejects.toBeInstanceOf(BudgetError);
-    expect(at).toHaveLength(2);
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(opts.minGapMs);
-    expect(elfa.keysBenched).toBe(true);
-  });
-
-  test("a key check goes one key at a time, a gap apart, reporting each result as it lands", async () => {
-    const c = clock();
-    const ring = new KeyRing(sql, "pace-g", ["a", "b", "c"], { daily: 30 }, () => new Date(c.now()));
-    const at: number[] = [];
-    const f = fakeFetch([
-      [
-        /key-status/,
-        () => {
-          at.push(c.now());
-          return json({ success: true, data: { status: "active", monthlyRequestLimit: 1000 } });
-        },
-      ],
-    ]);
-    const pacer = new CallPacer("elfa", opts, c.now, () => 0, c.sleep);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl, () => null, false, { pacer, checkGapMs: [30_000, 90_000], random: () => 0, sleep: c.sleep });
-    const progress: number[] = [];
-    const out = await elfa.checkKeys(
-      ["a", "b", "c"].map((k) => ({ key: k, keyId: keyId(k) })),
-      (done) => progress.push(done.length),
-    );
-    expect(out.map((r) => r.outcome)).toEqual(["ok", "ok", "ok"]);
-    expect(at).toHaveLength(3);
-    for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(30_000);
-    expect(progress).toEqual([1, 2, 3]);
   });
 });

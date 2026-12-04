@@ -2,8 +2,9 @@
 // window is the method's and that its terms are the ones the trend's listing binds (see the SDK's
 // terms.ts), then sends the same request for the same window itself and counts again. It signs an
 // item only when:
-// - the readings it could not count itself (Nansen always; Elfa without keys; any source that did
-//   not answer in time) carry at most MAX_UNVERIFIED_SHARE of the index, and
+// - the readings it could not count itself (Nansen always; LunarCrush without a key or once the
+//   day's allowance is spent; any source that did not answer in time) carry at most
+//   MAX_UNVERIFIED_SHARE of the index, and
 // - the index from its own counts (and the proposal's for the rest) is within INDEX_TOLERANCE_POINTS
 //   of the proposed index.
 // A reading whose window or terms are not the method's is refused outright. A source that is slow,
@@ -14,18 +15,19 @@ import {
   blueskyQuery,
   blueskySearchUrl,
   boundTerms,
-  ELFA_API,
-  elfaMentionsUrl,
   GdeltEmpty,
   gdeltQuery,
   gdeltTimelineUrl,
   hnSearchUrl,
   hnTerms,
+  LUNARCRUSH_API,
+  LunarcrushNoReading,
+  lunarcrushSeriesUrl,
   type Method,
   measure,
   parseBlueskyHits,
-  parseElfaTotal,
   parseHnHits,
+  parseLunarcrushSeries,
   parseTimeline,
   parseWikipediaViews,
   type Reading,
@@ -60,8 +62,8 @@ import { parseListing, parseReport, type Proposal } from "./proposal";
 export const INDEX_TOLERANCE_POINTS = 1;
 /**
  * The largest share of an index a signer signs without having counted it itself. Equal to the
- * method's cap on one source: any one source a signer cannot count (Elfa for the keyless enclave,
- * GDELT while it refuses a host's address, Nansen for everyone) is acceptable alone, and a
+ * method's cap on one source: any one source a signer cannot count (LunarCrush for the keyless
+ * enclave, GDELT while it refuses a host's address, Nansen for everyone) is acceptable alone, and a
  * proposal whose unchecked sources carry more than half of the index is not signed.
  */
 export const MAX_UNVERIFIED_SHARE = 0.5;
@@ -145,16 +147,26 @@ export interface VerifierOptions {
   /** Milliseconds. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  /** Elfa API keys; without them Elfa readings stay unverified. */
-  elfaKeys?: readonly string[];
-  /** Elfa calls per key per UTC day. */
-  elfaCallsPerKeyPerDay?: number;
+  /**
+   * A LunarCrush API key of the account the collector uses (an account's keys share its daily
+   * allowance); without one LunarCrush readings stay unverified.
+   */
+  lunarcrushKey?: string;
+  /** This signer stops counting LunarCrush readings once the account has this many calls left today, leaving them to the collector. */
+  lunarcrushMinRemaining?: number;
+  lunarcrushApi?: string;
   /** Where the AI reviews a listing recorded can be read (the backend's GET /v1/reviews/<hash>), or null. */
   reviewsUrl?: string | null;
   /** Gaps between requests per source (ms), for tests. */
-  spacingMs?: Partial<Record<"bluesky" | "hn" | "gdelt" | "wikipedia" | "elfa", number>>;
+  spacingMs?: Partial<Record<CountedSource, number>>;
   requestTimeoutMs?: number;
 }
+
+/** The sources a signer counts again itself. */
+export type CountedSource = "bluesky" | "hn" | "gdelt" | "wikipedia" | "lunarcrush";
+
+/** Calls LunarCrush may have left for the day before signers stop counting, so the collector keeps the rest. */
+export const LUNARCRUSH_SIGNER_MIN_REMAINING = 60;
 
 interface Cached {
   outcome: Outcome;
@@ -193,14 +205,16 @@ export class Verifier {
   private readonly fetchImpl: typeof fetch;
   private readonly clock: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
-  private readonly lanes: Record<"bluesky" | "hn" | "gdelt" | "wikipedia" | "elfa", Lane>;
+  private readonly lanes: Record<CountedSource, Lane>;
   private readonly cache = new Map<string, Cached>();
   private readonly pending = new Map<string, Promise<Outcome>>();
   private readonly reviews = new Map<string, { value: ReviewBodies | "unavailable"; until: number }>();
-  private readonly elfaKeys: string[];
-  private readonly elfaBenched = new Map<number, number>();
-  private readonly elfaUsed = new Map<string, number>();
-  private elfaTurn = 0;
+  private readonly lunarcrushKey: string | null;
+  /** Unix ms until which LunarCrush is not asked: a refused key, or the day's allowance down to the reserve. */
+  private lunarcrushPausedUntil = 0;
+  private lunarcrushPause = "";
+  /** The account's calls left today, from LunarCrush's last answer (null before the first). */
+  lunarcrushRemaining: number | null = null;
   /** Counts by outcome, for /health. */
   readonly stats = { counted: 0, cached: 0, unavailable: 0, refusals: 0, reviews: 0 };
 
@@ -212,21 +226,21 @@ export class Verifier {
     this.lanes = {
       // Bluesky's AppView allows 3,000 requests per 5 minutes per address; Algolia 10,000 an hour;
       // Wikimedia 200 a minute for a client that names itself; GDELT one every 5 seconds (and it
-      // refuses bursts); Elfa spends a credit a call.
+      // refuses bursts); LunarCrush spends one of the account's daily calls a request.
       bluesky: new Lane("bluesky", gap("bluesky", () => 1_000), 60_000, this.clock, this.sleep),
       hn: new Lane("hn", gap("hn", () => 500), 60_000, this.clock, this.sleep),
       wikipedia: new Lane("wikipedia", gap("wikipedia", () => 600), 60_000, this.clock, this.sleep),
       gdelt: new Lane("gdelt", gap("gdelt", () => 6_000 + Math.random() * 4_000), 120_000, this.clock, this.sleep, 50),
-      elfa: new Lane("elfa", gap("elfa", () => 3_000), 300_000, this.clock, this.sleep, 50),
+      lunarcrush: new Lane("lunarcrush", gap("lunarcrush", () => 1_500), 60_000, this.clock, this.sleep, 100),
     };
-    this.elfaKeys = [...(o.elfaKeys ?? [])].filter((k) => k.length > 0);
+    this.lunarcrushKey = o.lunarcrushKey?.trim() || null;
   }
 
-  get hasElfa(): boolean {
-    return this.elfaKeys.length > 0;
+  get hasLunarcrush(): boolean {
+    return this.lunarcrushKey !== null;
   }
 
-  private async get(lane: Lane, url: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
+  private async get(lane: Lane, url: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string; headers: Headers }> {
     return lane.run(async () => {
       const res = await this.fetchImpl(url, { headers: { accept: "application/json", ...headers }, signal: AbortSignal.timeout(this.o.requestTimeoutMs ?? 15_000) });
       const body = await res.text();
@@ -238,7 +252,7 @@ export class Verifier {
       }
       if (res.status >= 500) throw new HttpRefusal(res.status, undefined, `${lane.name}: HTTP ${res.status}`);
       lane.ok();
-      return { status: res.status, body };
+      return { status: res.status, body, headers: res.headers };
     });
   }
 
@@ -262,8 +276,9 @@ export class Verifier {
   }
 
   /** Counts one reading again over its ref's window (or joins a count already under way). */
-  count(source: "bluesky" | "hn" | "gdelt" | "wikipedia" | "elfa", ref: ReadingRef): Promise<Outcome> {
-    const key = `${source}|${ref.from}|${ref.to}|${source === "wikipedia" ? `${ref.project ?? WIKIPEDIA_PROJECT}/${ref.article}` : JSON.stringify(ref.keywords ?? [])}`;
+  count(source: CountedSource, ref: ReadingRef): Promise<Outcome> {
+    const terms = source === "wikipedia" ? `${ref.project ?? WIKIPEDIA_PROJECT}/${ref.article}` : source === "lunarcrush" ? `topic:${ref.topic}` : JSON.stringify(ref.keywords ?? []);
+    const key = `${source}|${ref.from}|${ref.to}|${terms}`;
     const hit = this.cached(key);
     if (hit) {
       this.stats.cached++;
@@ -281,7 +296,7 @@ export class Verifier {
     return job;
   }
 
-  private async countNow(source: "bluesky" | "hn" | "gdelt" | "wikipedia" | "elfa", ref: ReadingRef): Promise<number> {
+  private async countNow(source: CountedSource, ref: ReadingRef): Promise<number> {
     const keywords = ref.keywords ?? [];
     if (source === "bluesky") {
       const q = blueskyQuery(keywords);
@@ -314,7 +329,7 @@ export class Verifier {
       if (res.status === 404) return 0;
       return parseWikipediaViews(this.json(res, "wikipedia"));
     }
-    return this.countElfa(keywords, ref);
+    return this.countLunarcrush(ref);
   }
 
   private json(res: { status: number; body: string }, source: string): unknown {
@@ -326,29 +341,39 @@ export class Verifier {
     }
   }
 
-  /** Elfa through this signer's own keys, in turn, each within its daily calls; a refused key sits out an hour. */
-  private async countElfa(keywords: readonly string[], ref: ReadingRef): Promise<number> {
-    if (keywords.length === 0) throw new Error("elfa: no keywords");
-    const day = new Date(this.clock()).toISOString().slice(0, 10);
-    const perDay = this.o.elfaCallsPerKeyPerDay ?? 100;
-    for (let tried = 0; tried < this.elfaKeys.length; tried++) {
-      const k = this.elfaTurn++ % this.elfaKeys.length;
-      if ((this.elfaBenched.get(k) ?? 0) > this.clock()) continue;
-      const used = this.elfaUsed.get(`${day}|${k}`) ?? 0;
-      if (used >= perDay) continue;
-      this.elfaUsed.set(`${day}|${k}`, used + 1);
-      if (this.elfaUsed.size > 64) for (const key of [...this.elfaUsed.keys()]) if (!key.startsWith(day)) this.elfaUsed.delete(key);
-      const res = await this.get(this.lanes.elfa, elfaMentionsUrl(keywords, ref.from, ref.to, ELFA_API), { "x-elfa-api-key": this.elfaKeys[k]! }).catch((e: Error) => {
-        if (e instanceof HttpRefusal) this.elfaBenched.set(k, this.clock() + 3_600_000);
-        throw e;
-      });
-      if (res.status === 401 || res.status === 402 || res.status === 403) {
-        this.elfaBenched.set(k, this.clock() + 3_600_000);
-        continue;
+  /**
+   * LunarCrush through the account's key. Every LunarCrush answer says how many calls the account has
+   * left today; at LUNARCRUSH_SIGNER_MIN_REMAINING or fewer this signer stops counting until the
+   * day resets, so the collector can still take readings (the signer leaves them unverified meanwhile).
+   * A key LunarCrush refuses (401, 403) sits out an hour; a topic the plan does not cover (402) is
+   * left unverified.
+   */
+  private async countLunarcrush(ref: ReadingRef): Promise<number> {
+    if (!this.lunarcrushKey) throw new Error("lunarcrush: this signer has no key");
+    if (!ref.topic) throw new Error("lunarcrush: no topic");
+    if (this.clock() < this.lunarcrushPausedUntil) throw new Error(this.lunarcrushPause);
+    const res = await this.get(this.lanes.lunarcrush, lunarcrushSeriesUrl(ref.topic, ref.from, ref.to, this.o.lunarcrushApi ?? LUNARCRUSH_API), { authorization: `Bearer ${this.lunarcrushKey}` });
+    const remaining = Number(res.headers.get("x-rate-limit-day-remaining"));
+    const reset = Number(res.headers.get("x-rate-limit-day-reset"));
+    if (res.headers.has("x-rate-limit-day-remaining") && Number.isFinite(remaining)) {
+      this.lunarcrushRemaining = remaining;
+      if (remaining <= (this.o.lunarcrushMinRemaining ?? LUNARCRUSH_SIGNER_MIN_REMAINING)) {
+        this.lunarcrushPausedUntil = Number.isFinite(reset) && reset * 1000 > this.clock() ? reset * 1000 : this.clock() + 3_600_000;
+        this.lunarcrushPause = "lunarcrush: the day's calls are kept for the collector";
       }
-      return parseElfaTotal(this.json(res, "elfa"));
     }
-    throw new Error("elfa: no key with calls left");
+    if (res.status === 401 || res.status === 403) {
+      this.lunarcrushPausedUntil = this.clock() + 3_600_000;
+      this.lunarcrushPause = `lunarcrush: key refused (HTTP ${res.status})`;
+      throw new Error(this.lunarcrushPause);
+    }
+    if (res.status === 402) throw new Error("lunarcrush: the topic needs a paid plan");
+    try {
+      return parseLunarcrushSeries(this.json(res, "lunarcrush"), ref.topic, ref.from, ref.to);
+    } catch (e) {
+      if (e instanceof LunarcrushNoReading) throw new Error(e.message);
+      throw e;
+    }
   }
 
   /**
@@ -401,7 +426,7 @@ export class Verifier {
     const claimed = measure(item.readings, item.crypto, item.observedAt, method);
     if (claimed.points === null) return { ...verdict, reason: "fewer live sources than the method needs" };
     const jobs: Array<{ source: SourceName; job: Promise<Outcome> }> = [];
-    for (const source of ["elfa", "gdelt", "wikipedia", "bluesky", "hn", "nansen"] as const) {
+    for (const source of ["lunarcrush", "gdelt", "wikipedia", "bluesky", "hn", "nansen"] as const) {
       const r = item.readings[source] as Reading | null | undefined;
       if (!r || (source === "nansen" && !item.crypto)) continue;
       // Only readings that can count at this time matter; an expired one is out of the index anyway.
@@ -428,8 +453,8 @@ export class Verifier {
         verdict.unverified[source] = "Nansen readings cannot be counted again";
         continue;
       }
-      if (source === "elfa" && !this.hasElfa) {
-        verdict.unverified[source] = "this signer has no Elfa key";
+      if (source === "lunarcrush" && !this.hasLunarcrush) {
+        verdict.unverified[source] = "this signer has no LunarCrush key";
         continue;
       }
       jobs.push({ source, job: this.count(source, ref) });

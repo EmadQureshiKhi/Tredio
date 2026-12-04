@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { KeyRing, THROTTLED_KEY_MS } from "../src/budget";
+import { KeyRing } from "../src/budget";
 import type { Sql } from "../src/db";
-import { Elfa } from "../src/sources/elfa";
 import { GDELT_FIRST_REST_MS, GDELT_FIRST_SOURCE_REST_MS, GDELT_MAX_GAP_MS, GDELT_MAX_REST_MS, Gdelt, GdeltEmpty, gdeltDate, gdeltQuery, gdeltSourceStrikes, parseTimeline } from "../src/sources/gdelt";
-import { BudgetError } from "../src/sources/http";
+import { Lunarcrush, LunarcrushLocked, LunarcrushNoReading, LunarcrushResting, LUNARCRUSH_FIRST_BACKOFF_MS, LUNARCRUSH_KEY_REST_MS } from "../src/sources/lunarcrush";
+import { CallPacer } from "../src/sources/pacer";
 import { Nansen, netflowBody, parseNetflow } from "../src/sources/nansen";
+import { BudgetError } from "../src/sources/http";
 import { hasContact, Wikipedia } from "../src/sources/wikipedia";
 import { fakeFetch, json, testDb } from "./helpers";
 
@@ -17,80 +18,105 @@ afterAll(async () => {
 });
 const day = () => new Date("2026-10-10T12:00:00Z");
 
-describe("Elfa", () => {
-  test("reads mentions over a day-long window and charges one credit", async () => {
-    const ring = new KeyRing(sql, "elfa-a", ["k1"], { daily: 10 }, day);
-    const f = fakeFetch([[/keyword-mentions/, () => json({ success: true, data: [], metadata: { total: 119 } })]]);
-    expect(await new Elfa(ring, "https://api.elfa.ai", f.impl).mentions(["bitcoin", "$BTC"], 0, 86_400)).toBe(119);
-    const url = new URL(f.calls[0]!.url);
-    expect(url.searchParams.get("keywords")).toBe("bitcoin,$BTC");
-    expect((f.calls[0]!.init?.headers as Record<string, string>)["x-elfa-api-key"]).toBe("k1");
-    expect((await ring.usage())[0]!.today).toBe(1);
+describe("LunarCrush", () => {
+  const H = 3_600;
+  const to = 1_796_342_400;
+  const from = to - 24 * H;
+  const series = (topic: string, perHour: number, answered = topic) => ({ config: { topic: answered }, data: Array.from({ length: 24 }, (_, h) => ({ time: from + h * H, contributors_created: perHour, posts_created: perHour + 1 })) });
+  const allowance = (remaining: number, resetSec = to + 86_400) => ({ "x-rate-limit-day": "1000", "x-rate-limit-day-remaining": String(remaining), "x-rate-limit-day-reset": String(resetSec) });
+  const clock = () => {
+    const c = { t: to * 1000 + 2 * H * 1000 };
+    return { c, now: () => c.t };
+  };
+  const make = (f: ReturnType<typeof fakeFetch>, now: () => number, reserve = 100) =>
+    new Lunarcrush("k".repeat(40), f.impl, { reserve, now, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, now) });
+
+  test("sums distinct creators over the window with the key as a bearer token, and reads the account's calls left", async () => {
+    const { now } = clock();
+    const f = fakeFetch([[/time-series/, () => json(series("gta 6", 10), 200, allowance(640))]]);
+    const lc = make(f, now);
+    expect(await lc.creators("gta 6", from, to)).toBe(240);
+    expect((f.calls[0]!.init?.headers as Record<string, string>).authorization).toBe(`Bearer ${"k".repeat(40)}`);
+    expect(new URL(f.calls[0]!.url).pathname).toBe("/api4/public/topic/gta%206/time-series/v1");
+    expect(lc.status()).toMatchObject({ remaining: 640, dayLimit: 1000, calls: { ok: 1, refused: 0, failed: 0 }, resting: null });
   });
 
-  test("refuses windows Elfa would reject", async () => {
-    const ring = new KeyRing(sql, "elfa-b", ["k1"], { daily: 10 }, day);
-    await expect(new Elfa(ring, "https://api.elfa.ai", fakeFetch([]).impl).mentions(["x"], 0, 3600)).rejects.toThrow("at least one day");
+  test("stops at the reserve until LunarCrush's day resets, leaving those calls to the signers and the radar", async () => {
+    const { c, now } = clock();
+    const reset = Math.floor(now() / 1000) + 600;
+    const f = fakeFetch([[/time-series/, () => json(series("gta 6", 1), 200, allowance(100, reset))]]);
+    const lc = make(f, now, 100);
+    await lc.creators("gta 6", from, to);
+    expect(lc.available).toBe(false);
+    await expect(lc.creators("gta 6", from, to)).rejects.toBeInstanceOf(LunarcrushResting);
+    expect(f.calls).toHaveLength(1);
+    expect(lc.status().resting?.reason).toContain("reserve");
+    c.t = reset * 1000 + 1;
+    expect(lc.available).toBe(true);
   });
 
-  test("moves to the next key when Elfa refuses one for quota, and stops when all are spent", async () => {
-    const ring = new KeyRing(sql, "elfa-c", ["k1", "k2"], { daily: 10 }, day);
+  test("a 429 rests the client with a backoff that doubles, and an answer resets it", async () => {
+    const { c, now } = clock();
+    let refuse = true;
+    const f = fakeFetch([[/time-series/, () => (refuse ? new Response("Too Many Requests", { status: 429 }) : json(series("gta 6", 1), 200, allowance(900)))]]);
+    const lc = make(f, now);
+    await expect(lc.creators("gta 6", from, to)).rejects.toThrow("429");
+    expect(lc.status().resting!.until - c.t).toBe(LUNARCRUSH_FIRST_BACKOFF_MS);
+    c.t += LUNARCRUSH_FIRST_BACKOFF_MS;
+    await expect(lc.creators("gta 6", from, to)).rejects.toThrow("429");
+    expect(lc.status().resting!.until - c.t).toBe(2 * LUNARCRUSH_FIRST_BACKOFF_MS);
+    c.t += 2 * LUNARCRUSH_FIRST_BACKOFF_MS;
+    refuse = false;
+    expect(await lc.creators("gta 6", from, to)).toBe(24);
+    expect(lc.status().calls).toEqual({ ok: 1, refused: 2, failed: 0 });
+  });
+
+  test("a refused key rests an hour; a topic that needs a paid plan sits out a day while other topics go on", async () => {
+    const { c, now } = clock();
+    const f = fakeFetch([
+      [/bella%20ramsey/, () => json({ error: "You must have an active Individual or higher subscription to use this endpoint." }, 402)],
+      [/time-series/, () => json(series("gta 6", 2), 200, allowance(900))],
+    ]);
+    const lc = make(f, now);
+    await expect(lc.creators("bella ramsey", from, to)).rejects.toBeInstanceOf(LunarcrushLocked);
+    expect(lc.skips("bella ramsey")).toBe(true);
+    await expect(lc.creators("bella ramsey", from, to)).rejects.toBeInstanceOf(LunarcrushLocked);
+    expect(f.calls).toHaveLength(1);
+    expect(await lc.creators("gta 6", from, to)).toBe(48);
+    expect(lc.status().locked.map((x) => x.topic)).toEqual(["bella ramsey"]);
+
+    const refused = make(fakeFetch([[/./, () => json({ error: "Unauthorized" }, 401)]]), now);
+    await expect(refused.creators("gta 6", from, to)).rejects.toThrow("401");
+    expect(refused.status().resting).toMatchObject({ reason: "the key was refused (HTTP 401)", until: c.t + LUNARCRUSH_KEY_REST_MS });
+  });
+
+  test("a topic answered under another name is no reading, never zero, and is not asked again for hours", async () => {
+    const { now } = clock();
+    const f = fakeFetch([[/time-series/, () => json(series("jensen huang", 1, "$huang"), 200, allowance(900))]]);
+    const lc = make(f, now);
+    await expect(lc.creators("jensen huang", from, to)).rejects.toBeInstanceOf(LunarcrushNoReading);
+    expect(lc.skips("jensen huang")).toBe(true);
+    expect(lc.status().noData[0]).toMatchObject({ topic: "jensen huang" });
+  });
+
+  test("reads the trending list, keeping only well-formed topics", async () => {
+    const { now } = clock();
     const f = fakeFetch([
       [
-        /trending-narratives/,
-        (_u, init) =>
-          (init?.headers as Record<string, string>)["x-elfa-api-key"] === "k1"
-            ? json({ error: "Monthly credit limit exceeded" }, 429)
-            : json({ success: true, data: { trending_narratives: [{ narrative: "N", source_links: ["https://x.com/a/status/1", 3] }] } }),
+        /topics\/list/,
+        () =>
+          json({
+            data: [
+              { topic: "gta 6", title: "GTA 6", topic_rank: 2, topic_rank_1h_previous: 9, topic_rank_24h_previous: 30, num_contributors: 20_656, num_posts: 23_475, interactions_24h: 9e6 },
+              { topic: "Bad Topic!", title: "x", topic_rank: 3 },
+              { topic: "warren buffett", title: "Warren Buffett", topic_rank: 1, num_contributors: 7_555, num_posts: 8_163, interactions_24h: 1e6 },
+            ],
+          }),
       ],
     ]);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl);
-    // Whichever key goes first, the call succeeds; narratives cost five credits.
-    expect(await elfa.trendingNarratives()).toEqual([{ narrative: "N", links: ["https://x.com/a/status/1"] }]);
-    const spent = new KeyRing(sql, "elfa-d", ["k1"], { daily: 4 }, day);
-    await expect(new Elfa(spent, "https://api.elfa.ai", f.impl).trendingNarratives()).rejects.toBeInstanceOf(BudgetError);
-  });
-
-  test("benches a key Elfa rejects as invalid and carries on with the others", async () => {
-    const t = new Date("2026-10-10T12:00:00Z");
-    const ring = new KeyRing(sql, "elfa-f", ["dead", "live"], { daily: 10 }, () => t);
-    const keyOf = (init?: RequestInit) => (init?.headers as Record<string, string>)["x-elfa-api-key"];
-    const f = fakeFetch([
-      [/key-status/, (_u, init) => (keyOf(init) === "dead" ? json({ code: "ERR_UNAUTHORIZED", message: "Invalid or expired API key" }, 401) : json({ data: { usage: { monthly: 3 } } }))],
-      [/keyword-mentions/, (_u, init) => (keyOf(init) === "dead" ? json({ code: "ERR_UNAUTHORIZED", message: "Invalid or expired API key" }, 401) : json({ success: true, data: [], metadata: { total: 7 } }))],
-    ]);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl);
-    const ids = (await ring.usage()).map((u) => u.keyId);
-    // The sync reports the rejected key and still records the good key's usage.
-    expect(await elfa.syncUsage([{ key: "dead", keyId: ids[0]! }, { key: "live", keyId: ids[1]! }])).toEqual({ rejected: [ids[0]!], failed: [] });
-    expect((await ring.usage())[1]!.month).toBe(3);
-    // Every later call goes to the live key, with no request to the rejected one.
-    const before = f.calls.length;
-    for (let i = 0; i < 3; i++) expect(await elfa.mentions(["x"], 0, 86_400)).toBe(7);
-    expect(f.calls.slice(before).every((c) => keyOf(c.init) === "live")).toBe(true);
-  });
-
-  test("rests a key Elfa throttles with a plain 429 and moves the call to the next key", async () => {
-    let t = new Date("2026-10-10T12:00:00Z");
-    const ring = new KeyRing(sql, "elfa-g", ["slow", "fast"], { daily: 10 }, () => t);
-    const keyOf = (init?: RequestInit) => (init?.headers as Record<string, string>)["x-elfa-api-key"];
-    const f = fakeFetch([[/keyword-mentions/, (_u, init) => (keyOf(init) === "slow" ? json({ message: "Too Many Requests" }, 429) : json({ success: true, data: [], metadata: { total: 2 } }))]]);
-    const elfa = new Elfa(ring, "https://api.elfa.ai", f.impl);
-    for (let i = 0; i < 3; i++) expect(await elfa.mentions(["x"], 0, 86_400)).toBe(2);
-    // The throttled key was asked at most once, then rested.
-    expect(f.calls.filter((c) => keyOf(c.init) === "slow").length).toBeLessThanOrEqual(1);
-    t = new Date(t.getTime() + THROTTLED_KEY_MS + 1);
-    const before = f.calls.length;
-    for (let i = 0; i < 4; i++) await elfa.mentions(["x"], 0, 86_400);
-    expect(f.calls.slice(before).some((c) => keyOf(c.init) === "slow")).toBe(true);
-  });
-
-  test("parses trending tokens and strips the cashtag", async () => {
-    const ring = new KeyRing(sql, "elfa-e", ["k1"], { daily: 10 }, day);
-    const f = fakeFetch([
-      [/trending-tokens/, () => json({ success: true, data: { data: [{ token: "$strk", current_count: 300, previous_count: 100, change_percent: 200 }, { token: 5 }] } })],
-    ]);
-    expect(await new Elfa(ring, "https://api.elfa.ai", f.impl).trendingTokens()).toEqual([{ token: "strk", currentCount: 300, previousCount: 100, changePercent: 200 }]);
+    const out = await make(f, now).trending();
+    expect(out.map((t) => t.topic)).toEqual(["warren buffett", "gta 6"]);
+    expect(out[1]).toMatchObject({ title: "GTA 6", rank: 2, rankHourAgo: 9, contributors: 20_656 });
   });
 });
 
@@ -395,7 +421,7 @@ describe("GDELT", () => {
     });
     expect(g.available).toBe(true);
     await expect(g.articles(["Starlink"])).rejects.toThrow("timed out");
-    // The direct lane rests and the only route has no budget left (or rests, or its Elfa key is busy).
+    // The direct lane rests and the only route has no budget left (or rests).
     expect(g.available).toBe(false);
     expect(g.restingUntil).toBeGreaterThanOrEqual(c.t);
     await expect(g.articles(["Starlink"])).rejects.toThrow("resting");

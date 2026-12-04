@@ -6,7 +6,6 @@ import type {
   ContentKind,
   ContentPage,
   DecisionRequest,
-  ElfaReport,
   Health,
   JobName,
   ModeratedCall,
@@ -115,11 +114,9 @@ export const api = {
   /** The full health report (public /health only says up or down). A 503 carries the same body: still a reading. */
   health: () => admin<Health>("GET", "/v1/admin/health", undefined, (s) => s === 200 || s === 503),
 
-  /** Everything at once, with what is wrong ranked first. Spends no Elfa credits. */
+  /** Everything at once, with what is wrong ranked first. Spends no LunarCrush calls. */
   system: () => admin<SystemReport>("GET", "/v1/admin/system"),
 
-  /** Checks every Elfa key's status: one credit each, at most once a minute. */
-  checkElfaKeys: () => admin<{ check: ElfaReport["lastCheck"] }>("POST", "/v1/admin/system/elfa-check").then((r) => r.check),
 
   trends: () => publicGet<TrendsResponse>("/v1/trends"),
 

@@ -222,7 +222,7 @@ const sections = [
           </li>
         </ul>
         <p>
-          <strong>Elfa</strong>, <strong>Bluesky</strong>, <strong>Wikimedia</strong> (Wikipedia pageviews),{" "}
+          <strong>LunarCrush</strong>, <strong>Bluesky</strong>, <strong>Wikimedia</strong> (Wikipedia pageviews),{" "}
           <strong>GDELT</strong>, <strong>Hacker News</strong> (through Algolia), <strong>CoinGecko</strong>,{" "}
           <strong>GeckoTerminal</strong> and <strong>Nansen</strong> supply public attention data, and{" "}
           <strong>Phoenix</strong> public market prices, which our servers fetch on their own.{" "}

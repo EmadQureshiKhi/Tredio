@@ -141,7 +141,6 @@ describe("radar with free sources", () => {
     );
     const radar = new Radar(
       store,
-      null,
       wikipedia,
       ai,
       { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 },
@@ -156,7 +155,7 @@ describe("radar with free sources", () => {
       },
     );
     const report = await radar.tick(Date.parse("2026-10-13T12:00:00Z"));
-    expect(report.skipped).toEqual(["no Elfa key"]);
+    expect(report.skipped).toEqual(["no LunarCrush key"]);
     // JUP, PENGU from CoinGecko; FIGHT from GeckoTerminal; two Bluesky topics.
     expect(report.signals).toBe(5);
     expect(report.approved).toBe(5);
@@ -224,7 +223,6 @@ describe("radar with free sources", () => {
     );
     const radar = new Radar(
       store,
-      null,
       wikipedia,
       new Ai([assessor]),
       { ...DEFAULT_RADAR, narrativesEvery: 1, autoApproveConfidence: 0.8 },

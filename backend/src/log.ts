@@ -4,7 +4,7 @@ import { backendErrors } from "./errors";
 /** Pino's numeric level for warn: warnings and errors also go to the admin system view's recent errors. */
 const WARN = 40;
 
-/** "measurement failed: elfa: HTTP 429", from a log call's message and its error field. */
+/** "measurement failed: lunarcrush: HTTP 429", from a log call's message and its error field. */
 function describe(args: unknown[]): string {
   const [first, second] = args;
   if (typeof first === "string") return first;

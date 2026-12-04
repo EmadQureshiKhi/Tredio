@@ -10,6 +10,8 @@ export const RADAR_SURFACER = null;
 /** `retired`: its trend faded (retired after cooling), so it leaves the queue for good. */
 export type CandidateStatus = "pending" | "approved" | "rejected" | "live" | "retired";
 export type CandidateSource =
+  | "lunarcrush_topic"
+  /** Earlier social sources: candidates already stored keep them; nothing proposes from them now. */
   | "elfa_trending"
   | "elfa_narrative"
   | "wikipedia_top"
@@ -19,8 +21,8 @@ export type CandidateSource =
   | "link"
   | "seed"
   | "manual";
-export type SourceName = "elfa" | "gdelt" | "nansen" | "wikipedia" | "bluesky" | "hn";
-export const SOURCES: readonly SourceName[] = ["elfa", "gdelt", "nansen", "wikipedia", "bluesky", "hn"];
+export type SourceName = "lunarcrush" | "gdelt" | "nansen" | "wikipedia" | "bluesky" | "hn";
+export const SOURCES: readonly SourceName[] = ["lunarcrush", "gdelt", "nansen", "wikipedia", "bluesky", "hn"];
 
 export interface Candidate {
   id: number;

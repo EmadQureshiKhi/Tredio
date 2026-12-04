@@ -114,12 +114,34 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
       const label = ["Wikipedia most read", rank !== null ? `#${rank}` : null, views !== null ? `${formatNumber(views)} views` : null].filter(Boolean).join(" · ");
       return article ? <ExternalAnchor href={wikipediaUrl(article)}>{label}</ExternalAnchor> : <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>;
     }
+    case "lunarcrush_topic": {
+      const topic = str(signal.topic);
+      const creators = num(signal.creators);
+      const rank = num(signal.rank);
+      const before = num(signal.rankHourAgo);
+      const label = [
+        "LunarCrush trending",
+        rank !== null ? `#${rank}${before !== null && before !== rank ? ` (was #${before})` : ""}` : null,
+        creators !== null ? `${formatNumber(creators)} creators` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const credit = candidate.attribution ?? { text: "Social data from LunarCrush", url: "https://lunarcrush.com" };
+      return (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5" title={topic ?? undefined}>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+          <span className="shrink-0">
+            <ExternalAnchor href={credit.url}>{credit.text}</ExternalAnchor>
+          </span>
+        </span>
+      );
+    }
     case "elfa_trending": {
       const token = str(signal.token);
       const mentions = num(signal.mentions24h);
       const change = num(signal.changePercent);
       const label = [
-        "Elfa trending",
+        "Trending on X",
         token ? `$${token.toUpperCase()}` : null,
         mentions !== null ? `${formatNumber(mentions)} mentions` : null,
         change !== null ? `${change >= 0 ? "+" : ""}${Math.round(change)}%` : null,
@@ -133,7 +155,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
       const links = Array.isArray(signal.links) ? signal.links.map(safeHttpUrl).filter((u): u is string => u !== null) : [];
       return (
         <span className="flex min-w-0 items-center gap-1.5" title={text ?? undefined}>
-          <span className="shrink-0">Elfa narrative</span>
+          <span className="shrink-0">Narrative on X</span>
           {links[0] && <ExternalAnchor href={links[0]}>post</ExternalAnchor>}
         </span>
       );
@@ -185,7 +207,7 @@ export function SourceDetail({ candidate }: { candidate: Candidate }) {
   }
 }
 
-/** The narrative text Elfa reported, or Bluesky's description of a trending topic, when the candidate came from one. */
+/** The narrative text an earlier social source reported, or Bluesky's description of a trending topic, when the candidate came from one. */
 export function narrativeText(candidate: Candidate): string | null {
   const signal = candidate.sourceRef?.signal as Record<string, unknown> | undefined;
   if (candidate.source === "bluesky_trend") return str(signal?.description) ?? str(signal?.text);

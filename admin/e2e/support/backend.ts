@@ -70,7 +70,7 @@ export class AdminApi {
     return this.call("POST", "/v1/admin/rotation/cancel");
   }
 
-  /** The system report from /v1/admin/system (it spends no Elfa credits). */
+  /** The system report from /v1/admin/system (it spends no LunarCrush calls). */
   system(): Promise<SystemReport> {
     return this.call<SystemReport>("GET", "/v1/admin/system");
   }

@@ -20,8 +20,8 @@ Signing out revokes the token on the backend (`POST /v1/admin/session/revoke`) a
 
 ## Screens
 
-- `/system` (the landing page): the whole system at a glance from `/v1/admin/system`, with what is wrong ranked first: every service's health, the oracle, each Elfa key with its credits and last calls, the data sources and AI providers, the background jobs and recent errors.
-  It refreshes every 20 seconds and spends no Elfa credits; "Check keys now" asks Elfa for every key's status (one credit per key, after a confirmation, at most once a minute).
+- `/system` (the landing page): the whole system at a glance from `/v1/admin/system`, with what is wrong ranked first: every service's health, the oracle, LunarCrush's calls left today with its reserve and the topics sitting out, the proxy routes and the keyless fallback's traffic, the data sources and AI providers, the background jobs and recent errors.
+  It refreshes every 20 seconds and makes no LunarCrush call: it shows what the backend last read from LunarCrush's own answers.
 - `/oracle`: the registry's signer set and threshold read from the chain, and its newest reports and listings (`/v1/admin/oracle`), each Ed25519 signature checked again over the exact bytes, with which members signed and links to the Solana Explorer.
 - `/fleet`: every key Tredio's services send from with its SOL against its minimum, and the sponsor's budget (spent this hour and today, per-signer limits).
 - `/candidates`: candidates by status (pending, approved, rejected, live, retired, all), with the AI's reason, policy flags, confidence, source and surfacer.
@@ -30,7 +30,7 @@ Signing out revokes the token on the backend (`POST /v1/admin/session/revoke`) a
 - `/moderation`: thread posts and calls, newest first, filtered by caller and by whether they are hidden; callers with what they published; and the log of every moderation action with its reason.
   Hiding a post or call takes it out of every public view (threads, profiles, the leaderboard, share links) without deleting it, and restoring brings it back as it was; an admin may also replace a caller's handle and bio.
   Every action asks for a reason.
-- `/operations`: the admin health report from `/v1/admin/health` (database, the registry, Elfa and Nansen budgets, AI providers, GDELT, jobs), buttons that run the radar, collector or history job now and follow the run to its end, and the live trends.
+- `/operations`: the admin health report from `/v1/admin/health` (database, the registry, LunarCrush calls left and the Nansen budget, AI providers, GDELT, jobs), buttons that run the radar, collector or history job now and follow the run to its end, and the live trends.
 - `/waitlist`: the Mainnet waitlist, with search, invites, CSV export and deletion.
 
 ## Setup

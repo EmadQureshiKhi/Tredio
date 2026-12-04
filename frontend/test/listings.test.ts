@@ -28,15 +28,16 @@ describe("listings", () => {
 describe("attention story", () => {
   const r = (value: number): Reading => ({ value, windowSec: 86_400, observedAt: 0 });
   const story = (readings: Partial<Trend["readings"]>) =>
-    attentionStory({ readings: { elfa: null, bluesky: null, gdelt: null, hn: null, nansen: null, wikipedia: null, ...readings } } as Trend);
+    attentionStory({ readings: { lunarcrush: null, bluesky: null, gdelt: null, hn: null, nansen: null, wikipedia: null, ...readings } } as Trend);
 
   test("posts add X and Telegram to Bluesky, and Hacker News comes last", () => {
-    expect(story({ elfa: r(1200), bluesky: r(300), wikipedia: r(5000), hn: r(16) })).toEqual(["1.5K posts", "5K readers", "16 on Hacker News"]);
+    expect(story({ lunarcrush: r(1200), bluesky: r(300), wikipedia: r(5000), hn: r(16) })).toEqual(["1.2K creators", "5K readers", "16 on Hacker News"]);
+    expect(story({ bluesky: r(300), wikipedia: r(5000) })).toEqual(["300 posts", "5K readers"]);
     expect(story({ bluesky: r(42) })).toEqual(["42 posts"]);
   });
 
   test("zero news and Hacker News counts are left out", () => {
-    expect(story({ elfa: r(8), gdelt: r(0), hn: r(0) })).toEqual(["8 posts"]);
+    expect(story({ lunarcrush: r(8), gdelt: r(0), hn: r(0) })).toEqual(["8 creators"]);
     expect(story({ gdelt: r(32), nansen: r(-25_000) })).toEqual(["32 articles", "smart money -$25K"]);
   });
 

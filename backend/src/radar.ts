@@ -4,30 +4,29 @@ import type { Ai } from "./ai/providers";
 import type { Log } from "./log";
 import type { Bluesky, BlueskyTrend } from "./sources/bluesky";
 import { COINGECKO_ATTRIBUTION, type CoinGecko } from "./sources/coingecko";
-import { type Elfa, PlanError } from "./sources/elfa";
 import type { GeckoTerminal } from "./sources/geckoterminal";
-import { BudgetError } from "./sources/http";
+import { type Lunarcrush, LunarcrushResting } from "./sources/lunarcrush";
+import { PacedError } from "./sources/pacer";
 import { lastCompleteDay, type Wikipedia } from "./sources/wikipedia";
 import { type CandidateSource, type CandidateStatus, type Store, RADAR_SURFACER } from "./store";
 
 /**
- * The trend radar. Each run reads crypto seeds (Elfa's trending tokens, CoinGecko's most-searched
- * coins and GeckoTerminal's trending pools, deduplicated by ticker) and Bluesky's trending topics;
- * less often Elfa's trending narratives (paid keys only) and, once a day, Wikipedia's most-read
- * articles. Signals not seen recently are assessed by the AI in batches and stored as candidates. Policy-clean, confident proposals are approved for the oracle;
+ * The trend radar. Each run reads crypto seeds (CoinGecko's most-searched coins and GeckoTerminal's
+ * trending pools, deduplicated by ticker) and Bluesky's trending topics; every `lunarcrushEvery`
+ * runs LunarCrush's trending topics (one call, from the day's allowance) and, once a day,
+ * Wikipedia's most-read articles. Signals not seen recently are assessed by the AI in batches and stored as candidates. Policy-clean, confident proposals are approved for the oracle;
  * the rest wait for a reviewer or are rejected. The radar only proposes: the oracle
  * measures each candidate and decides whether it becomes a trend.
  */
 
 export interface RadarConfig {
   narrativesEvery: number;
-  /** Radar runs between Elfa trending-token calls (1 credit each); raise it on a small budget. Default 1. */
-  tokensEvery?: number;
+  /** Radar runs between LunarCrush trending-topic calls (one of the day's calls each). Default 3. */
+  lunarcrushEvery?: number;
+  /** LunarCrush trending topics per run, risers first. */
+  maxTopics?: number;
   autoApproveConfidence: number;
-  /** Trending tokens need at least this many mentions in 24h. */
-  minTokenMentions: number;
-  maxTokens: number;
-  /** Narratives per run, from Elfa and from Bluesky's trending topics each. */
+  /** Bluesky's trending topics per run. */
   maxNarratives: number;
   maxArticles: number;
   /** CoinGecko's most-searched coins per run. */
@@ -44,9 +43,8 @@ export interface RadarConfig {
 }
 
 export const DEFAULT_RADAR: Omit<RadarConfig, "narrativesEvery" | "autoApproveConfidence"> = {
-  minTokenMentions: 20,
-  maxTokens: 12,
   maxNarratives: 8,
+  maxTopics: 12,
   maxArticles: 20,
   maxCoins: 8,
   maxPools: 4,
@@ -83,10 +81,12 @@ export const REVIEWED_SOURCES: ReadonlySet<CandidateSource> = new Set(["link"]);
 export const SOURCE_ATTRIBUTION: Partial<Record<CandidateSource, { text: string; url: string }>> = {
   coingecko_trending: COINGECKO_ATTRIBUTION,
   geckoterminal_trending: { text: "Data from GeckoTerminal", url: "https://www.geckoterminal.com" },
+  lunarcrush_topic: { text: "Social data from LunarCrush", url: "https://lunarcrush.com" },
 };
 
-/** Free sources the radar reads besides Elfa and Wikipedia; each is optional. */
+/** Sources the radar reads besides Wikipedia; each is optional. */
 export interface RadarFeeds {
+  lunarcrush?: Lunarcrush | null;
   bluesky?: Bluesky | null;
   coingecko?: CoinGecko | null;
   geckoterminal?: GeckoTerminal | null;
@@ -106,7 +106,6 @@ export class Radar {
 
   constructor(
     private readonly store: Store,
-    private readonly elfa: Elfa | null,
     private readonly wikipedia: Wikipedia,
     private readonly ai: Ai,
     private readonly cfg: RadarConfig,
@@ -127,37 +126,25 @@ export class Radar {
     };
     const priority = new Set((await this.cfg.priorityTickers?.().catch(() => []) ?? []).map((x) => x.toUpperCase()));
 
-    if (this.elfa && this.elfa.keysBenched) {
-      report.skipped.push("elfa: every key is sitting out");
-    } else if (this.elfa) {
-      // Trending tokens every `tokensEvery` runs: on a small budget the collector's live trends come first.
-      if (run % (this.cfg.tokensEvery ?? 1) === 0) {
-        try {
-          const tokens = (await this.elfa.trendingTokens("24h", this.cfg.minTokenMentions, 50, true)).filter((t) => TICKER.test(t.token));
-          const rising = [...tokens].sort((a, b) => b.changePercent - a.changePercent || b.currentCount - a.currentCount).slice(0, this.cfg.maxTokens);
-          for (const t of [...tokens.filter((t) => priority.has(t.token.toUpperCase())), ...rising]) {
-            add({
-              key: `token:${t.token.toLowerCase()}`,
-              source: "elfa_trending",
-              signal: { kind: "token", token: t.token, mentions24h: t.currentCount, changePercent: t.changePercent },
-            });
-          }
-        } catch (e) {
-          report.skipped.push(`elfa trending: ${message(e)}`);
+    // LunarCrush's trending topics: risers first (the most places gained in the last hour), then the busiest.
+    const lc = this.feeds.lunarcrush;
+    if (lc && run % (this.cfg.lunarcrushEvery ?? 3) === 0) {
+      try {
+        const topics = await lc.trending(100);
+        const rise = (t: { rank: number; rankHourAgo: number | null }) => (t.rankHourAgo === null ? 0 : t.rankHourAgo - t.rank);
+        const picked = [...topics].sort((a, b) => rise(b) - rise(a) || a.rank - b.rank).slice(0, this.cfg.maxTopics ?? 12);
+        for (const t of picked) {
+          add({
+            key: `lunarcrush:${hash(t.topic)}`,
+            source: "lunarcrush_topic",
+            signal: { kind: "lunarcrush", topic: t.topic, title: t.title, creators: t.contributors, posts: t.posts, rank: t.rank, rankHourAgo: t.rankHourAgo },
+          });
         }
+      } catch (e) {
+        report.skipped.push(e instanceof LunarcrushResting || e instanceof PacedError ? e.message : `lunarcrush trending: ${message(e)}`);
       }
-      // Narratives are paid-only; a free plan leaves them to Bluesky.
-      if (run % this.cfg.narrativesEvery === 0 && this.elfa.narrativesAvailable) {
-        try {
-          for (const n of (await this.elfa.trendingNarratives("day", this.cfg.maxNarratives, true)).slice(0, this.cfg.maxNarratives)) {
-            add({ key: `narrative:${hash(n.narrative)}`, source: "elfa_narrative", signal: { kind: "narrative", text: n.narrative, links: n.links.slice(0, 3) } });
-          }
-        } catch (e) {
-          report.skipped.push(`elfa narratives: ${message(e)}`);
-        }
-      }
-    } else {
-      report.skipped.push("no Elfa key");
+    } else if (!lc) {
+      report.skipped.push("no LunarCrush key");
     }
 
     // CoinGecko's most-searched coins, tickers with asset perps first.
@@ -197,7 +184,7 @@ export class Radar {
       }
     }
 
-    // Bluesky's trending topics: the narratives source free Elfa keys cannot read.
+    // Bluesky's trending topics.
     if (this.feeds.bluesky) {
       try {
         const trends = [...(await this.feeds.bluesky.trends())].sort(byHeat).slice(0, this.cfg.maxNarratives);
@@ -311,7 +298,5 @@ export class Radar {
 }
 
 function message(e: unknown): string {
-  if (e instanceof BudgetError) return "budget spent for today";
-  if (e instanceof PlanError) return "needs a paid plan";
   return e instanceof Error ? e.message.slice(0, 200) : String(e);
 }

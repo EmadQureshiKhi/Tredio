@@ -46,7 +46,7 @@ import { depositRoutes } from "../deposits/routes";
 import { type ActivationTickets, activationTicketRoutes } from "../activation/tickets";
 import { OracleLog } from "../oracle-log";
 import { waitlistAdminRoutes, waitlistRoutes } from "../waitlist/routes";
-import type { KeyCheck } from "../sources/elfa";
+import type { LunarcrushStatus } from "../sources/lunarcrush";
 import type { SystemMonitor } from "../system";
 import { type Alert, type Alerts, MAX_ALERTS } from "../alerts";
 import { x402Routes } from "../x402/routes";
@@ -75,7 +75,9 @@ export interface AppDeps {
     proxyFallback?: { stats: { month: string; bytes: number; capBytes: number; requests: number } } | null;
   };
   /** API budgets; `ai` is the daily allowance of AI provider requests the radar and links share. */
-  rings: { elfa: KeyRing | null; nansen: KeyRing | null; ai?: KeyRing | null };
+  rings: { nansen: KeyRing | null; ai?: KeyRing | null };
+  /** LunarCrush's allowance as the client last read it, or null without a key (health only; never a call). */
+  lunarcrush?: (() => LunarcrushStatus) | null;
   jobs: Jobs;
   /** HMAC key for admin session tokens. */
   adminSessionSecret: string;
@@ -94,8 +96,6 @@ export interface AppDeps {
   alerts?: Alerts | null;
   /** The admin system view (GET /v1/admin/system); null turns it off. */
   system?: SystemMonitor | null;
-  /** Asks Elfa for every key's status (one credit per key), for the system view's "check keys" action. */
-  elfaCheck?: ((onResult?: (done: readonly KeyCheck[]) => void) => Promise<KeyCheck[]>) | null;
   /** Read-only price context from Phoenix (markets/phoenix.ts); null leaves trend pages without it. */
   phoenix?: Phoenix | null;
   /** The oracle's recent reports and listings for the admin console; by default read from the chain. */
@@ -197,7 +197,6 @@ const linkBody = z.object({
 });
 
 /** The "check keys" action spends a credit per key, so it runs at most this often. */
-export const ELFA_CHECK_INTERVAL_MS = 60_000;
 
 const signInBody = z.object({
   account: z.string().refine(isSolanaAddress, "account: a trading account address"),
@@ -289,7 +288,12 @@ export function createApp(d: AppDeps): Hono {
       checks.chain = e instanceof Error ? e.message.slice(0, 200) : "down";
     }
     const budget = async (ring: KeyRing | null) => (ring ? { keys: ring.size, leftToday: await ring.leftToday() } : null);
-    checks.budgets = { elfa: await budget(d.rings.elfa), nansen: await budget(d.rings.nansen), ai: await budget(d.rings.ai ?? null) };
+    const lc = d.lunarcrush?.() ?? null;
+    checks.budgets = {
+      lunarcrush: lc ? { remainingToday: lc.remaining, reserve: lc.reserve, resting: lc.resting?.reason ?? null } : null,
+      nansen: await budget(d.rings.nansen),
+      ai: await budget(d.rings.ai ?? null),
+    };
     checks.ai = { reviews: d.ai.enabled, providers: d.ai.providers.map((p) => p.name) };
     checks.gdelt = d.gdelt.available ? "ok" : "resting";
     const state = (available: boolean | undefined) => (available === undefined ? null : available ? "ok" : "resting");
@@ -689,42 +693,11 @@ export function createApp(d: AppDeps): Hono {
   });
   // Each service's own health in detail: the keys it sends from with their SOL, and its alerts.
   admin.get("/services", async (c) => c.json({ services: await serviceDetails(parseServices(d.cfg.STATUS_SERVICES)) }));
-  // Everything at once for the system view: services, chain and indexer, oracle, Elfa keys, sources,
-  // RPC providers, wallets and recent errors, with what is wrong ranked first. It spends no credits.
+  // Everything at once for the system view: services, chain and indexer, oracle, LunarCrush's allowance,
+  // proxy routes, sources, RPC providers, wallets and recent errors, with what is wrong ranked first. It spends no calls.
   admin.get("/system", async (c) => {
     if (!d.system) return c.json({ error: "the system view is not configured" }, 404);
     return c.json(await d.system.report());
-  });
-  // Checks every Elfa key's status (one credit each) in the background, one key at a time; the
-  // system report shows each result as it lands. One check at a time, and a minute after the last.
-  let elfaCheckAt = 0;
-  let elfaChecking = false;
-  admin.post("/system/elfa-check", async (c) => {
-    const system = d.system;
-    const check = d.elfaCheck;
-    if (!system || !check) return c.json({ error: "no Elfa keys are configured" }, 404);
-    if (elfaChecking) return c.json({ error: "a key check is already running" }, 429, { "Retry-After": "30" });
-    const wait = elfaCheckAt + ELFA_CHECK_INTERVAL_MS - now();
-    if (wait > 0) return c.json({ error: "keys were checked moments ago; try again in a minute" }, 429, { "Retry-After": String(Math.max(1, Math.ceil(wait / 1000))) });
-    elfaChecking = true;
-    let latest: readonly KeyCheck[] = [];
-    system.noteKeyCheck([], { running: true });
-    void check((done) => {
-      latest = done;
-      system.noteKeyCheck([...done], { running: true });
-    })
-      .then((all) => system.noteKeyCheck(all, { running: false }))
-      .catch((e: Error) => {
-        d.log.warn({ err: e.message }, "elfa key check failed");
-        system.noteKeyCheck([...latest], { running: false });
-      })
-      .finally(() => {
-        elfaChecking = false;
-        elfaCheckAt = now();
-      });
-    d.log.info({ by: c.get("admin") }, "elfa key check started from the admin panel");
-    const report = await system.report(0);
-    return c.json({ check: report.elfa.lastCheck }, 202);
   });
   // Signs the session token out everywhere, not just in the tab that holds it.
   admin.post("/session/revoke", async (c) => {

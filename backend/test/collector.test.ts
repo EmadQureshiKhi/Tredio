@@ -5,9 +5,10 @@ import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
 import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC } from "../src/collector";
 import { applySchema, type Sql } from "../src/db";
 import { Bluesky } from "../src/sources/bluesky";
-import { Elfa } from "../src/sources/elfa";
 import { Gdelt } from "../src/sources/gdelt";
 import { HackerNews } from "../src/sources/hackernews";
+import { Lunarcrush } from "../src/sources/lunarcrush";
+import { CallPacer } from "../src/sources/pacer";
 import { Nansen } from "../src/sources/nansen";
 import { Wikipedia } from "../src/sources/wikipedia";
 import { type NewCandidate, Store } from "../src/store";
@@ -56,7 +57,7 @@ const candidate = (identifier: string, over: Partial<NewCandidate> = {}): NewCan
   article: "Starlink",
   ticker: null,
   summary: null,
-  source: "elfa_narrative",
+  source: "lunarcrush_topic",
   sourceRef: {},
   surfacer: "surfacer-1",
   status: "approved",
@@ -66,29 +67,41 @@ const candidate = (identifier: string, over: Partial<NewCandidate> = {}): NewCan
   ...over,
 });
 const cfg: CollectorConfig = {
-  elfaRefreshSec: 7200,
+  lunarcrushRefreshSec: 7200,
   gdeltRefreshSec: 1800,
   nansenRefreshSec: 14_400,
   wikipediaRefreshSec: 21_600,
-  elfaRadarCreditsPerDay: 0,
   maxGdeltPerTick: 2,
   maxWikipediaPerTick: 5,
 };
 
+/** LunarCrush's hourly buckets for the window asked, `perHour` creators each, with the account's calls left. */
+const lunarSeries = (perHour: (topic: string) => number, remaining: () => number = () => 900, answered?: (topic: string) => string) => (url: string) => {
+  const u = new URL(url);
+  const topic = decodeURIComponent(u.pathname.split("/")[4] ?? "");
+  const start = Number(u.searchParams.get("start"));
+  const end = Number(u.searchParams.get("end"));
+  const data = [];
+  for (let t = start; t <= end; t += 3_600) data.push({ time: t, contributors_created: perHour(topic), posts_created: perHour(topic) });
+  return json({ config: { topic: answered?.(topic) ?? topic }, data }, 200, { "x-rate-limit-day-remaining": String(remaining()), "x-rate-limit-day-reset": String(NOW / 1000 + 43_200) });
+};
+const lunarcrushOf = (f: ReturnType<typeof fakeFetch>, reserve = 100) =>
+  new Lunarcrush("k".repeat(40), f.impl, { reserve, now: () => NOW, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, () => NOW) });
+/** The window a LunarCrush reading taken at NOW counts: 24 whole hours ending an hour before. */
+const LC_TO = Math.floor((NOW / 1000 - 3_600) / 3_600) * 3_600;
+
 function sources() {
   const f = fakeFetch([
-    [/keyword-mentions/, () => json({ success: true, metadata: { total: 250 } })],
+    [/lunarcrush/, lunarSeries(() => 10)],
     [/pageviews\/per-article/, () => json({ items: [{ views: 5000 }] })],
     [/gdeltproject/, () => json({ timeline: [{ data: [{ value: 12 }] }] })],
     [/netflow/, () => json({ data: [{ token_symbol: "STRK", net_flow_24h_usd: 250_000 }] })],
   ]);
-  const elfaRing = new KeyRing(sql, "elfa", ["e1"], { daily: 100 }, () => new Date(NOW));
   const nansenRing = new KeyRing(sql, "nansen", ["n1"], { daily: 10 }, () => new Date(NOW));
   return {
     f,
-    elfaRing,
     deps: {
-      elfa: { client: new Elfa(elfaRing, "https://api.elfa.ai", f.impl), ring: elfaRing },
+      lunarcrush: lunarcrushOf(f),
       gdelt: new Gdelt(f.impl, async () => {}),
       nansen: new Nansen(nansenRing, "https://api.nansen.ai", ["all"], f.impl),
       wikipedia: new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }),
@@ -142,13 +155,15 @@ describe("Collector", () => {
     const s = sources();
     const c = new Collector(store, chain, s.deps, cfg, quietLog);
     const first = await c.tick(NOW);
-    expect(first.measured).toEqual({ elfa: 2, wikipedia: 1, gdelt: 1, nansen: 1 });
+    expect(first.measured).toEqual({ lunarcrush: 2, wikipedia: 1, gdelt: 1, nansen: 1 });
     const latest = await store.latest(["crypto:strk", "topic:starlink"]);
-    expect(latest.get("crypto:strk")).toMatchObject({ elfa: { value: 250, windowSec: 86_400 }, nansen: { value: 250_000 } });
-    expect(latest.get("topic:starlink")).toMatchObject({ elfa: { value: 250 }, wikipedia: { value: 5000 }, gdelt: { value: 12 } });
-    // Each reading records what it counted, so a signer can count it again.
+    expect(latest.get("crypto:strk")).toMatchObject({ lunarcrush: { value: 240, windowSec: 86_400, observedAt: LC_TO }, nansen: { value: 250_000 } });
+    expect(latest.get("topic:starlink")).toMatchObject({ lunarcrush: { value: 240 }, wikipedia: { value: 5000 }, gdelt: { value: 12 } });
+    // Each reading records what it counted, so a signer can count it again: LunarCrush the topic its
+    // listing binds (the cashtag for crypto) over 24 whole hours ending an hour before the tick.
     const to = NOW / 1000;
-    expect(latest.get("topic:starlink")?.elfa?.ref).toEqual({ keywords: ["Starlink"], from: to - 86_400, to });
+    expect(latest.get("topic:starlink")?.lunarcrush?.ref).toEqual({ topic: "starlink", from: LC_TO - 86_400, to: LC_TO });
+    expect(latest.get("crypto:strk")?.lunarcrush?.ref).toEqual({ topic: "$strk", from: LC_TO - 86_400, to: LC_TO });
     expect(latest.get("topic:starlink")?.gdelt?.ref).toEqual({ keywords: ["Starlink"], from: to - 86_400, to });
     expect(latest.get("topic:starlink")?.wikipedia?.ref).toMatchObject({ article: "Starlink", project: "en.wikipedia", day: "2026-10-09", from: to - 86_400 - 43_200, to: to - 43_200 });
     expect(latest.get("crypto:strk")?.nansen?.ref).toEqual({ ticker: "STRK", from: to - 86_400, to });
@@ -188,7 +203,7 @@ describe("Collector", () => {
     // GDELT on the ticks' clock: two empty answers rest its lane for two minutes.
     let t = NOW;
     const gdelt = new Gdelt(f.impl, async () => {}, () => t);
-    const c = new Collector(store, fakeChain([]), { ...s.deps, elfa: null, nansen: null, gdelt }, { ...cfg, gdeltRefreshSec: 14_400, gdeltCandidateRefreshSec: 28_800 }, quietLog);
+    const c = new Collector(store, fakeChain([]), { ...s.deps, lunarcrush: null, nansen: null, gdelt }, { ...cfg, gdeltRefreshSec: 14_400, gdeltCandidateRefreshSec: 28_800 }, quietLog);
     await c.tick(t);
     expect(asked().sort()).toEqual(["Starlink", "Starship"]);
     t = NOW + (GDELT_EMPTY_RETRY_SEC - 60) * 1000;
@@ -214,12 +229,12 @@ describe("Collector", () => {
             throw new Error("The operation timed out.");
           },
         },
-        // A route with no budget left this month (or resting, or busy with an Elfa call).
+        // A route with no budget left this month (or resting).
         { id: "fallback-1", ready: () => false, fetch: async () => (fetched++, json({})) },
       ],
     });
     const s = sources();
-    const c = new Collector(store, fakeChain([]), { ...s.deps, elfa: null, nansen: null, gdelt }, { ...cfg, maxGdeltPerTick: 3 }, quietLog);
+    const c = new Collector(store, fakeChain([]), { ...s.deps, lunarcrush: null, nansen: null, gdelt }, { ...cfg, maxGdeltPerTick: 3 }, quietLog);
     const first = await c.tick(NOW);
     // The direct lane timed out and rests; nothing else could send, so the tick stops there.
     expect(first.failed).toEqual({ gdelt: 1 });
@@ -238,7 +253,7 @@ describe("Collector", () => {
     const c = new Collector(
       store,
       fakeChain([trend("topic:openai")]),
-      { ...s.deps, elfa: null, nansen: null, gdelt: new Gdelt(f.impl, async () => {}) },
+      { ...s.deps, lunarcrush: null, nansen: null, gdelt: new Gdelt(f.impl, async () => {}) },
       { ...cfg, maxGdeltPerTick: 1, gdeltCandidateRefreshSec: 3600 },
       quietLog,
     );
@@ -257,27 +272,49 @@ describe("Collector", () => {
     expect(asked()).toEqual(["OpenAI", "Starlink", "OpenAI", "OpenAI", "Starlink"]);
   });
 
-  test("stretches Elfa's interval so a day's credits cover every trend, and holds the radar's share", async () => {
-    for (let i = 0; i < 30; i++) await store.insertCandidate(candidate(`topic:t${i}`, { article: null }));
+  test("LunarCrush serves live trends waiting for a second source first, then the other live trends, then candidates, and stops at the reserve", async () => {
+    // topic:held has only Bluesky live; topic:full also has Wikipedia; topic:queued is a candidate.
+    const chain = fakeChain([trend("topic:full"), trend("topic:held")]);
+    await store.upsertTrendMeta({ identifier: "topic:full", trendId: "trend-full", displayName: "Full", summary: null, keywords: ["Full"], article: null, ticker: null });
+    await store.upsertTrendMeta({ identifier: "topic:held", trendId: "trend-held", displayName: "Held", summary: null, keywords: ["Held"], article: null, ticker: null });
+    await store.insertCandidate(candidate("topic:queued", { keywords: ["Queued"], article: null }));
+    const at = new Date(NOW - 600_000);
+    for (const id of ["topic:full", "topic:held"]) await store.addMeasurement(id, "bluesky", "posts", 50, 86_400, at);
+    await store.addMeasurement("topic:full", "wikipedia", "pageviews", 9_000, 86_400, at);
+    // Two calls bring the account down to the reserve of 100.
+    let left = 102;
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 5, () => --left)]]);
     const s = sources();
-    const c = new Collector(store, fakeChain([]), s.deps, { ...cfg, elfaRadarCreditsPerDay: 40 }, quietLog);
-    const report = await c.tick(NOW);
-    // 100 credits a day, 40 held for the radar: 30 trends every 30 * 86400 / 60 seconds.
-    expect(report.elfaIntervalSec).toBe(43_200);
-    // Every trend is due, and 30 credits leave more than the radar's 20 for the rest of the day.
-    expect(report.measured.elfa).toBe(30);
-    expect(await s.elfaRing.leftToday()).toBe(70);
+    const report = await new Collector(store, chain, { ...s.deps, lunarcrush: lunarcrushOf(f, 100) }, cfg, quietLog).tick(NOW);
+    expect(f.calls.map((x) => decodeURIComponent(new URL(x.url).pathname.split("/")[4]!))).toEqual(["held", "full"]);
+    expect(report.measured.lunarcrush).toBe(2);
+    expect(report.notes.some((n) => n.includes("reserve"))).toBe(true);
+    expect((await store.latest(["topic:queued"])).get("topic:queued")?.lunarcrush).toBeUndefined();
   });
 
-  test("stops spending Elfa credits at the radar's reserve", async () => {
-    for (let i = 0; i < 10; i++) await store.insertCandidate(candidate(`topic:r${i}`, { article: null }));
+  test("a topic LunarCrush answers under another name gets no reading, and is not asked again for hours", async () => {
+    await store.insertCandidate(candidate("topic:jensen-huang", { keywords: ["Jensen Huang"], article: null }));
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 8, undefined, () => "$huang")]]);
     const s = sources();
-    const ring = new KeyRing(sql, "elfa-small", ["e9"], { daily: 25 }, () => new Date(NOW));
-    const deps = { ...s.deps, elfa: { client: new Elfa(ring, "https://api.elfa.ai", s.f.impl), ring } };
-    const report = await new Collector(store, fakeChain([]), deps, { ...cfg, elfaRadarCreditsPerDay: 40 }, quietLog).tick(NOW);
-    // Half the day left: 20 credits stay for the radar, so 5 of 25 are spent.
-    expect(report.measured.elfa).toBe(5);
-    expect(report.notes).toContain("elfa: holding the rest of today's credits for the radar");
+    const c = new Collector(store, fakeChain([]), { ...s.deps, lunarcrush: lunarcrushOf(f) }, cfg, quietLog);
+    const report = await c.tick(NOW);
+    expect(report.measured.lunarcrush).toBeUndefined();
+    expect(report.notes.some((n) => n.includes('answered for "$huang"'))).toBe(true);
+    expect((await store.latest(["topic:jensen-huang"])).get("topic:jensen-huang")?.lunarcrush).toBeUndefined();
+    await c.tick(NOW + 60_000);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test("a LunarCrush reading is renewed once its window is the refresh interval older, not every tick", async () => {
+    await store.insertCandidate(candidate("topic:starlink"));
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 3)]]);
+    const s = sources();
+    const c = new Collector(store, fakeChain([trend("topic:starlink")]), { ...s.deps, lunarcrush: lunarcrushOf(f) }, { ...cfg, lunarcrushRefreshSec: 7_200 }, quietLog);
+    await c.tick(NOW);
+    await c.tick(NOW + 3_600_000);
+    expect(f.calls).toHaveLength(1);
+    await c.tick(NOW + 7_200_000);
+    expect(f.calls).toHaveLength(2);
   });
 
   test("measures Bluesky and Hacker News mentions over a day, paced, and skips keywords they cannot search", async () => {
@@ -289,7 +326,7 @@ describe("Collector", () => {
     ]);
     const quick = { fetchImpl: f.impl, sleep: async () => {} };
     const s = sources();
-    const deps = { ...s.deps, elfa: null, bluesky: new Bluesky("https://api.bsky.app", quick), hn: new HackerNews("https://hn.algolia.com/api/v1", quick) };
+    const deps = { ...s.deps, lunarcrush: null, bluesky: new Bluesky("https://api.bsky.app", quick), hn: new HackerNews("https://hn.algolia.com/api/v1", quick) };
     const c = new Collector(store, fakeChain([]), deps, { ...cfg, blueskyRefreshSec: 1800, hnRefreshSec: 3600 }, quietLog);
     const report = await c.tick(NOW);
     expect(report.measured).toMatchObject({ bluesky: 1, hn: 1 });
@@ -307,32 +344,6 @@ describe("Collector", () => {
     expect(f.calls.length).toBe(calls);
     expect((await c.tick(NOW + 1_801_000)).measured).toMatchObject({ bluesky: 1 });
     expect((await c.tick(NOW + 1_802_000)).measured.hn).toBeUndefined();
-  });
-
-  test("a budget too small for every trend measures live trends only, inside the oracle's age limit", async () => {
-    for (let i = 0; i < 20; i++) await store.insertCandidate(candidate(`topic:q${i}`, { article: null }));
-    const chain = fakeChain([trend("topic:live-a"), trend("topic:live-b")]);
-    await store.upsertTrendMeta({ identifier: "topic:live-a", trendId: "trend-a", displayName: "A", summary: null, keywords: ["A"], article: null, ticker: null });
-    await store.upsertTrendMeta({ identifier: "topic:live-b", trendId: "trend-b", displayName: "B", summary: null, keywords: ["B"], article: null, ticker: null });
-    const s = sources();
-    // One free key: 32 credits a day, 2 for the radar.
-    const ring = new KeyRing(sql, "elfa-one", ["solo"], { daily: 32 }, () => new Date(NOW));
-    const deps = { ...s.deps, elfa: { client: new Elfa(ring, "https://api.elfa.ai", s.f.impl), ring } };
-    const report = await new Collector(store, chain, deps, { ...cfg, elfaRefreshSec: 3600, elfaRadarCreditsPerDay: () => 2 }, quietLog).tick(NOW);
-    expect(report.notes).toContain("elfa: budget covers live trends only (2 of 22)");
-    expect(report.measured.elfa).toBe(2);
-    // Two live trends on 30 credits a day: each every 2 hours at most, well inside 12 hours.
-    expect(report.elfaIntervalSec).toBe(5_760);
-    expect((await store.latest(["topic:live-a", "topic:q0"])).get("topic:q0")?.elfa).toBeUndefined();
-  });
-
-  test("skips Elfa without a request when every key sits out", async () => {
-    await store.insertCandidate(candidate("topic:quiet", { article: null }));
-    const s = sources();
-    s.elfaRing.reject(s.elfaRing.keyIds[0]!);
-    const report = await new Collector(store, fakeChain([]), s.deps, cfg, quietLog).tick(NOW);
-    expect(report.notes).toContain("elfa: every key is sitting out (rejected, out of quota or proxy down)");
-    expect(s.f.calls.some((x) => x.url.includes("elfa"))).toBe(false);
   });
 
   test("marks a candidate live when the oracle lists it and carries its metadata over", async () => {
@@ -366,7 +377,7 @@ describe("retired trends", () => {
     expect((await store.candidate(eth.id))?.status).toBe("approved");
     // Back in the queue, so the collector keeps measuring it.
     expect((await c.tracked()).map((t) => [t.identifier, t.live])).toEqual([["crypto:eth", false]]);
-    expect(report.measured.elfa).toBe(1);
+    expect(report.measured.lunarcrush).toBe(1);
     expect(report.measured.nansen).toBe(1);
     // A second pass changes nothing.
     expect(await c.syncRetirements()).toEqual({ requeued: [], retired: [] });
@@ -412,10 +423,10 @@ describe("retired trends", () => {
     const faded = await live("topic:faded");
     await live("topic:strong");
     const { candidate: next } = await store.insertCandidate(candidate("topic:next"));
-    await store.addMeasurement("topic:next", "elfa", "mentions", 4_000, 86_400, new Date(NOW - 600_000));
+    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(NOW - 600_000));
     await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(NOW - 600_000));
-    await store.addMeasurement("topic:faded", "elfa", "mentions", 100, 86_400, new Date(NOW - 600_000));
-    await store.addMeasurement("topic:strong", "elfa", "mentions", 9_000, 86_400, new Date(NOW - 600_000));
+    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(NOW - 600_000));
+    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(NOW - 600_000));
     const board = [trend("topic:faded.2", { index: 12, peakIndex: 50, createdAt: T - 48 * 3600 }), trend("topic:strong", { index: 70, peakIndex: 80, createdAt: T - 72 * 3600 })];
 
     // Pinned, it stays; unpinned, it rotates out for the stronger candidate.
@@ -458,10 +469,10 @@ describe("retired trends", () => {
     await live("topic:faded");
     await live("topic:strong");
     await store.insertCandidate(candidate("topic:next"));
-    await store.addMeasurement("topic:next", "elfa", "mentions", 4_000, 86_400, new Date(Date.now() - 600_000));
+    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(Date.now() - 600_000));
     await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(Date.now() - 600_000));
-    await store.addMeasurement("topic:faded", "elfa", "mentions", 100, 86_400, new Date(Date.now() - 600_000));
-    await store.addMeasurement("topic:strong", "elfa", "mentions", 9_000, 86_400, new Date(Date.now() - 600_000));
+    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(Date.now() - 600_000));
+    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(Date.now() - 600_000));
     const r = await store.startRotation({ identifier: "topic:faded.2", base: "topic:faded", trendId: "trend-1", replacement: "topic:next", reason: "test" });
     const s0 = Math.floor(r!.startedAt.getTime() / 1000);
     const at = (updatedAt: number) => [trend("topic:faded.2", { index: 12, peakIndex: 50, createdAt: s0 - 48 * 3600, updatedAt }), trend("topic:strong", { index: 70, peakIndex: 80, createdAt: s0 - 72 * 3600 })];

@@ -256,7 +256,7 @@ function IndexCard({ detail }: { detail: TrendDetail }) {
 }
 
 const SOURCES: Record<SourceName, { label: string; unit: string; note: string }> = {
-  elfa: { label: "X and Telegram", unit: "posts", note: "24h, Elfa" },
+  lunarcrush: { label: "Social", unit: "creators", note: "24h on X, YouTube, TikTok, Reddit, Instagram and news, LunarCrush" },
   bluesky: { label: "Bluesky", unit: "posts", note: "24h public posts" },
   wikipedia: { label: "Wikipedia", unit: "readers", note: "24h page views" },
   gdelt: { label: "News", unit: "articles", note: "24h, GDELT" },
@@ -310,10 +310,10 @@ function SourcesCard({ detail, relisted }: { detail: TrendDetail; relisted: stri
   const { trend, history } = detail;
   const nowSec = Math.floor(useNow(60_000) / 1000);
   const crypto = trend.assetClass === "crypto";
-  const order: SourceName[] = crypto ? ["elfa", "bluesky", "nansen", "wikipedia", "gdelt", "hn"] : ["elfa", "bluesky", "wikipedia", "gdelt", "hn"];
+  const order: SourceName[] = crypto ? ["lunarcrush", "bluesky", "nansen", "wikipedia", "gdelt", "hn"] : ["lunarcrush", "bluesky", "wikipedia", "gdelt", "hn"];
   // A news count of zero usually means GDELT did not answer, and most topics never reach Hacker
   // News, so both show only when positive.
-  const rows = order.filter((s) => (s === "gdelt" || s === "hn" ? (trend.readings[s]?.value ?? 0) > 0 : trend.readings[s] !== null || s === "elfa"));
+  const rows = order.filter((s) => (s === "gdelt" || s === "hn" ? (trend.readings[s]?.value ?? 0) > 0 : trend.readings[s] !== null || s === "lunarcrush"));
   const flow = trend.readings.nansen?.value ?? null;
   const verdict = flow === null ? null : flow >= CONFIRM_NETFLOW_USD ? "confirms" : flow <= -CONFIRM_NETFLOW_USD ? "contradicts" : "neutral";
   return (

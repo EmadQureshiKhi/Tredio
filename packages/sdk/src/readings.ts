@@ -1,10 +1,10 @@
 // How each attention source is asked, so the backend's collector and every oracle signer send the
 // same request for a reading and read the answer the same way. A reading carries a ref (its terms
 // and its exact window), and a signer that sends the request again for that window gets the same
-// count back, up to posts indexed or deleted since.
+// count back, up to posts indexed, classified or deleted since.
 import type { SourceName } from "./method";
 
-/** Elfa, Bluesky, Hacker News and GDELT readings count the 24 hours that end at the reading's time. */
+/** LunarCrush, Bluesky, Hacker News and GDELT readings count the 24 hours that end at the reading's time. */
 export const MENTIONS_WINDOW_SEC = 86_400;
 /** Wikipedia readings count one complete UTC day of the English Wikipedia. */
 export const WIKIPEDIA_PROJECT = "en.wikipedia";
@@ -15,18 +15,19 @@ export const BLUESKY_HITS_CAP = 10_000;
 export const HN_API = "https://hn.algolia.com/api/v1";
 export const HN_MAX_KEYWORDS = 3;
 export const GDELT_API = "https://api.gdeltproject.org/api/v2/doc/doc";
-export const ELFA_API = "https://api.elfa.ai";
+export const LUNARCRUSH_API = "https://lunarcrush.com/api4/public";
 export const WIKIMEDIA_API = "https://wikimedia.org/api/rest_v1";
 
 /**
  * What a reading counted. `from` and `to` are unix seconds; `to` equals the reading's `observedAt`.
- * Keyword sources name the keywords their query was built from; Wikipedia names its article and
- * project; Nansen names the ticker whose flow it is.
+ * Keyword sources name the keywords their query was built from; LunarCrush names its topic;
+ * Wikipedia names its article and project; Nansen names the ticker whose flow it is.
  */
 export interface ReadingRef {
   from: number;
   to: number;
   keywords?: string[];
+  topic?: string;
   article?: string;
   project?: string;
   ticker?: string;
@@ -181,28 +182,80 @@ export function parseWikipediaViews(json: unknown): number {
   return items.reduce((a, i) => a + (typeof i.views === "number" ? i.views : 0), 0);
 }
 
-/** Elfa keyword-mentions parameters: any of the first five keywords, over [fromSec, toSec]. */
-export function elfaMentionsParams(keywords: readonly string[], fromSec: number, toSec: number): Record<string, string | number> {
-  return { keywords: keywords.slice(0, 5).join(","), from: fromSec, to: toSec, limit: 1, searchType: "or" };
+/**
+ * LunarCrush (https://lunarcrush.com/api4): social posts on X, YouTube, TikTok, Reddit, Instagram and
+ * news, filtered for spam and classified to topics. A reading is the number of distinct creators who
+ * posted about the topic, summed over the 24 hourly buckets of its window: one account posting a
+ * hundred times counts once an hour. LunarCrush keeps classifying posts for hours after they are
+ * made, so a window ends on an hour boundary at least LUNARCRUSH_LAG_SEC before it is read; counted
+ * again later, the window comes back within a few creators (2026-12-04: closed hours changed by 0
+ * to 4 creators over the following hours, in buckets of 60 to 440).
+ */
+export const LUNARCRUSH_LAG_SEC = 3_600;
+export const LUNARCRUSH_BUCKET_SEC = 3_600;
+
+/**
+ * A topic as LunarCrush names topics: lowercase letters, digits, spaces, `#` and `$`, accents
+ * dropped and other characters read as spaces ("Star Wars: Starfighter" is "star wars starfighter").
+ * Null when nothing usable is left.
+ */
+export function lunarcrushTopic(text: string): string | null {
+  const t = text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9#$ ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.length >= 2 && t.length <= 64 && /[a-z0-9]/.test(t) ? t : null;
 }
 
-export function elfaMentionsUrl(keywords: readonly string[], fromSec: number, toSec: number, base = ELFA_API): string {
-  return `${base}/v2/data/keyword-mentions?${queryString(elfaMentionsParams(keywords, fromSec, toSec))}`;
+/** The hourly buckets that start in [fromSec, toSec): `end` names the last bucket's start (LunarCrush includes it). */
+export function lunarcrushSeriesUrl(topic: string, fromSec: number, toSec: number, base = LUNARCRUSH_API): string {
+  return `${base}/topic/${encodeURIComponent(topic)}/time-series/v1?${queryString({ bucket: "hour", start: fromSec, end: toSec - LUNARCRUSH_BUCKET_SEC })}`;
 }
 
-export function parseElfaTotal(json: unknown): number {
-  const j = json as { success?: boolean; metadata?: { total?: unknown } } | null;
-  const total = j?.metadata?.total;
-  if (j?.success !== true || typeof total !== "number" || !Number.isFinite(total) || total < 0) throw new Error("elfa: malformed keyword-mentions response");
-  return total;
+/** LunarCrush answered, but with nothing a reading can come from: the topic is another one, unknown, or the window is incomplete. */
+export class LunarcrushNoReading extends Error {
+  constructor(readonly reason: string) {
+    super(`lunarcrush: ${reason}`);
+  }
+}
+
+/**
+ * Distinct creators per hour summed over the window's 24 buckets. LunarCrush answers a topic it
+ * does not know under another name (`jensen huang` comes back as the `$huang` coin) or with no
+ * buckets at all; both are no reading (LunarcrushNoReading), never a count of zero. A topic it
+ * knows has a bucket for every hour, zeros included, so a missing bucket means an incomplete answer.
+ */
+export function parseLunarcrushSeries(json: unknown, topic: string, fromSec: number, toSec: number): number {
+  const j = json as { config?: { topic?: unknown }; data?: unknown } | null;
+  if (!j || typeof j !== "object" || !Array.isArray(j.data)) throw new Error("lunarcrush: malformed time-series response");
+  const named = typeof j.config?.topic === "string" ? j.config.topic : null;
+  if (named !== topic) throw new LunarcrushNoReading(`asked for "${topic}", answered for "${named ?? "nothing"}"`);
+  if (j.data.length === 0) throw new LunarcrushNoReading(`no data for "${topic}"`);
+  const seen = new Set<number>();
+  let sum = 0;
+  for (const row of j.data as Array<Record<string, unknown>>) {
+    const time = row?.time;
+    if (typeof time !== "number" || !Number.isInteger(time) || time < fromSec || time >= toSec) continue;
+    const n = row.contributors_created;
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) throw new Error("lunarcrush: malformed time-series bucket");
+    if (time % LUNARCRUSH_BUCKET_SEC !== 0 || seen.has(time)) throw new Error("lunarcrush: malformed time-series bucket");
+    seen.add(time);
+    sum += n;
+  }
+  const expected = Math.round((toSec - fromSec) / LUNARCRUSH_BUCKET_SEC);
+  if (seen.size !== expected) throw new LunarcrushNoReading(`${seen.size} of ${expected} hourly buckets`);
+  return sum;
 }
 
 /** The query string a keyword source sends for `keywords`, or null when none of them is searchable there. */
-export function sourceQuery(source: Exclude<SourceName, "wikipedia" | "nansen">, keywords: readonly string[]): string | null {
+export function sourceQuery(source: "bluesky" | "gdelt" | "hn", keywords: readonly string[]): string | null {
   if (source === "bluesky") return blueskyQuery(keywords);
   if (source === "gdelt") return gdeltQuery(keywords);
-  if (source === "hn") return hnTerms(keywords).length > 0 ? hnTerms(keywords).join("\n") : null;
-  return keywords.length > 0 ? keywords.slice(0, 5).join(",") : null;
+  return hnTerms(keywords).length > 0 ? hnTerms(keywords).join("\n") : null;
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 5 && v.every((k) => typeof k === "string" && k.length > 0 && k.length <= 60);
@@ -217,7 +270,7 @@ export function readRef(raw: unknown): ReadingRef | null {
     if (!isStringArray(r.keywords)) return null;
     out.keywords = [...r.keywords];
   }
-  for (const k of ["article", "project", "ticker"] as const) {
+  for (const k of ["topic", "article", "project", "ticker"] as const) {
     if (r[k] === undefined) continue;
     if (typeof r[k] !== "string" || (r[k] as string).length === 0 || (r[k] as string).length > 256) return null;
     out[k] = r[k] as string;
@@ -228,12 +281,14 @@ export function readRef(raw: unknown): ReadingRef | null {
 /**
  * Why a reading's window is not the one the method counts, or null when it is: a 24-hour window
  * ending at the reading's time for keyword sources, one whole UTC day ending at the reading's time
- * for Wikipedia, and nothing later than `nowSec` (plus a minute of clock skew).
+ * for Wikipedia, 24 whole hours for LunarCrush, and nothing later than `nowSec` (plus a minute of
+ * clock skew).
  */
 export function windowProblem(source: SourceName, reading: { windowSec: number; observedAt: number }, ref: ReadingRef, nowSec: number): string | null {
   if (ref.to !== reading.observedAt) return "its window does not end at its time";
   if (ref.to > nowSec + 60) return "its window ends in the future";
   if (ref.to - ref.from !== MENTIONS_WINDOW_SEC || reading.windowSec !== MENTIONS_WINDOW_SEC) return "its window is not the method's 24 hours";
   if (source === "wikipedia" && ref.from % 86_400 !== 0) return "its window is not a whole UTC day";
+  if (source === "lunarcrush" && ref.to % LUNARCRUSH_BUCKET_SEC !== 0) return "its window does not end on an hour";
   return null;
 }

@@ -8,7 +8,7 @@ import { api } from "@/src/lib/api";
 import { formatAge, formatNumber, formatSol, useNow } from "@/src/lib/format";
 import { Card, Row, Rows } from "@/src/modules/operations/parts";
 import type { Problem, SystemReport } from "@/src/types/admin";
-import { ElfaAction, ElfaSection, SYSTEM_KEY, Tile } from "./ElfaSection";
+import { LunarcrushSection, RoutesSection, SYSTEM_KEY, Tile } from "./LunarcrushSection";
 import { Age, Chip, SEVERITY, Section, StateChip } from "./parts";
 import { belowMinimum, ChainSection, WalletsSection } from "./ChainSection";
 import { ServicesTable } from "./ServicesTable";
@@ -61,7 +61,7 @@ const AREA_SECTION: Record<Problem["area"], string> = {
   indexer: "oracle",
   rpc: "services",
   wallets: "wallets",
-  elfa: "elfa",
+  lunarcrush: "lunarcrush",
   ai: "sources",
   sources: "sources",
   jobs: "freshness",
@@ -75,7 +75,7 @@ const AREA_LABEL: Record<Problem["area"], string> = {
   indexer: "Indexer",
   rpc: "RPC",
   wallets: "Wallets",
-  elfa: "Elfa",
+  lunarcrush: "LunarCrush",
   ai: "AI",
   sources: "Sources",
   jobs: "Jobs",
@@ -113,7 +113,7 @@ function Overall({ r }: { r: SystemReport }) {
 function Summary({ r }: { r: SystemReport }) {
   const services = r.services.filter((s) => !s.derived || s.name === "backend");
   const up = services.filter((s) => s.state === "up").length;
-  const keysOk = r.elfa.keys.filter((k) => k.state === "ok" || k.state === "idle").length;
+  const lc = r.lunarcrush.status;
   const sourcesOk = r.sources.filter((s) => s.state === "ok" || s.state === "idle").length;
   const aiOk = r.ai.providers.filter((p) => p.state === "ok" || p.state === "idle").length;
   const lowKeys = r.wallets.rows.filter(belowMinimum);
@@ -122,7 +122,13 @@ function Summary({ r }: { r: SystemReport }) {
     { href: "#services", label: "Database", value: r.database.ok ? `${r.database.latencyMs} ms` : "down", tone: r.database.ok ? undefined : "bad" },
     { href: "#wallets", label: "Fleet keys", value: lowKeys.length === 0 ? `${r.wallets.rows.length} funded` : `${lowKeys.length} low`, hint: lowKeys[0] ? `${lowKeys[0].name}: ${formatSol(lowKeys[0]["sol"])}` : undefined, tone: lowKeys.length > 0 ? "bad" : undefined },
     { href: "#oracle", label: "Oracle report", value: r.oracle.lastUpdateAgeSec !== null ? `${duration(r.oracle.lastUpdateAgeSec)} ago` : "never", hint: r.oracle.liveTrends !== null ? `${r.oracle.liveTrends} live trends` : undefined, tone: r.oracle.ok ? undefined : "bad" },
-    { href: "#elfa", label: "Elfa keys working", value: r.elfa.configured ? `${keysOk} of ${r.elfa.keys.length}` : "off", tone: !r.elfa.configured || keysOk === r.elfa.keys.length ? undefined : keysOk === 0 ? "bad" : "warn" },
+    {
+      href: "#lunarcrush",
+      label: "LunarCrush calls left",
+      value: !lc ? "off" : lc.remaining !== null ? formatNumber(lc.remaining) : "not read yet",
+      hint: lc?.resting ? "resting" : undefined,
+      tone: !lc ? undefined : lc.resting && /refused/.test(lc.resting.reason) ? "bad" : lc.resting ? "warn" : undefined,
+    },
     { href: "#sources", label: "Sources working", value: `${sourcesOk} of ${r.sources.length}`, tone: sourcesOk === r.sources.length ? undefined : sourcesOk === 0 ? "bad" : "warn" },
     { href: "#sources", label: "AI providers working", value: r.ai.providers.length > 0 ? `${aiOk} of ${r.ai.providers.length}` : "none", tone: r.ai.providers.length === 0 || aiOk === 0 ? "bad" : aiOk < r.ai.providers.length ? "warn" : undefined },
     { href: "#freshness", label: "Jobs failing", value: formatNumber(r.jobs.filter((j) => j.state === "failing").length), tone: r.jobs.some((j) => j.state === "failing") ? "bad" : undefined },
@@ -330,12 +336,15 @@ export default function SystemPage() {
           </Section>
 
           <Section
-            id="elfa"
-            title="Elfa keys"
-            description="Each key, its route, its credits against the daily pacing and the month, and its last calls. Read from what the backend already tracks; nothing here spends a credit."
-            action={<ElfaAction elfa={r.elfa} />}
+            id="lunarcrush"
+            title="LunarCrush"
+            description="The account's calls left today, the reserve kept for the signers and the radar, rests and topics sitting out. Read from what the backend already tracks; nothing here makes a call."
           >
-            <ElfaSection elfa={r.elfa} now={now} />
+            <LunarcrushSection lunarcrush={r.lunarcrush} now={now} />
+          </Section>
+
+          <Section id="routes" title="Proxy routes" description="Routes the keyless sources fall back to when they refuse this server, and each source's share of the month's traffic through them.">
+            <RoutesSection routes={r.routes} />
           </Section>
 
           <Section id="sources" title="Sources and AI" description="Requests since the backend started, rate limits and rests, and each source's newest stored reading.">

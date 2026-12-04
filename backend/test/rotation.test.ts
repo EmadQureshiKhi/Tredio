@@ -48,7 +48,7 @@ const candidate = (identifier: string): Candidate => ({
   updatedAt: new Date(0),
 });
 
-const mentions = (n: number): Partial<Record<SourceName, Reading>> => ({ elfa: { value: n, windowSec: 86_400, observedAt: NOW - 600 } });
+const mentions = (n: number): Partial<Record<SourceName, Reading>> => ({ lunarcrush: { value: n, windowSec: 86_400, observedAt: NOW - 600 } });
 
 /** Four live trends; `topic:faded.2` is old, at 30% of its peak and below the median. */
 const board = () => [

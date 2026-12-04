@@ -19,14 +19,13 @@ const LABELS: Record<string, string> = {
   failed: "Failed",
   listed: "Newly listed",
   notes: "Notes",
-  elfaIntervalSec: "Elfa refresh",
   trends: "Trends read",
   added: "Checkpoints added",
   ms: "Duration",
 };
 
 /** Display order for known keys; the database does not keep the order a report was written in. */
-const ORDER = ["signals", "assessed", "approved", "pending", "rejected", "provider", "skipped", "run", "tracked", "measured", "failed", "listed", "elfaIntervalSec", "notes", "trends", "added", "ms"];
+const ORDER = ["signals", "assessed", "approved", "pending", "rejected", "provider", "skipped", "run", "tracked", "measured", "failed", "listed", "notes", "trends", "added", "ms"];
 const rank = (key: string) => {
   const i = ORDER.indexOf(key);
   return i >= 0 ? i : ORDER.length - 1.5;

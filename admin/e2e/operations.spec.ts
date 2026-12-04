@@ -24,10 +24,10 @@ test("shows backend health as /v1/admin/health reports it", async ({ page }) => 
   }
 
   const budgets = card(page, "Data budgets");
-  for (const [name, budget] of [["Elfa", h.budgets.elfa], ["Nansen", h.budgets.nansen]] as const) {
-    const row = budgets.locator("dl > div").filter({ hasText: name });
-    await expect(row).toContainText(budget ? `${budget.keys} ${budget.keys === 1 ? "key" : "keys"}` : "not configured");
-  }
+  const lc = h.budgets.lunarcrush;
+  await expect(budgets.locator("dl > div").filter({ hasText: "LunarCrush" })).toContainText(!lc ? "no key" : lc.remainingToday !== null ? "calls left today" : "not read yet");
+  const nansen = h.budgets.nansen;
+  await expect(budgets.locator("dl > div").filter({ hasText: "Nansen" })).toContainText(nansen ? `${nansen.keys} ${nansen.keys === 1 ? "key" : "keys"}` : "not configured");
   if (h.budgets.ai !== undefined) await expect(budgets.locator("dl > div").filter({ hasText: "AI calls" })).toContainText(h.budgets.ai ? "left today" : "unlimited");
 
   const ai = card(page, "AI providers").getByRole("listitem");

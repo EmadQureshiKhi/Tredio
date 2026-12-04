@@ -24,6 +24,8 @@ export function signalOf(c: Candidate): RadarSignal | null {
       return { label: "Bluesky trending", count: num(s.postCount), unit: "posts" };
     case "wikipedia_top":
       return { label: "Wikipedia most read", count: num(s.views), unit: "views" };
+    case "lunarcrush_topic":
+      return { label: "LunarCrush trending", count: num(s.creators), unit: "creators" };
     case "elfa_trending":
       return { label: "Trending on X", count: num(s.mentions24h), unit: "mentions" };
     case "elfa_narrative":
@@ -40,7 +42,7 @@ export function signalOf(c: Candidate): RadarSignal | null {
 }
 
 export interface RadarReadings {
-  /** Mentions in the last day on X's scale (Elfa, or Bluesky scaled), see `mentionsOf`. */
+  /** Social attention in the last day on LunarCrush's scale (its creators, or Bluesky scaled), see `mentionsOf`. */
   mentions: number | null;
   bluesky: number | null;
   wikipedia: number | null;
@@ -55,7 +57,7 @@ export function readingsOf(r: Partial<Record<SourceName, Reading>> | undefined, 
 }
 
 /** Sources a sparkline may draw, in preference order when they have as many points. */
-const SPARK_SOURCES: readonly SourceName[] = ["elfa", "bluesky", "wikipedia"];
+const SPARK_SOURCES: readonly SourceName[] = ["lunarcrush", "bluesky", "wikipedia"];
 export const SPARK_HOURS = 48;
 const SPARK_POINTS = 24;
 

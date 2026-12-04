@@ -7,7 +7,7 @@ import { api } from "@/src/lib/api";
 import { formatAge, formatSol, useNow } from "@/src/lib/format";
 import { Card, Row, Rows } from "@/src/modules/operations/parts";
 import { AddressLink, belowMinimum, WalletsSection } from "@/src/modules/system/ChainSection";
-import { SYSTEM_KEY, Tile } from "@/src/modules/system/ElfaSection";
+import { SYSTEM_KEY, Tile } from "@/src/modules/system/LunarcrushSection";
 import { Age, Section, StateChip } from "@/src/modules/system/parts";
 import type { Fact, ServiceReport } from "@/src/types/admin";
 

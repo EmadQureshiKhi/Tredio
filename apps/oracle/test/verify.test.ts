@@ -31,6 +31,9 @@ const kw = (value: number, keywords: string[], ageSec = 600): Reading => at(valu
 /** A Wikipedia reading: the views of a whole UTC day, stamped at the day's end. */
 const dayEnd = Math.floor(NOW / DAY) * DAY;
 const wiki = (value: number, article: string): Reading => ({ value, windowSec: DAY, observedAt: dayEnd, ref: { article, project: "en.wikipedia", from: dayEnd - DAY, to: dayEnd } });
+/** A LunarCrush reading: distinct creators over the 24 whole hours that ended at least an hour before NOW. */
+const hourEnd = Math.floor((NOW - 3_600) / 3_600) * 3_600;
+const lc = (value: number, topic: string): Reading => ({ value, windowSec: DAY, observedAt: hourEnd, ref: { topic, from: hourEnd - DAY, to: hourEnd } });
 
 describe("the method: at least two attention sources", () => {
   test("one attention source measures nothing, whatever rides with it", () => {
@@ -55,12 +58,12 @@ describe("the method: no source carries more than half", () => {
     expect(plain.map((x) => Math.round(x * 900) / 900)).toEqual([0.35 / 0.9, 0.3 / 0.9, 0.25 / 0.9].map((x) => Math.round(x * 900) / 900));
   });
 
-  test("one busy source cannot carry a quiet trend: a flood of Elfa mentions moves the index by half at most", () => {
-    const quiet = measure({ elfa: at(0), bluesky: at(0), wikipedia: at(0) }, false, NOW);
-    const flooded = measure({ elfa: at(1e6), bluesky: at(0), wikipedia: at(0) }, false, NOW);
+  test("one busy source cannot carry a quiet trend: a flood on LunarCrush moves the index by half at most", () => {
+    const quiet = measure({ lunarcrush: at(0), bluesky: at(0), wikipedia: at(0) }, false, NOW);
+    const flooded = measure({ lunarcrush: at(1e6), bluesky: at(0), wikipedia: at(0) }, false, NOW);
     expect(quiet.points).toBe(0);
     expect(flooded.points).toBe(50);
-    expect(flooded.shares.elfa).toBeCloseTo(0.5);
+    expect(flooded.shares.lunarcrush).toBeCloseTo(0.5);
   });
 });
 
@@ -184,18 +187,19 @@ describe("query terms are bound to the trend's listing", () => {
     const btc = boundTerms(record("crypto:btc", null, "BTC"), null);
     expect(refBinding("nansen", { ticker: "BTC" }, btc)).toBe("ok");
     expect(refBinding("nansen", { ticker: "ETH" }, btc)).toBe("unbound");
-    expect(refBinding("elfa", { keywords: ["$BTC"] }, btc)).toBe("ok");
-    expect(refBinding("elfa", { keywords: ["$ETH"] }, btc)).toBe("unbound");
+    expect(refBinding("lunarcrush", { topic: "$btc" }, btc)).toBe("ok");
+    expect(refBinding("lunarcrush", { topic: "$eth" }, btc)).toBe("unbound");
+    expect(refBinding("lunarcrush", { topic: "bitcoin" }, btc)).toBe("unbound");
   });
 });
 
 /** A fake of the public APIs: answers by URL, counts requests, and can hang or refuse a source. */
-function apis(counts: { bluesky?: number; hn?: number; gdelt?: number; wikipedia?: number; elfa?: number }, opts: { hang?: string[]; refuse?: string[] } = {}) {
+function apis(counts: { bluesky?: number; hn?: number; gdelt?: number; wikipedia?: number; lunarcrush?: number }, opts: { hang?: string[]; refuse?: string[]; remaining?: number; alias?: string } = {}) {
   const calls: string[] = [];
   const impl = (async (input: string | URL | Request) => {
     const url = String(input);
     calls.push(url);
-    const source = url.includes("bsky") ? "bluesky" : url.includes("algolia") ? "hn" : url.includes("gdelt") ? "gdelt" : url.includes("wikimedia") ? "wikipedia" : url.includes("elfa") ? "elfa" : "other";
+    const source = url.includes("bsky") ? "bluesky" : url.includes("algolia") ? "hn" : url.includes("gdelt") ? "gdelt" : url.includes("wikimedia") ? "wikipedia" : url.includes("lunarcrush") ? "lunarcrush" : "other";
     if (opts.hang?.includes(source)) return new Promise<Response>(() => {});
     if (opts.refuse?.includes(source)) return new Response("Please limit requests to one every 5 seconds", { status: 429 });
     const n = counts[source as keyof typeof counts] ?? 0;
@@ -203,13 +207,22 @@ function apis(counts: { bluesky?: number; hn?: number; gdelt?: number; wikipedia
     if (source === "hn") return Response.json({ hits: [], nbHits: n });
     if (source === "gdelt") return Response.json({ timeline: [{ data: [{ date: "20261203T000000Z", value: n, norm: 100 }] }] });
     if (source === "wikipedia") return Response.json({ items: [{ views: n }] });
-    if (source === "elfa") return Response.json({ success: true, metadata: { total: n } });
+    if (source === "lunarcrush") {
+      const u = new URL(url);
+      const topic = decodeURIComponent(u.pathname.split("/")[4] ?? "");
+      const start = Number(u.searchParams.get("start"));
+      const end = Number(u.searchParams.get("end"));
+      const data = [];
+      for (let t = start; t <= end; t += 3_600) data.push({ time: t, contributors_created: t === start ? n : 0, posts_created: 0 });
+      const headers = { "x-rate-limit-day-remaining": String(opts.remaining ?? 900), "x-rate-limit-day-reset": String(NOW + DAY) };
+      return Response.json({ config: { topic: opts.alias ?? topic }, data }, { headers });
+    }
     return new Response("not found", { status: 404 });
   }) as typeof fetch;
   return { impl, calls };
 }
 
-const quick = { bluesky: 0, hn: 0, gdelt: 0, wikipedia: 0, elfa: 0 };
+const quick = { bluesky: 0, hn: 0, gdelt: 0, wikipedia: 0, lunarcrush: 0 };
 const GTA: BoundTerms = boundTerms(record("topic:grand-theft-auto-vi", null), null);
 const gtaReadings = (bluesky: number, views: number, extra: Readings = {}): Readings => ({
   bluesky: kw(bluesky, ["Grand Theft Auto VI"]),
@@ -252,25 +265,57 @@ describe("a signer counts the readings again", () => {
   });
 
   test("a source it cannot count is unverified, not a refusal, while it carries no more than half the index", async () => {
-    // GDELT refuses this signer's address and it has no Elfa key: Elfa alone is at the cap.
+    // GDELT refuses this signer's address and it has no LunarCrush key: LunarCrush alone is under the cap.
     const a = apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] });
     const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick });
-    const readings = gtaReadings(400, 30_000, { elfa: kw(5_000, ["Grand Theft Auto VI"]) });
+    const readings = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") });
     const ok = await v.check(item(readings), METHOD, soon(), NOW);
     expect(ok.reason).toBeNull();
-    expect(Object.keys(ok.unverified)).toEqual(["elfa"]);
-    expect(ok.unverifiedShare).toBeCloseTo(0.5);
-    // Elfa and GDELT together carry more than half: not signed.
-    const both = gtaReadings(400, 30_000, { elfa: kw(5_000, ["Grand Theft Auto VI"]), gdelt: kw(900, ["Grand Theft Auto VI"]) });
+    expect(Object.keys(ok.unverified)).toEqual(["lunarcrush"]);
+    expect(ok.unverifiedShare).toBeLessThanOrEqual(MAX_UNVERIFIED_SHARE);
+    // LunarCrush and GDELT together carry more than half: not signed.
+    const both = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi"), gdelt: kw(900, ["Grand Theft Auto VI"]) });
     const refused = await v.check(item(both), METHOD, soon(), NOW);
     expect(refused.unverifiedShare).toBeGreaterThan(MAX_UNVERIFIED_SHARE);
     expect(refused.reason).toContain("sources this signer could not count carry");
-    expect(refused.reason).toContain("elfa, gdelt");
-    // With an Elfa key of its own, the same proposal passes: only GDELT is left unverified.
-    const keyed = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000, elfa: 5_000 }, { refuse: ["gdelt"] }).impl, spacingMs: quick, elfaKeys: ["k1"] });
+    expect(refused.reason).toContain("lunarcrush, gdelt");
+    // With a LunarCrush key, the same proposal passes: only GDELT is left unverified.
+    const keyed = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { refuse: ["gdelt"] }).impl, spacingMs: quick, lunarcrushKey: "k1" });
     const signed = await keyed.check(item(both), METHOD, soon(), NOW);
     expect(signed.reason).toBeNull();
     expect(Object.keys(signed.unverified)).toEqual(["gdelt"]);
+    expect(signed.counted.lunarcrush).toBe(1_871);
+  });
+
+  test("LunarCrush: a signer with the account's key refuses an inflated count, and leaves a topic answered under another name unverified", async () => {
+    const readings = (n: number) => gtaReadings(400, 30_000, { lunarcrush: lc(n, "grand theft auto vi") });
+    const v = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }).impl, spacingMs: quick, lunarcrushKey: "k1" });
+    expect((await v.check(item(readings(1_871)), METHOD, soon(), NOW)).reason).toBeNull();
+    const inflated = await v.check(item(readings(20_000)), METHOD, soon(), NOW);
+    expect(inflated.reason).toContain("lunarcrush 1871 (sent 20000)");
+    // LunarCrush answers for another topic: no count, so the reading is only unverified.
+    const aliased = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { alias: "$gta" }).impl, spacingMs: quick, lunarcrushKey: "k1" });
+    const verdict = await aliased.check(item(readings(1_871)), METHOD, soon(), NOW);
+    expect(verdict.reason).toBeNull();
+    expect(verdict.unverified.lunarcrush).toContain('answered for "$gta"');
+    // A topic other than the one the listing binds is refused before anything is asked.
+    const other = gtaReadings(400, 30_000, { lunarcrush: lc(20_656, "gta 6") });
+    expect((await v.check(item(other), METHOD, soon(), NOW)).reason).toBe("lunarcrush reading: its terms are not the ones the trend's listing binds");
+  });
+
+  test("LunarCrush: a signer stops counting when the account's day is nearly spent, leaving the rest to the collector", async () => {
+    const a = apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { remaining: 40 });
+    const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1" });
+    const first = await v.check(item(gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") })), METHOD, soon(), NOW);
+    expect(first.counted.lunarcrush).toBe(1_871);
+    expect(v.lunarcrushRemaining).toBe(40);
+    const asked = a.calls.filter((u) => u.includes("lunarcrush")).length;
+    // A new reading: this signer no longer asks LunarCrush today, so it stays unverified.
+    const end = hourEnd - 3_600;
+    const later: Reading = { value: 1_900, windowSec: DAY, observedAt: end, ref: { topic: "grand theft auto vi", from: end - DAY, to: end } };
+    const next = await v.check(item(gtaReadings(400, 30_000, { lunarcrush: later })), METHOD, soon(), NOW);
+    expect(next.unverified.lunarcrush).toContain("kept for the collector");
+    expect(a.calls.filter((u) => u.includes("lunarcrush")).length).toBe(asked);
   });
 
   test("a slow source never stalls the answer: it is unverified at the deadline and counted for the next proposal", async () => {

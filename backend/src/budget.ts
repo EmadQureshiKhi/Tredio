@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Sql } from "./db";
 
 /**
- * Credit budgets for API keys. Plans come with small allowances (Elfa: monthly credits; Nansen: 10
+ * Credit budgets for API keys. Plans come with small allowances (Nansen: 10
  * credits a day), so every call reserves its credits first, on the key with the most left, and
  * usage is persisted so restarts never overspend. A monthly allowance is paced: a key
  * may spend today only its fair share of what is left this month, so the budget lasts to the reset.

@@ -22,8 +22,8 @@ const RUN_TIMEOUT_MS = 10 * 60_000;
 const JOBS: Record<JobName, { title: string; description: string; cost: string }> = {
   radar: {
     title: "Radar",
-    description: "Finds new trends in Elfa and Wikipedia and has the AI assess them.",
-    cost: "Spends Elfa credits and AI calls.",
+    description: "Finds new trends in LunarCrush, Bluesky, CoinGecko, GeckoTerminal and Wikipedia and has the AI assess them.",
+    cost: "Spends a LunarCrush call every few runs, and AI calls."
   },
   collector: {
     title: "Collector",
@@ -224,7 +224,8 @@ function budgetCell(budget: KeyBudget | null) {
 function SystemCards({ health }: { health: Health }) {
   const chain: ChainHealth | null = typeof health.chain === "object" && health.chain !== null ? health.chain : null;
   const chainError = typeof health.chain === "string" ? health.chain : null;
-  const budgetsOut = [health.budgets.elfa, health.budgets.nansen, health.budgets.ai].some((b) => b && b.leftToday === 0);
+  const lcOut = health.budgets.lunarcrush ? health.budgets.lunarcrush.resting !== null : false;
+  const budgetsOut = lcOut || [health.budgets.nansen, health.budgets.ai].some((b) => b && b.leftToday === 0);
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -257,7 +258,16 @@ function SystemCards({ health }: { health: Health }) {
 
       <Card icon={<Gauge size={16} aria-hidden />} title="Data budgets" status={budgetsOut ? <Badge tone="warn">Spent</Badge> : null}>
         <Rows>
-          <Row label="Elfa">{budgetCell(health.budgets.elfa)}</Row>
+          <Row label="LunarCrush">
+            {health.budgets.lunarcrush ? (
+              <span className="tabular-nums">
+                {health.budgets.lunarcrush.remainingToday !== null ? `${formatNumber(health.budgets.lunarcrush.remainingToday)} calls left today` : "not read yet"}
+                {health.budgets.lunarcrush.resting ? <span className="text-warn"> · {health.budgets.lunarcrush.resting}</span> : null}
+              </span>
+            ) : (
+              <span className="text-subtle">no key</span>
+            )}
+          </Row>
           <Row label="Nansen">{budgetCell(health.budgets.nansen)}</Row>
           {health.budgets.ai !== undefined ? (
             <Row label="AI calls">

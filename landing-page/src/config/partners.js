@@ -14,12 +14,12 @@ export const STACK = [
 
 // Attention data sources. CoinGecko's attribution guide asks for its logos to link to its sites with
 // "Data powered by" beside them; Wikimedia allows its marks only as a link to a Wikimedia site.
+// LunarCrush's terms ask for attribution wherever its data shows; it is set by name, without a logo.
 export const DATA_SOURCES = [
   {
-    name: "Elfa",
-    role: "Social mentions",
-    logo: { src: "/assets/logos/elfa.svg", ratio: 76 / 26, scale: 0.92 },
-    href: "https://www.elfa.ai",
+    name: "LunarCrush",
+    role: "Social data from LunarCrush: creators on X, YouTube, TikTok, Reddit, Instagram and news",
+    href: "https://lunarcrush.com",
   },
   {
     name: "Nansen",

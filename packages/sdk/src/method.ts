@@ -8,7 +8,7 @@ import { SOURCE_MAX_AGE_SEC as AGE, type AttentionSource } from "./sources";
 export type SourceName = AttentionSource;
 
 /** Sources that measure attention on their own; a measurement needs `minSources` of them. */
-export const ATTENTION_SOURCES = ["elfa", "gdelt", "wikipedia", "bluesky"] as const satisfies readonly SourceName[];
+export const ATTENTION_SOURCES = ["lunarcrush", "gdelt", "wikipedia", "bluesky"] as const satisfies readonly SourceName[];
 
 export interface CountSource {
   weight: number;
@@ -18,14 +18,15 @@ export interface CountSource {
 }
 
 export interface Method {
-  elfa: CountSource;
+  /** Distinct creators posting about the trend's topic on X, YouTube, TikTok, Reddit, Instagram and news, as LunarCrush counts them. */
+  lunarcrush: CountSource;
   bluesky: CountSource;
   gdelt: CountSource;
   wikipedia: CountSource;
   /** A boost: it enters only when it raises the index. */
   hn: CountSource;
   nansen: { weight: number; scaleUsd: number; maxAgeSec: number; minConfirmNetflowUsd: number };
-  /** Attention sources (Elfa, GDELT, Wikipedia, Bluesky) that must be live for a trend to be measured at all. */
+  /** Attention sources (LunarCrush, GDELT, Wikipedia, Bluesky) that must be live for a trend to be measured at all. */
   minSources: number;
   /** The largest share of the index any one source may carry; the rest share the remainder by weight. */
   maxShare: number;
@@ -33,9 +34,16 @@ export interface Method {
   fadeShare: number;
 }
 
+/**
+ * LunarCrush carries the most weight: it counts distinct creators (one account posting a hundred
+ * times counts once an hour) across six networks after its own spam filtering. Bluesky carries the
+ * least of the attention sources: anyone can post there for free, and on a quiet trend a hundred
+ * posts from one account would otherwise move the index by several points. Twenty thousand
+ * creators a day saturate LunarCrush (the busiest topics of December 2026 reached that).
+ */
 export const METHOD: Method = {
-  elfa: { weight: 0.6, clip: 10_000, saturation: 5_000, maxAgeSec: AGE.elfa },
-  bluesky: { weight: 0.35, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
+  lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
+  bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
   gdelt: { weight: 0.3, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
   wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: AGE.wikipedia },
   hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: AGE.hn },
@@ -151,7 +159,7 @@ const fresh = (r: Reading | null | undefined) => (r && Number.isFinite(r.value) 
 /**
  * A trend's index from its sources' latest readings at `observedAt`.
  *
- * - Elfa, GDELT, Wikipedia and Bluesky are the attention sources: each reading is clipped,
+ * - LunarCrush, GDELT, Wikipedia and Bluesky are the attention sources: each reading is clipped,
  *   log-scaled to [0, 1] and weighted, its weight fading over the last part of its window.
  * - Fewer than `minSources` of them live: no measurement (null), so the trend is not reported and
  *   its index holds until the registry's own staleness rules pause it.

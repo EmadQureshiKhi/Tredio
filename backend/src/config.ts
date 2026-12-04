@@ -4,6 +4,7 @@ import type { Cluster } from "@tredio/sdk";
 import { z } from "zod";
 import { isSolanaAddress } from "./api/solana-auth";
 import { type Deployment, loadDeployment } from "./deployment";
+import { validRoutes } from "./sources/proxy-routes";
 import { parseServices, type ServiceProbe } from "./status";
 
 const list = (v: string | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -62,31 +63,24 @@ const schema = z.object({
   /** Wallet addresses allowed to use the admin API (signed requests), comma-separated. */
   ADMIN_WALLETS: addresses,
 
-  ELFA_API_KEYS: z.string().default("").transform(list),
-  ELFA_API_BASE: z.string().url().default("https://api.elfa.ai"),
-  /** Elfa credit budgets; the monthly budget is paced across the days left. */
-  ELFA_DAILY_CREDITS_PER_KEY: z.coerce.number().int().positive().default(100),
-  ELFA_MONTHLY_CREDITS_PER_KEY: z.coerce.number().int().positive().default(950),
-  /** Spend each key's month by this UTC day (YYYY-MM-DD) instead of the month's end: for a deployment that runs a shorter time. */
-  ELFA_SPEND_BY: optional(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
-  /** Read usage from Elfa on start (one credit each) so budgets match Elfa's count. */
-  ELFA_SYNC_USAGE: z.enum(["on", "off"]).default("off"),
-  /** Elfa calls go out one at a time; after each, the next waits a random gap between these bounds. */
-  ELFA_MIN_GAP_SEC: z.coerce.number().min(0).default(20),
-  ELFA_MAX_GAP_SEC: z.coerce.number().min(0).default(90),
-  /** A key rests about this long (plus or minus 30%) between its own uses. */
-  ELFA_KEY_MIN_GAP_SEC: z.coerce.number().min(0).default(600),
-  /** A key check goes one key at a time, a random gap between these bounds apart. */
-  ELFA_CHECK_GAP_MIN_SEC: z.coerce.number().min(0).default(30),
-  ELFA_CHECK_GAP_MAX_SEC: z.coerce.number().min(0).default(90),
-  /** Each key's daily credits open hour by hour, with this many credits of slack. */
-  ELFA_HOURLY_SLACK: z.coerce.number().int().min(0).default(2),
   /**
-   * Proxy routes (http://user:pass@host:port), comma-separated: entry i carries Elfa key i only, and
-   * every entry, paired with a key or not, is a fallback route for the keyless sources when they
-   * refuse this server or do not answer (sources/proxy-pool.ts).
+   * LunarCrush (sources/lunarcrush.ts): one key of the account whose daily calls the collector, the
+   * radar and the signers share. LUNARCRUSH_RESERVE of the day's calls are left for the signers'
+   * own counts and the radar; the collector renews a live trend's reading every
+   * LUNARCRUSH_REFRESH_SEC and a candidate's every LUNARCRUSH_CANDIDATE_REFRESH_SEC.
    */
-  ELFA_PROXIES: z.string().default("").transform(list),
+  LUNARCRUSH_API_KEY: optional(z.string().min(16)),
+  LUNARCRUSH_API_BASE: z.string().url().default("https://lunarcrush.com/api4/public"),
+  LUNARCRUSH_RESERVE: z.coerce.number().int().min(0).default(150),
+  LUNARCRUSH_REFRESH_SEC: z.coerce.number().int().min(3600).default(14_400),
+  LUNARCRUSH_CANDIDATE_REFRESH_SEC: z.coerce.number().int().min(3600).default(28_800),
+  /** Radar runs between LunarCrush trending-topic calls (one call each). */
+  LUNARCRUSH_RADAR_EVERY: z.coerce.number().int().positive().default(3),
+  /**
+   * Proxy routes (http://user:pass@host:port), comma-separated: the keyless sources' fallback when
+   * they refuse this server or do not answer, and GDELT's extra lanes (sources/proxy-pool.ts).
+   */
+  PROXY_ROUTES: z.string().default("").transform(list).transform((v) => validRoutes(v)),
   /** The keyless fallback's monthly traffic through the routes, all sources together (0 turns it off). */
   PROXY_FALLBACK_MB_PER_MONTH: z.coerce.number().int().min(0).max(800).default(300),
   /** GDELT's share of that budget; the other sources split the rest (FALLBACK_WEIGHTS). */
@@ -116,16 +110,13 @@ const schema = z.object({
   /** AI provider requests per UTC day, shared by the radar and pasted links (links may use half). */
   AI_DAILY_CALLS: z.coerce.number().int().positive().default(400),
 
-  /** Radar cadence: Elfa trending tokens every run, narratives (5 credits) every NARRATIVES_EVERY runs. */
+  /** Radar cadence; Bluesky's trending topics every NARRATIVES_EVERY runs. */
   RADAR_INTERVAL_SEC: z.coerce.number().int().positive().default(7200),
   NARRATIVES_EVERY: z.coerce.number().int().positive().default(6),
-  /** Radar runs between Elfa trending-token calls (1 credit each); raise it when one free key must also feed the collector. */
-  ELFA_TOKENS_EVERY: z.coerce.number().int().positive().default(1),
   /** AI confidence (0 to 1) at or above which a policy-clean candidate is approved without review. */
   AUTO_APPROVE_CONFIDENCE: z.coerce.number().min(0).max(1).default(0.8),
   /** Collector cadence and the shortest refresh per source for each tracked trend. */
   COLLECT_INTERVAL_SEC: z.coerce.number().int().positive().default(60),
-  ELFA_REFRESH_SEC: z.coerce.number().int().positive().default(7200),
   /** A GDELT reading counts for 12 hours (the SDK's SOURCE_MAX_AGE_SEC), so live trends refresh it every 4 hours. */
   GDELT_REFRESH_SEC: z.coerce.number().int().positive().default(14_400),
   /** Candidates (not yet listed) refresh GDELT less often than live trends. */
@@ -241,11 +232,8 @@ export const GLOBAL_PROXY_VARS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "htt
 
 export function loadConfig(env: Record<string, string | undefined>, deploymentOf: (cluster: Cluster) => Deployment = loadDeployment): Config {
   const global = GLOBAL_PROXY_VARS.filter((v) => (env[v] ?? "").trim() !== "");
-  if (global.length > 0) throw new Error(`${global.join(", ")} must be unset: proxies serve Elfa only, set per key in ELFA_PROXIES`);
+  if (global.length > 0) throw new Error(`${global.join(", ")} must be unset: proxies serve only the keyless sources' fallback, listed in PROXY_ROUTES`);
   const parsed = schema.parse(env);
-  if (parsed.ELFA_PROXIES.length > 0 && new URL(parsed.ELFA_API_BASE).hostname !== "api.elfa.ai") {
-    throw new Error("ELFA_PROXIES carry requests to api.elfa.ai only; ELFA_API_BASE must point there");
-  }
   const cluster = parsed.SOLANA_CLUSTER;
   const deployment = parsed.DEPLOYMENT_JSON ? (JSON.parse(parsed.DEPLOYMENT_JSON) as Deployment) : deploymentOf(cluster);
   // #mainnet: the sponsor opens accounts only with a ticket from this API, so without the key nobody could sign up gas-free.
