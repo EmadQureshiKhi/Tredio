@@ -5,9 +5,13 @@
 #
 # Each program is built as SBPF v3 in the Solana Foundation's verifiable-build image (solana-verify build), its
 # hash is compared with the hash of the bytes about to be written, the program is upgraded through a
-# buffer, the deployed hash is read back, and the IDL is published on chain (anchor idl init/upgrade).
-# Keys come from DEPLOY_KEYS (default ~/.config/tredio-solana/<cluster>): deployer.json is the upgrade
-# authority, <name>-program.json the program keypair. RPC from SOLANA_RPC_URL (default the public one).
+# buffer, the deployed hash is read back, and the IDL is published on chain (program-metadata).
+# When the Squads vault in deployments/<cluster>.json holds the upgrade authority (scripts/squads.ts),
+# the deployer writes the buffer and the upgrade goes through the multisig: two members approve it
+# before it runs. Otherwise the deployer is the upgrade authority and upgrades directly.
+# Keys come from DEPLOY_KEYS (default ~/.config/tredio-solana/<cluster>): deployer.json pays and writes,
+# <name>-program.json is the program keypair, squads-member-N.json the members. RPC from SOLANA_RPC_URL
+# (default the public one).
 # REUSE_BUILD=tredio=<sha256>,tredio_faucet=<sha256> deploys builds already made, if their hashes match.
 # mainnet is refused here: its release goes through MAINNET.md.
 set -euo pipefail
@@ -49,14 +53,26 @@ for name in "${programs[@]}"; do
     built="$(solana-verify get-executable-hash "$so")"
   fi
   echo "reproducible build: $built"
-  solana program deploy "$so" --program-id "$key" --keypair "$deployer" --upgrade-authority "$deployer" --url "$url" --with-compute-unit-price 1000 --max-sign-attempts 50
+  authority="$(solana program show "$id" --url "$url" | sed -n 's/^Authority: //p')"
+  vault="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('squads', {}).get('vault', ''))" "$here/../deployments/$cluster.json")"
+  if [ -n "$vault" ] && [ "$authority" = "$vault" ]; then
+    # The Squads vault holds the upgrade authority: the deployer writes a buffer, and scripts/squads.ts
+    # checks it, hands it to the vault and takes the upgrade through two members' approvals.
+    buffer="$(solana program write-buffer "$so" --keypair "$deployer" --url "$url" --with-compute-unit-price 1000 --max-sign-attempts 50 | sed -n 's/^Buffer: //p')"
+    [ -n "$buffer" ] || { echo "could not write the buffer" >&2; exit 1; }
+    (cd "$here/.." && SOLANA_RPC_URL="$url" TREDIO_KEYS="$keys" bun scripts/squads.ts upgrade "$name" "$buffer" --expect "$built")
+  else
+    solana program deploy "$so" --program-id "$key" --keypair "$deployer" --upgrade-authority "$deployer" --url "$url" --with-compute-unit-price 1000 --max-sign-attempts 50
+  fi
   deployed="$(solana-verify get-program-hash "$id" --url "$url")"
   echo "deployed: $deployed"
   [ "$built" = "$deployed" ] || { echo "the deployed bytes differ from the reproducible build" >&2; exit 1; }
   # The IDL goes through a buffer (the one-step write fails part way on large IDLs and leaves a
-  # partial account). The metadata tool sends its chunks in a burst: use an RPC that allows it.
-  pm=(npx --yes @solana-program/program-metadata@0.5.1)
-  buffer="$("${pm[@]}" create-buffer "$idl" -k "$deployer" --rpc "$url" --priority-fees 1000 | sed -n 's/.*buffer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p')"
+  # partial account). The metadata tool sends its chunks in a burst: use an RPC that allows it. The
+  # deployer writes it as the IDL's delegated authority (squads.ts hand-over names it) once the vault
+  # holds the upgrade authority; an IDL never changes what the program does.
+  pm=(npx --yes @solana-program/program-metadata@0.11.0)
+  buffer="$("${pm[@]}" create-buffer "$idl" -k "$deployer" --rpc "$url" --priority-fees 1000 | sed -n 's/.*[Bb]uffer: \([1-9A-HJ-NP-Za-km-z]*\).*/\1/p' | head -1)"
   [ -n "$buffer" ] || { echo "could not create the IDL buffer" >&2; exit 1; }
   "${pm[@]}" write idl "$id" --buffer "$buffer" --close-buffer -k "$deployer" --rpc "$url" --priority-fees 1000
   anchor idl fetch "$id" --provider.cluster "$url" > "/tmp/$name-idl.json"

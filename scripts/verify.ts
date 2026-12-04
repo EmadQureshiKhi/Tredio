@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type Address, getAddressDecoder, getBase58Decoder, getBase64Encoder } from "@solana/kit";
+import { type Address, getAddressDecoder, getAddressEncoder, getBase58Decoder, getBase64Encoder, getProgramDerivedAddress } from "@solana/kit";
 import { attestationKeys, checkTransaction, Identifiers, programAccounts, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
 
@@ -25,6 +25,8 @@ const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "ut
   programs: { tredio: Address; faucet: Address };
   accounts: { config: Address; vault: Address; registry: Address; pool: Address; usdcMint: Address };
   roles: { admin: Address; upgradeAuthority: Address; sponsor: Address; ticketSigner: Address; treasury: Address };
+  /** The Squads v4 multisig whose vault holds the programs' upgrade authority (scripts/squads.ts). */
+  squads?: { program: Address; multisig: Address; vault: Address; vaultIndex: number; threshold: number; members: Address[] };
   /** The reproducible builds' hashes (solana-verify get-executable-hash), per program library name. */
   builds?: Record<string, string>;
   oracle: { signers: Address[]; threshold: number };
@@ -82,6 +84,33 @@ for (const [name, id, so, lib] of [["tredio", D.programs.tredio, "tredio.so", "t
   if (existsSync(local)) {
     const mine = sha(trimmed(readFileSync(local)));
     info(`${name} against programs/target/deploy/${so}`, mine === sha(elf) ? "identical" : `differs (local ${mine.slice(0, 16)}...)`);
+  }
+}
+
+if (D.squads) {
+  // Squads v4: the vault is the PDA ["multisig", multisig, "vault", index] of the Squads program, and the
+  // multisig account (squads_multisig_program state/multisig.rs) names its threshold and members.
+  const sq = D.squads;
+  console.log("\nUpgrade authority (Squads multisig)");
+  const [vault] = await getProgramDerivedAddress({ programAddress: sq.program, seeds: ["multisig", getAddressEncoder().encode(sq.multisig), "vault", Uint8Array.of(sq.vaultIndex)] });
+  check("The upgrade authority is the multisig's vault", D.roles.upgradeAuthority === vault && sq.vault === vault, `vault ${vault} of multisig ${sq.multisig}`);
+  const ms = await raw(sq.multisig);
+  if (!ms || ms.owner !== sq.program) check("The multisig account", false, "missing or not owned by the Squads program");
+  else {
+    const b = ms.data;
+    const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const configAuthority = addrDec.decode(b.slice(40, 72));
+    const threshold = view.getUint16(72, true);
+    const timeLock = view.getUint32(74, true);
+    let o = 94;
+    o += b[o] === 1 ? 33 : 1; // rent collector: Option<Pubkey>
+    o += 1; // bump
+    const n = view.getUint32(o, true);
+    const members = Array.from({ length: n }, (_, i) => addrDec.decode(b.slice(o + 4 + i * 33, o + 4 + i * 33 + 32)));
+    const sameMembers = JSON.stringify([...members].sort()) === JSON.stringify([...sq.members].sort());
+    check("No single key can upgrade: a threshold of at least two members", threshold >= 2 && threshold <= n && n >= 3, `${threshold} of ${n} members, time lock ${timeLock} s`);
+    check("Changing the multisig itself needs the members (no config authority)", configAuthority === "11111111111111111111111111111111", configAuthority === "11111111111111111111111111111111" ? "none" : configAuthority);
+    check("Its members are the ones deployments names", sameMembers, members.map((m) => m.slice(0, 6)).join(", "));
   }
 }
 

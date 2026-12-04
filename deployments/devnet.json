@@ -16,7 +16,7 @@
   },
   "roles": {
     "admin": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5",
-    "upgradeAuthority": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5",
+    "upgradeAuthority": "8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi",
     "sponsor": "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU",
     "ticketSigner": "5SoKEUZBNTdg9eBC7WeokysGj3WTHyV7KZG6iLCdv5CM",
     "treasury": "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5"
@@ -74,5 +74,23 @@
     "coordinator": "FnXUFEWSL6qgjmCBJWqfhhTXtVkSdJGw1qxZQ9Vs4phu",
     "how": "Built from deploy/enclave/Dockerfile at the commit with Cloud Build; runs in Google Cloud Confidential Space (production image, AMD SEV). Check it with pnpm verify:enclave.",
     "signer": "7BRQvZyvWEnC6in2Exdo4wtNNhckgkzp2DPfctTjCsPL"
+  },
+  "squads": {
+    "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+    "multisig": "2ssMbchbwsjvPaa12y4b6ZMBYe8MRb1Be33YWqf7q83H",
+    "vault": "8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi",
+    "vaultIndex": 0,
+    "threshold": 2,
+    "members": [
+      "3eoErSrbXxamhD51HiEM3rc2eLTMDBVoRAsiBENSTvtm",
+      "D7jdCapgHq2A8HW84wFtYib9BN33UTW5zpcxYdQr3Kwp",
+      "GmLUqxVnSvPEN7WKzaCD9qA2tXPp33rR69Xwd48Fn11S"
+    ],
+    "timeLock": 0,
+    "createdIn": "CGwuMa1XyVprZA1qven9d2svmkTzwWNg19iopkNTCPxKnZLVRhLGzHZsguuNMUmSqm5ok9aNLsbRyDfT5owNPVr",
+    "upgrades": {
+      "tredio_faucet": "2QkpfXBiVoF61GA3tQvY58yVXdpBiLcZRn6WpWRRKKAF8vBmNQtuos1HWtAfCjtMaguexjxaVi8eD4CQisVoQhZp",
+      "tredio": "4icJKU3TYVMHKnEE48PmB3r96cEEj4yVVGJ8gVhvvmi3zT9WnEnhNW1fv9pWVMnHuMgauHHNPfMXDGL8bd8TVVjt"
+    }
   }
 }
