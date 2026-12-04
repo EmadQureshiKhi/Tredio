@@ -23,6 +23,8 @@ export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushR
     );
   }
   const used = s.remaining !== null && s.dayLimit !== null ? Math.max(0, s.dayLimit - s.remaining) : null;
+  // Keys not asked since the backend started have no count yet; the total leaves them out.
+  const unread = (s.keys ?? []).filter((k) => k.remaining === null && !k.out).length;
   const pct = used !== null && s.dayLimit ? (used / s.dayLimit) * 100 : 0;
   const current = s.lastError !== null && (s.lastOkAt === null || s.resting !== null);
   return (
@@ -31,7 +33,7 @@ export function LunarcrushSection({ lunarcrush, now }: { lunarcrush: LunarcrushR
         <Tile
           label="Calls left"
           value={s.remaining !== null ? formatNumber(s.remaining) : "not read yet"}
-          hint={`${formatNumber(s.reserve)} kept for the signers and the radar; a free account's calls do not refill`}
+          hint={`${unread > 0 ? `plus ${unread} ${unread === 1 ? "key" : "keys"} not read since the backend started; ` : ""}${formatNumber(s.reserve)} kept for the signers and the radar; a free account's calls do not refill`}
           tone={s.remaining !== null && s.remaining <= s.reserve ? "warn" : undefined}
         />
         <Tile label="Since the backend started" value={formatNumber(s.calls.ok)} hint={`${formatNumber(s.calls.refused)} refused, ${formatNumber(s.calls.failed)} failed`} />
