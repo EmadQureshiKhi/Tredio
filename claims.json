@@ -220,7 +220,7 @@
         "cargo test --release --test model"
       ],
       "transactions": [],
-      "check": "`cd proofs && lake build && lake env lean Axioms.lean`: 13 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program."
+      "check": "`cd proofs && lake build && lake env lean Axioms.lean`: 15 theorems on Lean's standard axioms only; `cargo test --release --test model` in `programs/tests` binds the model to the program."
     },
     {
       "claim": "Trend coins open with their first buy",
