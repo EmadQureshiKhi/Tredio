@@ -7,7 +7,9 @@
 // built again, or anyone holding the VM gets nothing.
 //
 // The secret's name and the provider are public settings baked into the image; the secret's value
-// never touches a disk or a log.
+// never touches a disk or a log (the TLS key alone is written, to memory-backed storage, for Caddy:
+// enclave-tls.ts). The LunarCrush keys are read again every hour (keepReading), so a key added to the
+// secret is used without a reboot.
 
 export const LAUNCHER_SOCKET = "/run/container_launcher/teeserver.sock";
 export const STS_URL = "https://sts.googleapis.com/v1/token";
@@ -35,6 +37,44 @@ export async function launcherToken(audience: string): Promise<string> {
   } as RequestInit);
   if (!res.ok) throw new Error(`the launcher answered ${res.status}`);
   return (await res.text()).trim();
+}
+
+export interface KeepReadingOptions {
+  read: () => Promise<string>;
+  onValue: (value: string) => void;
+  onError: (error: Error, retryInMs: number) => void;
+  /** After a read, the next one: an hour by default, so a key added to the secret is used without a reboot. */
+  everyMs?: number;
+  /** After a failure: from a minute, doubling up to half an hour. */
+  firstRetryMs?: number;
+  maxRetryMs?: number;
+  schedule?: (fn: () => void, ms: number) => unknown;
+}
+
+/** Reads a secret now and again every `everyMs`, retrying failures on a doubling backoff. Returns a stop function. */
+export function keepReading(o: KeepReadingOptions): () => void {
+  const every = o.everyMs ?? 3_600_000;
+  const first = o.firstRetryMs ?? 60_000;
+  const max = o.maxRetryMs ?? 1_800_000;
+  const schedule = o.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+  let stopped = false;
+  let delay = first;
+  const tick = async (): Promise<void> => {
+    if (stopped) return;
+    try {
+      o.onValue(await o.read());
+      delay = first;
+      schedule(() => void tick(), every);
+    } catch (e) {
+      o.onError(e instanceof Error ? e : new Error(String(e)), delay);
+      schedule(() => void tick(), delay);
+      delay = Math.min(delay * 2, max);
+    }
+  };
+  void tick();
+  return () => {
+    stopped = true;
+  };
 }
 
 /** The secret's value, read through the attestation of the image this runs in. */

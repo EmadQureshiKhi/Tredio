@@ -62,7 +62,8 @@ const PROCS: Proc[] = [
     dir: "apps/oracle",
     cmd: ["bun", `--env-file=${ENV_FILE}`, "src/signer-server.ts"],
     port: signerPort(n),
-    env: { SIGNER_KEYPAIR: join(KEYS, `oracle-signer-${n}.json`) },
+    // Each keeps its counts and signed run ids across restarts, as a host does on its volume.
+    env: { SIGNER_KEYPAIR: join(KEYS, `oracle-signer-${n}.json`), STATE_DIR: join(homedir(), ".cache/tredio/signers", `signer-${n}`) },
     needs: join(KEYS, `oracle-signer-${n}.json`),
   })),
   { name: "oracle", dir: "apps/oracle", cmd: ["bun", `--env-file=${ENV_FILE}`, "src/index.ts"], port: 4600 },

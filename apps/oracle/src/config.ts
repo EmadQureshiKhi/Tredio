@@ -18,6 +18,14 @@ const schema = z.object({
   /** The signers' base URLs, comma-separated, and the bearer token they accept from this coordinator. */
   SIGNER_URLS: z.string().min(1),
   SIGNER_TOKEN: z.string().min(16),
+  /**
+   * The signers a proposal goes to first, comma-separated, in order (each one of SIGNER_URLS). By
+   * default the enclave (the deployment's `enclave.url`) and then SIGNER_URLS in their order, as many
+   * as the registry's threshold. The others are asked only when one of these refuses, fails or has
+   * not answered within SIGNER_HEDGE_MS.
+   */
+  SIGNER_PRIMARY_URLS: optional(z.string()),
+  SIGNER_HEDGE_MS: z.coerce.number().int().positive().default(8_000),
   BACKEND_URL: z.string().url().default("http://localhost:4000"),
   /** The backend's ORACLE_TOKEN. */
   BACKEND_TOKEN: z.string().min(16),
@@ -32,11 +40,18 @@ const schema = z.object({
   MIN_BALANCE_SOL: z.coerce.number().nonnegative().default(0.2),
 });
 
-export type Config = z.infer<typeof schema> & { registry: Address; heliusKeys: string[]; rpcUrls: string[]; signerUrls: string[] };
+export type Config = z.infer<typeof schema> & { registry: Address; heliusKeys: string[]; rpcUrls: string[]; signerUrls: string[]; primaryUrls: string[]; enclaveUrls: string[] };
+
+const url = (u: string) => u.replace(/\/$/, "");
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const c = schema.parse(env);
   const file = c.DEPLOYMENT_FILE ?? new URL(`../../../deployments/${c.SOLANA_CLUSTER}.json`, import.meta.url).pathname;
-  const deployment = JSON.parse(readFileSync(file, "utf8")) as { accounts: { registry: Address } };
-  return { ...c, registry: deployment.accounts.registry, heliusKeys: keysFrom(c.HELIUS_API_KEYS), rpcUrls: keysFrom(c.RPC_URLS), signerUrls: keysFrom(c.SIGNER_URLS).map((u) => u.replace(/\/$/, "")) };
+  const deployment = JSON.parse(readFileSync(file, "utf8")) as { accounts: { registry: Address }; enclave?: { url?: string } };
+  const signerUrls = keysFrom(c.SIGNER_URLS).map(url);
+  const primaryUrls = keysFrom(c.SIGNER_PRIMARY_URLS).map(url);
+  const stray = primaryUrls.filter((u) => !signerUrls.includes(u));
+  if (stray.length) throw new Error(`SIGNER_PRIMARY_URLS names signers SIGNER_URLS does not: ${stray.join(", ")}`);
+  const enclaveUrls = deployment.enclave?.url ? [url(deployment.enclave.url)] : [];
+  return { ...c, registry: deployment.accounts.registry, heliusKeys: keysFrom(c.HELIUS_API_KEYS), rpcUrls: keysFrom(c.RPC_URLS), signerUrls, primaryUrls, enclaveUrls };
 }

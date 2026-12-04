@@ -27,6 +27,9 @@ const oracle = new Oracle(
     method: METHOD,
     signerUrls: cfg.signerUrls,
     signerToken: cfg.SIGNER_TOKEN,
+    primaryUrls: cfg.primaryUrls,
+    enclaveUrls: cfg.enclaveUrls,
+    hedgeMs: cfg.SIGNER_HEDGE_MS,
   },
   fetch,
   log,
@@ -56,13 +59,13 @@ app.get("/health", async (c) => {
   const funded = sol !== null && sol >= cfg.MIN_BALANCE_SOL;
   const r = oracle.lastRun;
   const recent = r !== null && Date.now() / 1000 - r.at < cfg.RUN_INTERVAL_SEC * 5;
-  const signers = [...oracle.signerState.entries()].map(([url, s]) => ({ url, ...s }));
-  const answering = signers.filter((s) => s.ok).length;
+  // Every configured signer, its key as its /health names it, and its last answer (a standby is asked only in a primary's place).
+  const signers = cfg.signerUrls.map((url) => ({ url, address: oracle.signerInfo.get(url)?.address ?? null, ...(oracle.signerState.get(url) ?? { ok: null, reason: null, at: null, role: null }) }));
   const alerts: Record<string, string> = {};
   if (!funded) alerts.balance = `submitter below ${cfg.MIN_BALANCE_SOL} SOL`;
   // The chain's threshold, not a fixed number: below it nothing lands.
-  const threshold = oracle.threshold ?? 0;
-  if (signers.length && answering < threshold) alerts.signers = `${answering} of ${signers.length} signers signed the last proposal; a report needs ${threshold}`;
+  const last = oracle.lastProposal;
+  if (last && last.signatures < last.threshold) alerts.signers = `${last.signatures} of the ${last.asked.length} signers asked signed the last proposal; a report needs ${last.threshold}`;
   // Live trends get a report at least every heartbeat, so a long silence means reports stopped landing.
   const nowSec = Date.now() / 1000;
   const silentFor = oracle.lastLandedAt === null ? nowSec - STARTED_AT : nowSec - oracle.lastLandedAt;
@@ -77,6 +80,7 @@ app.get("/health", async (c) => {
       startedAt: STARTED_AT,
       submitter: { address: submitter.address, sol },
       signers,
+      lastProposal: last,
       alerts,
       lastError: oracle.lastError,
       lastWorkAt: r?.at ?? null,

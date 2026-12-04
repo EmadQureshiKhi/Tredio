@@ -1,0 +1,14 @@
+# TLS for the enclave signer with the certificate it read from Secret Manager (TLS_SECRET, a Cloudflare
+# Origin CA certificate: Cloudflare's proxy is in front, in Full (strict) mode). start.sh uses this file
+# only once apps/oracle/src/enclave-tls.ts wrote the certificate and key to memory-backed storage
+# (TLS_DIR); Caddy then asks no certificate authority for anything.
+{
+	# An Origin CA certificate has no OCSP responder to staple.
+	ocsp_stapling off
+}
+
+{$SIGNER_DOMAIN} {
+	tls {$TLS_DIR}/cert.pem {$TLS_DIR}/key.pem
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4610
+}

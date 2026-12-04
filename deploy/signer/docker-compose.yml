@@ -7,6 +7,9 @@
 # env/signer.env holds COORDINATOR_KEY, SOLANA_CLUSTER, the RPC keys and, optionally, LUNARCRUSH_API_KEYS
 # (see apps/oracle/.env.example);
 # keys/oracle-signer.json is this signer's keypair. Both are gitignored.
+# The signer-state volume keeps its counts and the run ids it signed across restarts and rebuilds
+# (STATE_DIR); removing it costs one count of every live reading again, and the signer then refuses
+# the run ids it may have signed before for about a minute (apps/oracle/src/signer-state.ts).
 name: tredio-signer
 
 services:
@@ -15,8 +18,10 @@ services:
     command: ["bun", "apps/oracle/src/signer-server.ts"]
     restart: unless-stopped
     env_file: env/signer.env
-    environment: { PORT: "4610", SIGNER_KEYPAIR: /run/secrets/oracle-signer.json }
-    volumes: ["./keys:/run/secrets:ro"]
+    environment: { PORT: "4610", SIGNER_KEYPAIR: /run/secrets/oracle-signer.json, STATE_DIR: /var/lib/tredio-signer }
+    volumes: ["./keys:/run/secrets:ro", "signer-state:/var/lib/tredio-signer"]
+    # Time to save the counts on a stop (SIGTERM) before Docker kills the process.
+    stop_grace_period: 20s
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:4610/live').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 30s
@@ -41,3 +46,4 @@ services:
 volumes:
   caddy-data:
   caddy-config:
+  signer-state:

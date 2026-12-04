@@ -21,7 +21,19 @@ import {
   unitsToPoints, type Method
 } from "@tredio/sdk";
 import { refusedItemsOf } from "../src/oracle";
-import { INDEX_TOLERANCE_POINTS, LUNARCRUSH_REFUSED_RETRY_MS, LUNARCRUSH_RETRY_MS, MAX_UNVERIFIED_SHARE, retryAfterMs, Verifier, verifyProposal } from "../src/verify";
+import {
+  INDEX_TOLERANCE_POINTS,
+  keyFingerprint,
+  LUNARCRUSH_MAX_ATTEMPTS,
+  LUNARCRUSH_REFUSED_RETRY_MS,
+  LUNARCRUSH_RETRY_MS,
+  MAX_UNVERIFIED_SHARE,
+  RECOUNT_AFTER_MS,
+  RECOUNT_EVERY_MS,
+  retryAfterMs,
+  Verifier,
+  verifyProposal,
+} from "../src/verify";
 
 /** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
 const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
@@ -325,28 +337,33 @@ describe("a signer counts the readings again", () => {
     expect((await v.check(item(other), METHOD, soon(), NOW)).reason).toBe("lunarcrush reading: its terms are not the ones the trend's listing binds");
   });
 
-  test("LunarCrush: a count that failed is not asked again for hours (a refusal) or minutes (an outage), so one reading cannot drain the shared calls", async () => {
+  test("LunarCrush: an answer for another topic is never asked again for that window; other failures wait hours (no reading) or back off from fifteen minutes (an outage)", async () => {
     const readings = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") });
-    let clock = Date.now();
+    let clock = NOW * 1000;
     const lunarCalls = (calls: string[]) => calls.filter((u) => u.includes("lunarcrush")).length;
-    // Answered for another topic: refused for that window, asked again only after six hours.
+    // Answered for another topic: that window's answer cannot change, so it is not asked again while the reading counts.
     const a = apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { alias: "$gta" });
     const aliased = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock });
     await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
     expect(lunarCalls(a.calls)).toBe(1);
-    for (const step of [2 * 60_000, 30 * 60_000, 5 * 3_600_000]) {
+    for (const step of [2 * 60_000, 30 * 60_000, 5 * 3_600_000, LUNARCRUSH_REFUSED_RETRY_MS, 6 * 3_600_000]) {
       clock += step;
       await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
     }
     expect(lunarCalls(a.calls)).toBe(1);
-    clock += LUNARCRUSH_REFUSED_RETRY_MS;
-    await aliased.check(item(readings), METHOD, clock + 5_000, NOW);
-    expect(lunarCalls(a.calls)).toBe(2);
-    // An outage (a 429 rest): fifteen minutes, where a free source is asked again in two.
-    expect(retryAfterMs("lunarcrush", "lunarcrush: rate limited")).toBe(LUNARCRUSH_RETRY_MS);
-    expect(retryAfterMs("lunarcrush", 'lunarcrush: asked for "x", answered for "$x"')).toBe(LUNARCRUSH_REFUSED_RETRY_MS);
+    expect(aliased.sources.lunarcrush.failures).toEqual({ "other-topic": 1 });
+    expect(aliased.sources.lunarcrush.cacheHits).toBe(5);
+    // No reading for the window (missing hours): six hours, then twelve. An outage (a 429 rest, a
+    // timeout): fifteen minutes, doubling up to six hours, where a free source starts at two minutes.
     expect(retryAfterMs("lunarcrush", "lunarcrush: 23 of 24 hourly buckets")).toBe(LUNARCRUSH_REFUSED_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", "lunarcrush: 23 of 24 hourly buckets", 2)).toBe(2 * LUNARCRUSH_REFUSED_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", "lunarcrush: rate limited")).toBe(LUNARCRUSH_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", "lunarcrush: rate limited", 3)).toBe(4 * LUNARCRUSH_RETRY_MS);
+    expect(retryAfterMs("lunarcrush", "lunarcrush: rate limited", 9)).toBe(LUNARCRUSH_REFUSED_RETRY_MS);
     expect(retryAfterMs("bluesky", "bluesky: rate limited")).toBe(120_000);
+    expect(retryAfterMs("bluesky", "bluesky: HTTP 403", 3)).toBe(480_000);
+    expect(retryAfterMs("bluesky", "bluesky: HTTP 403", 12)).toBe(3_600_000);
+    expect(retryAfterMs("gdelt", "gdelt: no timeline")).toBe(600_000);
   });
 
   test("LunarCrush: a signer counts through its keys, the one with the most calls left first, and sets aside a key whose plan does not cover the endpoint", async () => {
@@ -468,5 +485,172 @@ describe("a signer's answer to a whole report", () => {
     expect(reason).toStartWith("update 1: index ");
     expect([...refusedItemsOf([reason!])]).toEqual([1]);
     expect(unitsToPoints(updates[0]!.index)).toBeCloseTo(verdicts[0]!.ownPoints!, 0);
+  });
+});
+
+describe("what a signer's counts cost", () => {
+  const lunar = (calls: string[]) => calls.filter((u) => u.includes("lunarcrush")).length;
+  /** LunarCrush answering each call with the next value of `values` (the last one repeats), failing with `status`, or hanging from call `hangFrom` on. */
+  function lunarcrushSeries(values: number[], opts: { status?: number; hangFrom?: number } = {}) {
+    const calls: string[] = [];
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes("lunarcrush")) return apis({ bluesky: 400, wikipedia: 30_000 }).impl(input, init);
+      calls.push(url);
+      if (opts.hangFrom !== undefined && calls.length >= opts.hangFrom) return new Promise<Response>(() => {});
+      if (opts.status) return new Response("upstream", { status: opts.status });
+      const n = values[Math.min(calls.length - 1, values.length - 1)]!;
+      const start = Number(new URL(url).searchParams.get("start"));
+      const data = Array.from({ length: 24 }, (_, h) => ({ time: start + h * 3_600, contributors_created: h === 0 ? n : 0 }));
+      return Response.json({ config: { topic: "grand theft auto vi" }, data }, { headers: { "x-rate-limit-day-remaining": "900", "x-rate-limit-day-reset": String(NOW + DAY) } });
+    }) as typeof fetch;
+    return { impl, calls };
+  }
+  const withLunar = (n: number) => gtaReadings(400, 30_000, { lunarcrush: lc(n, "grand theft auto vi") });
+
+  test("a free source that keeps failing is asked again on a doubling backoff, and a resting lane answers without a request", async () => {
+    let clock = NOW * 1000;
+    const calls: string[] = [];
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("bsky")) {
+        calls.push(url);
+        return new Response("forbidden", { status: 403 });
+      }
+      return apis({ wikipedia: 30_000 }).impl(input, init);
+    }) as typeof fetch;
+    const v = new Verifier({ fetchImpl: impl, spacingMs: quick, now: () => clock });
+    const asked: number[] = [];
+    // Every minute for 15 minutes: asked at 0, then 2, 4 and 8 minutes after each failure (0, 2, 6, 14).
+    for (let minute = 0; minute <= 15; minute++) {
+      clock = NOW * 1000 + minute * 60_000;
+      const before = calls.length;
+      await v.check(item(gtaReadings(400, 30_000)), METHOD, clock + 5_000, NOW);
+      if (calls.length > before) asked.push(minute);
+    }
+    expect(asked).toEqual([0, 2, 6, 14]);
+    expect(v.sources.bluesky).toMatchObject({ calls: 4, values: 0, failures: { "http-4xx": 4 } });
+    expect(v.sources.wikipedia).toMatchObject({ calls: 1, values: 1, cacheHits: 15 });
+    // GDELT refuses: its lane rests, and another reading asked meanwhile costs no request.
+    const g = apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] });
+    const gv = new Verifier({ fetchImpl: g.impl, spacingMs: quick, now: () => clock });
+    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"]) })), METHOD, clock + 5_000, NOW);
+    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"], 1_200) })), METHOD, clock + 5_000, NOW);
+    expect(g.calls.filter((u) => u.includes("gdelt")).length).toBe(1);
+    expect(gv.sources.gdelt).toMatchObject({ calls: 1, failures: { "rate-limited": 1 }, noCall: { resting: 1 } });
+  });
+
+  test(`LunarCrush: a window that keeps failing costs at most ${LUNARCRUSH_MAX_ATTEMPTS} requests`, async () => {
+    let clock = NOW * 1000;
+    const a = lunarcrushSeries([], { status: 502 });
+    const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock });
+    for (let step = 0; step < 40; step++) {
+      await v.check(item(withLunar(1_871)), METHOD, clock + 5_000, NOW);
+      clock += 15 * 60_000;
+    }
+    expect(lunar(a.calls)).toBe(LUNARCRUSH_MAX_ATTEMPTS);
+    expect(v.sources.lunarcrush.failures).toEqual({ "server-error": LUNARCRUSH_MAX_ATTEMPTS });
+  });
+
+  test("a host keeps its counts across a restart: the saved state names keys by fingerprint only, and a corrupt one restores nothing", async () => {
+    const clock = NOW * 1000;
+    const a = lunarcrushSeries([1_871]);
+    const first = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "lc-secret-key-123", now: () => clock });
+    expect((await first.check(item(withLunar(1_871)), METHOD, clock + 5_000, NOW)).reason).toBeNull();
+    const saved = JSON.parse(JSON.stringify(first.snapshot()));
+    expect(JSON.stringify(saved)).not.toContain("lc-secret-key-123");
+    expect(saved.lunarcrush.keys).toEqual([expect.objectContaining({ fp: keyFingerprint("lc-secret-key-123"), remaining: 900 })]);
+    const b = lunarcrushSeries([1_871]);
+    const restarted = new Verifier({ fetchImpl: b.impl, spacingMs: quick, lunarcrushKey: "lc-secret-key-123", now: () => clock + 60_000 });
+    expect(restarted.restore(saved)).toBe(saved.counts.length);
+    expect(restarted.lunarcrushRemaining).toBe(900);
+    const again = await restarted.check(item(withLunar(1_871)), METHOD, clock + 65_000, NOW);
+    expect(again.reason).toBeNull();
+    expect(again.counted.lunarcrush).toBe(1_871);
+    expect(b.calls.length).toBe(0);
+    expect(lunar(a.calls)).toBe(1);
+    // Corrupt or foreign state restores nothing, and a malformed entry is left out alone.
+    const fresh = () => new Verifier({ fetchImpl: b.impl, spacingMs: quick, now: () => clock });
+    expect(fresh().restore("not a snapshot")).toBe(0);
+    expect(fresh().restore({ v: 2, counts: saved.counts })).toBe(0);
+    expect(fresh().restore({ ...saved, counts: [["x", { outcome: { kind: "value", value: -1 }, until: 1, life: 9e15, at: 1, attempts: 0 }], ...saved.counts] })).toBe(saved.counts.length);
+    // Entries whose readings can no longer count are not restored.
+    expect(new Verifier({ fetchImpl: b.impl, now: () => clock + 30 * DAY * 1000 }).restore(saved)).toBe(0);
+  });
+
+  test("recounts once on disagreement: a count taken over ten minutes ago that would refuse is counted again, and the item is decided on the new count", async () => {
+    let clock = NOW * 1000;
+    const logs: Array<{ fields: Record<string, unknown>; msg: string }> = [];
+    // 2026-12-04: two signers counted a window at 833 that the collector had at 1,800; later every key gave 2,086.
+    const a = lunarcrushSeries([833, 2_086]);
+    const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "lc-secret-key-123", now: () => clock, log: (fields, msg) => logs.push({ fields, msg }) });
+    const first = await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW);
+    expect(first.reason).toContain("lunarcrush 833 (sent 1800)");
+    expect(first.recounted).toBeUndefined();
+    // Five minutes on: the count is fresh, so nothing is asked again.
+    clock += 5 * 60_000;
+    expect((await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW)).reason).toContain("lunarcrush 833");
+    expect(lunar(a.calls)).toBe(1);
+    clock += RECOUNT_AFTER_MS;
+    const second = await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW);
+    expect(second.reason).toBeNull();
+    expect(second.recounted).toEqual(["lunarcrush"]);
+    expect(second.counted.lunarcrush).toBe(2_086);
+    expect(lunar(a.calls)).toBe(2);
+    expect(v.sources.lunarcrush.recounts).toBe(1);
+    // Every LunarCrush answer is logged with the time, the key's fingerprint, the value and the hours; never the key.
+    const counts = logs.filter((l) => l.msg === "lunarcrush count");
+    expect(counts.map((l) => l.fields.value)).toEqual([833, 2_086]);
+    expect(counts.map((l) => l.fields.recount)).toEqual([false, true]);
+    expect(counts[0]!.fields).toMatchObject({ key: keyFingerprint("lc-secret-key-123"), topic: "grand theft auto vi", answered: "grand theft auto vi", absent: 0 });
+    expect((counts[0]!.fields.hours as number[]).length).toBe(24);
+    expect(typeof counts[0]!.fields.at).toBe("string");
+    expect(JSON.stringify(logs)).not.toContain("lc-secret-key-123");
+  });
+
+  test("recounts a window at most once in thirty minutes, and a recount not back by the deadline leaves the refusal on the old count", async () => {
+    let clock = NOW * 1000;
+    const a = lunarcrushSeries([833]);
+    const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock });
+    await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW);
+    clock += RECOUNT_AFTER_MS + 60_000;
+    expect((await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW)).recounted).toEqual(["lunarcrush"]);
+    expect(lunar(a.calls)).toBe(2);
+    // The recount found 833 again: not asked again within thirty minutes of it, even once the new count is ten minutes old.
+    for (const step of [RECOUNT_AFTER_MS + 60_000, RECOUNT_AFTER_MS]) {
+      clock += step;
+      expect((await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW)).reason).toContain("lunarcrush 833");
+    }
+    expect(lunar(a.calls)).toBe(2);
+    clock += RECOUNT_EVERY_MS - 2 * RECOUNT_AFTER_MS;
+    await v.check(item(withLunar(1_800)), METHOD, clock + 5_000, NOW);
+    expect(lunar(a.calls)).toBe(3);
+
+    // A recount still running at the deadline: refused on the old count, never let through as unverified.
+    let clock2 = NOW * 1000;
+    const h = lunarcrushSeries([833], { hangFrom: 2 });
+    const slow = new Verifier({ fetchImpl: h.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock2, requestTimeoutMs: 60_000 });
+    await slow.check(item(withLunar(1_800)), METHOD, clock2 + 5_000, NOW);
+    clock2 += RECOUNT_AFTER_MS + 60_000;
+    const verdict = await slow.check(item(withLunar(1_800)), METHOD, clock2 + 200, NOW);
+    expect(verdict.recounted).toEqual(["lunarcrush"]);
+    expect(verdict.reason).toContain("lunarcrush 833 (sent 1800)");
+    expect(verdict.unverified.lunarcrush).toBeUndefined();
+    expect(verdict.counting).toBeFalsy();
+  });
+
+  test("an item refused only while its own counts are under way says so, so the coordinator does not ask another signer in its place", async () => {
+    const both = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi"), gdelt: kw(900, ["Grand Theft Auto VI"]) });
+    // LunarCrush still counting and GDELT refusing this host: over half unverified, but LunarCrush will be back.
+    const hanging = apis({ bluesky: 400, wikipedia: 30_000 }, { hang: ["lunarcrush"], refuse: ["gdelt"] });
+    const v = new Verifier({ fetchImpl: hanging.impl, spacingMs: quick, lunarcrushKey: "k1", requestTimeoutMs: 60_000 });
+    const verdict = await v.check(item(both), METHOD, Date.now() + 300, NOW);
+    expect(verdict.reason).toContain("lunarcrush still counting");
+    expect(verdict.counting).toBe(true);
+    // Without a LunarCrush key the same refusal will not change: no hint.
+    const keyless = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] }).impl, spacingMs: quick });
+    const settled = await keyless.check(item(both), METHOD, Date.now() + 2_000, NOW);
+    expect(settled.reason).toContain("could not count carry");
+    expect(settled.counting).toBe(false);
   });
 });
