@@ -3359,6 +3359,72 @@
       ]
     },
     {
+      "name": "set_max_oi",
+      "docs": [
+        "The admin's ceiling on each side's open interest, in USDC units (6 decimals): 1,000 to 100,000,000 USDC."
+      ],
+      "discriminator": [
+        127,
+        77,
+        67,
+        144,
+        153,
+        46,
+        237,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "max_oi_per_side",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "set_params",
       "discriminator": [
         27,
@@ -4613,6 +4679,19 @@
         12,
         79,
         19
+      ]
+    },
+    {
+      "name": "MaxOiChanged",
+      "discriminator": [
+        197,
+        213,
+        144,
+        28,
+        44,
+        180,
+        152,
+        22
       ]
     },
     {
@@ -6236,6 +6315,22 @@
           {
             "name": "market",
             "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MaxOiChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "previous",
+            "type": "u64"
+          },
+          {
+            "name": "max_oi_per_side",
+            "type": "u64"
           }
         ]
       }

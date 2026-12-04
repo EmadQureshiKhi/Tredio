@@ -60,7 +60,7 @@ Reads (annotated read-only):
 | `get_trend` | One trend: its registry slot, its trend account (surfacer, asset class, AI review hashes), the latest series per window with the session band, the perp market and the coin's curve. |
 | `get_index_history` | The registry's on-chain checkpoints (the last 96 updates, each with the oracle run that set it), plus the API's history when reachable. |
 | `get_market` | A series: opening index, expiry, supplies, backing, settlement, the order book by price level for Up and Down, best bid and ask, the fair value and the anchored band a session may trade inside now. |
-| `get_perp_market` | Open interest long and short, the skew funding rate and who pays it, the last mark and the pool. |
+| `get_perp_market` | Open interest long and short, the room left on each side under its cap (the pool's cash times 2 times the index over 100 points, at least a fifth, at most the pool's ceiling), the skew funding rate and who pays it, the last mark and the pool. |
 | `get_coin` | The coin's curve stage, spot price, reserve, coins sold, floor reserve, and its pool after graduation. |
 | `get_account` | A trading account (or the one a wallet owns): USDC, label, owner, sessions with caps and today's spend, positions, resting orders, uncollected maker proceeds, perps with equity and liquidation index, and coin holdings. Positions, perps and holdings are found with owner-filtered account reads. |
 | `verify_index` | The newest `submit_report` transaction that carries the trend, every Ed25519 signature verified here over the exact report bytes, the signers checked against the registry's signer set and threshold, and how the on-chain index relates to the signed value (`matches`, or `precedes` when newer reports moved it). |

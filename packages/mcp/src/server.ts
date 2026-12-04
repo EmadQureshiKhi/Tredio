@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Address } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { equity, liquidationIndex, pdas, rate, tredio } from "@tredio/sdk";
+import { equity, liquidationIndex, notional, oiCap, pdas, rate, tredio } from "@tredio/sdk";
 import { z } from "zod";
 import type { TredioApi } from "./api";
 import {
@@ -154,16 +154,24 @@ export function createServer(d: ServerDeps): McpServer {
 
   async function perpMarketJson(trendNumber: number, index: bigint) {
     const [m, pool] = await Promise.all([tredio.fetchMaybePerpMarket(chain.rpc, await pdas.perpMarket(trendNumber)), tredio.fetchMaybePool(chain.rpc, dep.accounts.pool as Address)]);
-    const poolJson = pool.exists ? { cashUsdc: usdc(pool.data.cash), totalMarginUsdc: usdc(pool.data.totalMargin), maxOpenInterestPerSideUsdc: usdc(pool.data.maxOiPerSide) } : null;
-    if (!m.exists) return { market: null, note: "no perp has been opened on this trend yet; the market account appears with the first fill", pool: poolJson, maxLeverage: 3, maintenanceMarginPct: 10 };
+    // Each side may hold, at a fill, the pool's cash times 2 times the index over 100 points (at least
+    // a fifth), and at most the pool's ceiling; an open past it is refunded (reason 6).
+    const cap = pool.exists ? oiCap(pool.data.cash, pool.data.maxOiPerSide, index) : null;
+    const poolJson = pool.exists
+      ? { cashUsdc: usdc(pool.data.cash), totalMarginUsdc: usdc(pool.data.totalMargin), maxOpenInterestPerSideUsdc: usdc(pool.data.maxOiPerSide), openInterestCapPerSideUsdc: usdc(cap!) }
+      : null;
+    const room = (qty: bigint) => (cap === null ? null : usdc(cap > notional(qty, index) ? cap - notional(qty, index) : 0n));
+    if (!m.exists) return { market: null, note: "no perp has been opened on this trend yet; the market account appears with the first fill", pool: poolJson, longRoomUsdc: room(0n), shortRoomUsdc: room(0n), maxLeverage: 3, maintenanceMarginPct: 10 };
     const x = m.data;
     const r = rate(x.longQty, x.shortQty);
     return {
       market: await pdas.perpMarket(trendNumber),
       longContracts: fromUnits(x.longQty, 18),
       shortContracts: fromUnits(x.shortQty, 18),
-      longNotionalUsdc: usdc((x.longQty * index) / 10n ** 18n / 1_000_000n),
-      shortNotionalUsdc: usdc((x.shortQty * index) / 10n ** 18n / 1_000_000n),
+      longNotionalUsdc: usdc(notional(x.longQty, index)),
+      shortNotionalUsdc: usdc(notional(x.shortQty, index)),
+      longRoomUsdc: room(x.longQty),
+      shortRoomUsdc: room(x.shortQty),
       fundingRatePerHourPct: (Number(r) / 1e18) * 3600 * 100,
       fundingPaidBy: r > 0n ? "longs" : r < 0n ? "shorts" : null,
       lastMark: points(x.lastMark),
@@ -291,7 +299,7 @@ export function createServer(d: ServerDeps): McpServer {
     "get_perp_market",
     {
       title: "Get a perp market",
-      description: "A trend's attention perp: open interest long and short (contracts and USDC notional), the skew funding rate and which side pays it, the last mark, the pool that takes the other side, and the rules (up to 3x, 10% maintenance, fills at the next oracle report).",
+      description: "A trend's attention perp: open interest long and short (contracts and USDC notional) and the room left on each side under its cap (the pool's cash times 2 times the index over 100 points, at least a fifth, at most the pool's ceiling), the skew funding rate and which side pays it, the last mark, the pool that takes the other side, and the rules (up to 3x, 10% maintenance, fills at the next oracle report).",
       inputSchema: { trend: trendArg },
       annotations: READ_ONLY,
     },

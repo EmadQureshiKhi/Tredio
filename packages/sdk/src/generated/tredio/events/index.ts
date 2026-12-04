@@ -26,6 +26,7 @@ export * from './itemRejected';
 export * from './lateCloseFilled';
 export * from './marketClosed';
 export * from './marketListed';
+export * from './maxOiChanged';
 export * from './orderCancelled';
 export * from './orderPlaced';
 export * from './orderSkipped';

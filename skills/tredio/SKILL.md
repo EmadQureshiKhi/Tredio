@@ -22,6 +22,7 @@ Tredio runs on Solana devnet; its USDC there comes from Tredio's faucet program 
   Orders a session key places are anchored: they may not fill more than 0.10 USDC away from the fair value the index implies, and only while the index is fresh.
 - Perps: long or short the index, 1x to 3x, 10% maintenance, skew funding, the pool as counterparty; one contract is worth 1 USDC per index point.
   Opens and closes are requests that fill at the first index a newer report sets (the keeper executes them), bounded by an acceptable index; an open no report answers within about 3 minutes is refunded, and a close waits for its report however long it takes.
+  Each side's open interest is capped at the pool's cash times 2 times the index over 100 points (at least a fifth); an open past the cap is refunded, so check the room `get_perp_market` shows first.
 - Coins: one per trend, on a bonding curve with a 1% fee, a floor that ratchets with the trend's peak attention, and at most 20% price impact per trade; at 2,000 USDC of reserve the curve graduates into a pool with locked liquidity.
 - Freshness: an index older than the registry's staleness limit (900 s on devnet) is stale; series do not open, session orders and new perps are refused, until the next report.
 

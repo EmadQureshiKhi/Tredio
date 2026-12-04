@@ -28,7 +28,28 @@ export interface PositionState {
   entryFunding: bigint;
 }
 
+/** Each side's open interest may reach the pool's cash times this, scaled by attention (perps.rs `OI_POOL_MULTIPLE`). */
+export const OI_POOL_MULTIPLE = 2n;
+/** The index at which attention scales the cap fully: the top of the 0 to 100 scale (`ATTENTION_REFERENCE_INDEX`). */
+export const ATTENTION_REFERENCE_INDEX = 100n * INDEX_UNITS;
+/** The least attention counts for, as a fraction of UWAD (`MIN_ATTENTION_FACTOR`): a fifth. */
+export const MIN_ATTENTION_FACTOR = UWAD / 5n;
+
 export const notional = (qty: bigint, index: bigint) => mulDivFloor(qty, index * ONE_USDC, UWAD * INDEX_UNITS);
+
+/**
+ * The most notional (USDC) one side of a trend's perp may hold at `index`, as `execute_perp` checks an
+ * open (perps.rs `oi_cap`): the pool's cash times 2 times the index over 100 points, at least a fifth
+ * and at most the whole, and never above the pool's `maxOiPerSide`. An open fills only if its side's
+ * notional after it, at the fill index, is at most this; otherwise it is refunded (reason 6).
+ */
+export function oiCap(poolCash: bigint, maxOiPerSide: bigint, index: bigint): bigint {
+  const capped = index < ATTENTION_REFERENCE_INDEX ? index : ATTENTION_REFERENCE_INDEX;
+  let factor = mulDivFloor(capped, UWAD, ATTENTION_REFERENCE_INDEX);
+  if (factor < MIN_ATTENTION_FACTOR) factor = MIN_ATTENTION_FACTOR;
+  const cap = mulDivFloor(poolCash * OI_POOL_MULTIPLE, factor, UWAD);
+  return cap < maxOiPerSide ? cap : maxOiPerSide;
+}
 
 export function rate(longQty: bigint, shortQty: bigint): bigint {
   const total = longQty + shortQty;

@@ -45,6 +45,7 @@ export * from './sellCoin';
 export * from './setAdmin';
 export * from './setConfig';
 export * from './setLabel';
+export * from './setMaxOi';
 export * from './setParams';
 export * from './setSigners';
 export * from './settleRetired';

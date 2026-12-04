@@ -3,7 +3,7 @@
 use solana_address::Address;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use tredio::instructions::{PerpPosition, PerpRequest, Pool, OPEN_POSITION, PENDING_OPEN};
+use tredio::instructions::{PerpPosition, PerpRefunded, PerpRequest, Pool, OPEN_POSITION, PENDING_OPEN};
 use tredio::state::TradingAccount;
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -281,13 +281,74 @@ fn liquidation_pays_the_keeper_not_the_owner() {
     assert_eq!(p.usdc(&a), 900 * USDC, "the owner gets nothing back");
 }
 
+/// Each side's open interest is capped at the pool's cash, times two, times the index over 100
+/// points (never below a fifth), and at the pool's ceiling: with 1,000 USDC in the pool, 1,000 USDC
+/// a side at 50 points, where the cap of five times the pool allowed 5,000.
 #[test]
-fn open_interest_is_capped_by_pool_and_attention() {
+fn open_interest_per_side_scales_with_attention() {
     let mut p = setup(1_000 * USDC);
     let (_w, s, a) = trader(&mut p.o, 5_000 * USDC, 5_000 * USDC);
-    // Pool 1,000 at 50 points: the cap is 5,000 USDC a side; 2,000 at 3x is about 5,982.
-    let (_, pos) = p.request_open(a, &s, true, 2_000 * USDC, 30_000, 60 * P);
+    let open = |p: &mut Perps, is_long: bool, margin: u64| {
+        let (sent, pos) = p.request_open(a, &s, is_long, margin, 30_000, if is_long { u64::MAX } else { 0 });
+        sent.ok();
+        p.report(p.o.slot(0).index, 30);
+        let sent = p.execute(a, pos);
+        sent.ok();
+        (sent.events::<PerpRefunded>(), pos)
+    };
+    // 400 at 3x is about 1,196 USDC: past the 1,000 a side at 50 points, so it is refunded.
+    let (refunds, _) = open(&mut p, true, 400 * USDC);
+    assert_eq!(refunds.iter().map(|r| (r.reason, r.margin)).collect::<Vec<_>>(), vec![(6, 400 * USDC)], "refunded at the attention-scaled cap");
+    assert_eq!(p.usdc(&a), 5_000 * USDC);
+    // 300 at 3x (about 897) fits; then 50 more at 3x (about 150) takes the long side past it.
+    let (refunds, long) = open(&mut p, true, 300 * USDC);
+    assert!(refunds.is_empty());
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&long).state, OPEN_POSITION);
+    let (refunds, _) = open(&mut p, true, 50 * USDC);
+    assert_eq!(refunds.iter().map(|r| r.reason).collect::<Vec<_>>(), vec![6]);
+    // The short side has a cap of its own.
+    let (refunds, short) = open(&mut p, false, 300 * USDC);
+    assert!(refunds.is_empty());
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&short).state, OPEN_POSITION);
+    // At 100 points the long side may hold twice the pool: the same 50 at 3x now fills.
+    p.report(75 * P, 30);
+    p.report(100 * P, 30);
+    let (refunds, more) = open(&mut p, true, 50 * USDC);
+    assert!(refunds.is_empty());
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&more).state, OPEN_POSITION);
+}
+
+/// The admin changes the pool's ceiling on each side's open interest within the bounds `init_pool`
+/// keeps (1,000 to 100,000,000 USDC); nobody else can, and the new ceiling applies to the next opens.
+#[test]
+fn only_the_admin_sets_the_open_interest_ceiling() {
+    use tredio::instructions::MaxOiChanged;
+    let mut p = setup(10_000 * USDC);
+    let (_w, s, a) = trader(&mut p.o, 5_000 * USDC, 5_000 * USDC);
+    let set = |p: &mut Perps, by: &Keypair, max_oi_per_side: u64| {
+        p.o.s.w.send_by(by, &[by], vec![ix(tredio_id(), tredio::instruction::SetMaxOi { max_oi_per_side }, vec![r(p.o.s.config), w(p.pool), rs(by.pubkey())])])
+    };
+    let stranger = p.o.s.w.funded();
+    set(&mut p, &stranger, 5_000 * USDC).fails_with("NotAdmin");
+    let admin = p.o.s.w.payer.insecure_clone();
+    set(&mut p, &admin, 999 * USDC).fails_with("BadParams");
+    set(&mut p, &admin, 100_000_000 * USDC + 1).fails_with("BadParams");
+    assert_eq!(p.pool().max_oi_per_side, 1_000_000 * USDC, "unchanged by the refusals");
+
+    let sent = set(&mut p, &admin, 1_000 * USDC);
+    sent.ok();
+    let e = sent.events::<MaxOiChanged>();
+    assert_eq!((e[0].previous, e[0].max_oi_per_side), (1_000_000 * USDC, 1_000 * USDC));
+    assert_eq!(p.pool().max_oi_per_side, 1_000 * USDC);
+    // With 10,000 in the pool, attention allows 10,000 a side at 50 points; the ceiling allows 1,000.
+    let (_, pos) = p.request_open(a, &s, true, 400 * USDC, 30_000, u64::MAX);
+    p.report(50 * P, 30);
+    let refunds = p.execute(a, pos).events::<PerpRefunded>();
+    assert_eq!(refunds.iter().map(|r| r.reason).collect::<Vec<_>>(), vec![6]);
+
+    set(&mut p, &admin, 100_000_000 * USDC).ok();
+    let (_, pos) = p.request_open(a, &s, true, 400 * USDC, 30_000, u64::MAX);
     p.report(50 * P, 30);
     p.execute(a, pos).ok();
-    assert_eq!(p.usdc(&a), 5_000 * USDC, "refunded at the cap");
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
 }

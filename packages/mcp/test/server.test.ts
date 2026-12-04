@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type Address, createNoopSigner, generateKeyPairSigner } from "@solana/kit";
+import { pdas, tredio } from "@tredio/sdk";
 
 import type { Chain } from "../src/chain";
 import { NO_POLICY, parsePolicy, type Policy, SpendGuard, SpendLedger } from "../src/policy";
@@ -114,5 +115,43 @@ describe("dry runs and confirmation", () => {
     expect(today.trades[0]!.status).toBe("sent");
     expect(today.trades[0]!.signature).toBe("5sig");
     expect(String(r.explorer)).toContain("cluster=devnet");
+  });
+});
+
+describe("get_perp_market", () => {
+  test("names each side's cap at the index and the room left under it", async () => {
+    const pool = "DAsr2PkjLToNujAF4V2NfY4Kt3bvNEN68XW7nF7rf6Jp" as Address;
+    const market = await pdas.perpMarket(1);
+    // Pool 1,000 USDC at 50 points: each side may hold 1,000; longs hold 5.98 contracts (299.10 USDC).
+    const accounts = new Map<string, Uint8Array>([
+      [pool, Uint8Array.from(tredio.getPoolEncoder().encode({ cash: 1_000_000_000n, totalMargin: 99_700_897n, maxOiPerSide: 250_000_000_000n, bump: 255 }))],
+      [
+        market,
+        Uint8Array.from(
+          tredio.getPerpMarketEncoder().encode({ trendNumber: 1, longQty: 5_982_053_820_000_000_000n, shortQty: 0n, cumLong: 0n, cumShort: 0n, lastTime: BigInt(NOW), lastMark: 50_000_000n, bump: 255 }),
+        ),
+      ],
+    ]);
+    const info = (a: string) => {
+      const data = accounts.get(a);
+      return data ? { data: [Buffer.from(data).toString("base64"), "base64"], executable: false, lamports: 1_000_000n, owner: "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN", space: BigInt(data.length) } : null;
+    };
+    const chain = {
+      now: () => NOW,
+      deployment: { cluster: "devnet", programs: { tredio: "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" }, accounts: { registry: ACCOUNT, config: ACCOUNT, pool, vault: ACCOUNT, usdcMint: ACCOUNT } },
+      trend: async () => ({ identifier: "topic:test", number: 1, status: "active", slotData: { index: 50_000_000n, updatedAt: BigInt(NOW - 30) } }),
+      registry: async () => ({ params: { stalenessLimit: 600n } }),
+      rpc: { getAccountInfo: (a: string) => ({ send: async () => ({ value: info(a) }) }) },
+    } as unknown as Chain;
+    const server = createServer({ chain, api: null });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = (await client.callTool({ name: "get_perp_market", arguments: { trend: "topic:test" } })).structuredContent as Record<string, unknown>;
+    expect(r.longNotionalUsdc).toBe("299.102691");
+    expect(r.shortNotionalUsdc).toBe("0");
+    expect(r.longRoomUsdc).toBe("700.897309");
+    expect(r.shortRoomUsdc).toBe("1000");
+    expect(r.pool).toMatchObject({ cashUsdc: "1000", maxOpenInterestPerSideUsdc: "250000", openInterestCapPerSideUsdc: "1000" });
   });
 });
