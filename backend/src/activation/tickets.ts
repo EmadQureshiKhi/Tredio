@@ -93,9 +93,15 @@ export async function accountOf(owner: Owner): Promise<{ seed: Uint8Array; accou
   return { seed: sha256(key), account: await pdas.passkeyAccount(key) };
 }
 
+/** Expired tickets read on chain at most this often, and this many at a time, when everyone's cap is reached. */
+const SETTLE_EVERY_MS = 60_000;
+const SETTLE_BATCH = 200;
+const SETTLE_CONCURRENCY = 8;
+
 export class ActivationTickets {
   private readonly seed: Uint8Array;
   private queue: Promise<unknown> = Promise.resolve();
+  private settledAt = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly sql: Sql,
@@ -124,7 +130,7 @@ export class ActivationTickets {
   async challenge(owner: Owner, ip: string): Promise<PuzzleChallenge> {
     if (!this.puzzle?.enabled) throw new TicketError("the sign-up puzzle is off", 404);
     const { account } = await accountOf(owner);
-    const n = await this.load(ip);
+    const n = await this.loadSettled(ip);
     this.checkCaps(n);
     return this.puzzle.issue(account, this.bitsFor(n));
   }
@@ -145,9 +151,9 @@ export class ActivationTickets {
     const proved = this.checkSolution(account, solution);
     if (await this.chain.exists(account).catch(unavailable)) throw new TicketError("This account already exists. Sign in instead.", 409);
     const expiresAt = Math.floor(this.now() / 1000) + ACTIVATION_TICKET_TTL_SEC;
-    const renewed = await this.sql`UPDATE activation_tickets SET expires_at = ${expiresAt} WHERE account = ${account} RETURNING account`;
+    const renewed = await this.sql`UPDATE activation_tickets SET expires_at = ${expiresAt}, opened = NULL WHERE account = ${account} RETURNING account`;
     if (renewed.length === 0) {
-      const n = await this.load(ip);
+      const n = await this.loadSettled(ip);
       this.checkCaps(n);
       // The network may have opened more accounts since the challenge was sized (or the caller
       // moved networks): then the work asked for now is more, and a fresh challenge comes back.
@@ -173,8 +179,37 @@ export class ActivationTickets {
   }
 
   /**
+   * The load, after reading on chain which expired tickets opened their accounts when everyone's cap
+   * looks reached (at most once a minute): a ticket that expired unused stops counting toward
+   * everyone's caps, so tickets requested and left unused cannot shut sign-ups for everyone.
+   */
+  private async loadSettled(ip: string) {
+    const n = await this.load(ip);
+    const l = this.limits;
+    if ((n.hour < l.perHour && n.day < l.perDay) || this.now() - this.settledAt < SETTLE_EVERY_MS) return n;
+    this.settledAt = this.now();
+    const nowSec = Math.floor(this.now() / 1000);
+    const open = await this.sql<{ account: string }[]>`
+      SELECT account FROM activation_tickets
+       WHERE opened IS NULL AND expires_at < ${nowSec} AND issued_at > now() - interval '24 hours'
+       ORDER BY issued_at LIMIT ${SETTLE_BATCH}`;
+    const found: Array<{ account: string; opened: boolean }> = [];
+    for (let i = 0; i < open.length; i += SETTLE_CONCURRENCY) {
+      const part = open.slice(i, i + SETTLE_CONCURRENCY);
+      const answers = await Promise.all(part.map((t) => this.chain.exists(t.account).then((opened) => ({ account: t.account, opened })).catch(() => null)));
+      for (const a of answers) if (a) found.push(a);
+    }
+    for (const value of [true, false]) {
+      const accounts = found.filter((f) => f.opened === value).map((f) => f.account);
+      if (accounts.length) await this.sql`UPDATE activation_tickets SET opened = ${value} WHERE account = ANY(${this.sql.array(accounts)}) AND expires_at < ${nowSec}`;
+    }
+    return found.length ? this.load(ip) : n;
+  }
+
+  /**
    * Tickets issued in the last hour and day: from `ip`, from its wider block (an IPv6 /64's /48,
-   * which one subscriber or one server host often holds whole), and from everyone.
+   * which one subscriber or one server host often holds whole), and from everyone. Everyone's counts
+   * leave out tickets known never to have opened their accounts; each network's count them all.
    */
   private async load(ip: string) {
     const block = blockOf(ip);
@@ -183,8 +218,8 @@ export class ActivationTickets {
              count(*) FILTER (WHERE ip = ${ip})::int AS "ipDay",
              count(*) FILTER (WHERE ${block}::text IS NOT NULL AND starts_with(ip, ${block}) AND issued_at > now() - interval '1 hour')::int AS "blockHour",
              count(*) FILTER (WHERE ${block}::text IS NOT NULL AND starts_with(ip, ${block}))::int AS "blockDay",
-             count(*) FILTER (WHERE issued_at > now() - interval '1 hour')::int AS "hour",
-             count(*)::int AS "day"
+             count(*) FILTER (WHERE issued_at > now() - interval '1 hour' AND opened IS NOT FALSE)::int AS "hour",
+             count(*) FILTER (WHERE opened IS NOT FALSE)::int AS "day"
       FROM activation_tickets WHERE issued_at > now() - interval '24 hours'`;
     return n!;
   }

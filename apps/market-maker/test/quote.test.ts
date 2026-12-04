@@ -120,6 +120,10 @@ describe("pickSeries", () => {
     );
     expect(picked.map((s) => s.id)).toEqual([3n, 2n, 1n]);
   });
+  test("leaves out a trend whose last report was clamped: the next reports' direction is public until it catches up", () => {
+    const picked = pickSeries([{ ...base, id: 1n, catchingUp: true }, { ...base, id: 2n, catchingUp: false }, { ...base, id: 3n }], { maxSeries: 10, stopBeforeExpirySec: 60, stalenessLimit: 900 });
+    expect(picked.map((s) => s.id)).toEqual([2n, 3n]);
+  });
   test("caps the number of series", () => {
     const many = Array.from({ length: 5 }, (_, i) => ({ ...base, id: BigInt(i), tau: 1000 + i }));
     expect(pickSeries(many, { maxSeries: 2, stopBeforeExpirySec: 60, stalenessLimit: 900 }).map((s) => s.id)).toEqual([0n, 1n]);

@@ -302,7 +302,10 @@ console.log(`  ${"#".padEnd(2)} ${"Check".padEnd(w)}  Result  Seconds  ${"Networ
 for (const [i, r] of results.entries()) {
   console.log(`  ${String(i + 1).padEnd(2)} ${r.step.name.padEnd(w)}  ${(r.ok ? "pass" : "FAIL").padEnd(6)}  ${r.seconds.toFixed(1).padStart(7)}  ${(r.step.network ? "yes" : "no").padEnd(9)}  ${r.detail}`);
 }
-console.log(`  ${"".padEnd(2)} ${"Working tree".padEnd(w)}  ${(treeOk ? "clean" : "FAIL").padEnd(6)}  ${"".padStart(7)}  ${"no".padEnd(9)}  ${statusBefore ? (treeOk ? "git status and compiler caches as before" : `${changed.length} change(s)`) : "not a git checkout"}`);
+// Outside a git checkout only the compiler caches can be compared, so the tree is not called clean.
+const treeWord = !treeOk ? "FAIL" : statusBefore ? "clean" : "n/a";
+const treeDetail = !treeOk ? `${changed.length} change(s)` : statusBefore ? "git status and compiler caches as before" : "not a git checkout: only the compiler caches were compared, and they are as before";
+console.log(`  ${"".padEnd(2)} ${"Working tree".padEnd(w)}  ${treeWord.padEnd(6)}  ${"".padStart(7)}  ${"no".padEnd(9)}  ${treeDetail}`);
 if (!treeOk) {
   console.log("\nThe run changed the working tree (+ appeared, - went away, ~ changed):");
   for (const c of changed) console.log(`    ${c}`);
@@ -311,7 +314,7 @@ const failed = results.filter((r) => !r.ok);
 console.log(`\nFull logs: ${LOGS}`);
 console.log(
   failed.length === 0 && treeOk
-    ? `judge: all ${results.length} checks passed in ${total.toFixed(1)} s, and the working tree is as it was`
+    ? `judge: all ${results.length} checks passed in ${total.toFixed(1)} s, ${statusBefore ? "and the working tree is as it was" : "outside a git checkout (only the compiler caches were compared, and they are as before)"}`
     : `judge: ${failed.length ? `${failed.length} of ${results.length} checks failed (${failed.map((r) => r.step.name).join(", ")})` : `all ${results.length} checks passed`}${treeOk ? "" : ", and the working tree changed"} in ${total.toFixed(1)} s`,
 );
 process.exit(failed.length === 0 && treeOk ? 0 : 1);

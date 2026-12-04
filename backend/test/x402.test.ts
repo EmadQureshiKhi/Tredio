@@ -138,7 +138,7 @@ describe("paid routes", () => {
   });
 
   test("a paid request gets every checkpoint and reading, is settled once and recorded", async () => {
-    await sql`INSERT INTO measurements (identifier, source, metric, value, window_sec, observed_at) VALUES ('topic:world-cup', 'gdelt', 'articles', 12, 86400, to_timestamp(${NOW - 300}))`;
+    await sql`INSERT INTO measurements (identifier, source, metric, value, window_sec, observed_at, created_at) VALUES ('topic:world-cup', 'gdelt', 'articles', 12, 86400, to_timestamp(${NOW - 300}), to_timestamp(${NOW - 290}))`;
     const res = await pay("/x402/trends/topic:world-cup/history");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { trend: Record<string, unknown>; index: unknown[]; readings: unknown[] };
@@ -150,6 +150,17 @@ describe("paid routes", () => {
     expect(facilitator.settled).toBe(1);
     const rows = await sql<{ resource: string; amount: string; payer: string; signature: string; network: string; pay_to: string }[]>`SELECT resource, amount::text, payer, signature, network, pay_to FROM x402_payments`;
     expect([...rows]).toEqual([{ resource: "history", amount: "10000", payer: PAYER, signature: receipt.transaction, network: NETWORK, pay_to: deployment.roles.treasury }]);
+  });
+
+  test("a paid request gets no reading taken after the trend's last report: that is an input of the next report", async () => {
+    // Taken before the last report (NOW - 60): already behind the index on chain.
+    await sql`INSERT INTO measurements (identifier, source, metric, value, window_sec, observed_at, created_at) VALUES ('topic:world-cup', 'lunarcrush', 'creators', 136, 86400, to_timestamp(${NOW - 3_600}), to_timestamp(${NOW - 600}))`;
+    // Taken 30 s after it: the free routes hold it back until a report that can use it lands, and so must the paid one.
+    await sql`INSERT INTO measurements (identifier, source, metric, value, window_sec, observed_at, created_at) VALUES ('topic:world-cup', 'lunarcrush', 'creators', 9000, 86400, to_timestamp(${NOW - 90}), to_timestamp(${NOW - 30}))`;
+    const res = await pay(`/x402/trends/topic:world-cup/history?to=${NOW}`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { readings: Array<{ source: string; value: number }> };
+    expect(body.readings.map((r) => `${r.source} ${r.value}`)).toEqual(["lunarcrush 136"]);
   });
 
   test("a payment the facilitator refuses is a 402 and nothing is served or recorded", async () => {

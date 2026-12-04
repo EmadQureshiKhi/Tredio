@@ -135,6 +135,8 @@ export class Engine {
         opening: Number(s.data.openingIndex) / 1e6,
         reportAge: same ? now - Number(slot.updatedAt) : Number.POSITIVE_INFINITY,
         active: same && slot.status === STATUS_ACTIVE,
+        // A clamped report leaves the raw value ahead of the index until the next reports catch up.
+        catchingUp: same && slot.raw !== slot.index,
         index: same ? Number(slot.index) : 0,
       };
     });

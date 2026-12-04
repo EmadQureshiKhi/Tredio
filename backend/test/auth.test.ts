@@ -155,6 +155,27 @@ describe("database-backed", () => {
     await tickets.issue({ wallet: key(61).address }, "2001:0db8:0002:0000::/64");
   });
 
+  test("everyone's caps stop counting a ticket that expired without opening its account; each network's caps still count it", async () => {
+    let clock = NOW * 1000;
+    const opened = new Set<string>();
+    let reads = 0;
+    const chain = { exists: async (a: string) => (reads++, opened.has(a)) };
+    const tickets = new ActivationTickets(sql, chain, ticketSecret, { perIpPerHour: 1, perIpPerDay: 10, perHour: 3, perDay: 150 }, () => clock);
+    const [a, b, c] = [await tickets.issue({ wallet: key(70).address }, "198.51.100.1"), await tickets.issue({ wallet: key(71).address }, "198.51.100.2"), await tickets.issue({ wallet: key(72).address }, "198.51.100.3")];
+    // Three tickets that may still open their accounts fill everyone's hour.
+    await expect(tickets.issue({ wallet: key(73).address }, "198.51.100.4")).rejects.toThrow(/opening a lot of accounts/);
+    // Only the third ticket's account opens; then all three expire.
+    opened.add(c.account);
+    clock = (NOW + 601) * 1000;
+    reads = 0;
+    await tickets.issue({ wallet: key(73).address }, "198.51.100.4");
+    expect(reads).toBe(1 + 3); // the new account's check, then the three expired tickets read once
+    const rows = await sql<{ account: string; opened: boolean | null }[]>`SELECT account, opened FROM activation_tickets WHERE account = ANY(${sql.array([a.account, b.account, c.account])}) ORDER BY account`;
+    expect(Object.fromEntries(rows.map((r) => [r.account, r.opened]))).toEqual({ [a.account]: false, [b.account]: false, [c.account]: true });
+    // The first network's unused ticket still counts toward its own cap.
+    await expect(tickets.issue({ wallet: key(74).address }, "198.51.100.1")).rejects.toThrow(/Too many new accounts/);
+  });
+
   test("with the sign-up puzzle, a new ticket needs a solved challenge for its account, sized for the caller's network", async () => {
     const puzzle = (mode: "required" | "optional") => (seed: Uint8Array) => new SignupPuzzle(seed, { mode, bits: 4, count: 4, maxExtraBits: 3 }, () => NOW * 1000);
     const tickets = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, { ...limits, perIpPerHour: 5 }, () => NOW * 1000, puzzle("required"));

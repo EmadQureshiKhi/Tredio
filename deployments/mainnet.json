@@ -30,7 +30,7 @@
   "params": {
     "registry": {
       "stalenessLimit": 900,
-      "maxMoveBps": 5000,
+      "maxMoveBps": 2000,
       "attentionFloor": 5000000,
       "coolingWindow": 3600,
       "retireWindow": 7200,

@@ -65,7 +65,7 @@ export function x402Routes(d: X402Deps): Hono {
   const asset = d.cfg.deployment.accounts.usdcMint;
   const facilitator = d.facilitator !== undefined ? d.facilitator : d.cfg.X402_FACILITATOR_URL ? new HTTPFacilitatorClient({ url: d.cfg.X402_FACILITATOR_URL }) : null;
   const offers = {
-    history: { method: "GET", path: "/v1/x402/trends/*/history", description: "Full attention index history of a trend with every per-source reading behind it", amount: d.cfg.X402_PRICE },
+    history: { method: "GET", path: "/v1/x402/trends/*/history", description: "Full attention index history of a trend with every per-source reading behind it, up to its last report", amount: d.cfg.X402_PRICE },
     backtest: { method: "POST", path: "/v1/x402/backtests", description: "Backtest of an Autopilot rule on a trend's real attention index history", amount: d.cfg.X402_BACKTEST_PRICE },
   } as const;
   const ip = byIp(d.cfg.TRUSTED_PROXY_HOPS);
@@ -153,9 +153,12 @@ export function x402Routes(d: X402Deps): Hono {
     const base = baseOf(id);
     const [index, rows] = await Promise.all([
       d.history.points(trend.id, from, to),
+      // Like the free routes (store.latestAsOf), only readings taken by the trend's last report: a later
+      // one is an input of the next report, and serving it would let a payer foresee that report.
       d.sql<{ source: string; metric: string; value: number; window_sec: number; observed_at: Date }[]>`
         SELECT source, metric, value, window_sec, observed_at FROM measurements
          WHERE identifier = ${base} AND observed_at >= to_timestamp(${from}) AND observed_at <= to_timestamp(${to})
+           AND created_at <= to_timestamp(${trend.updatedAt})
          ORDER BY observed_at, source LIMIT ${MAX_READINGS + 1}`,
     ]);
     return c.json({

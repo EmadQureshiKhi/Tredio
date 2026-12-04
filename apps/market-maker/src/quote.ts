@@ -147,6 +147,12 @@ export interface Candidate {
   /** Seconds since the trend's last report, and whether the trend is Active. */
   reportAge: number;
   active: boolean;
+  /**
+   * Whether the last report was clamped (the registry's raw value differs from its index): the next
+   * reports move toward the raw value, so their direction is public and quotes around the index would
+   * be picked off.
+   */
+  catchingUp?: boolean;
 }
 
 export interface PickRules {
@@ -157,13 +163,13 @@ export interface PickRules {
 
 /**
  * The series worth quoting: trading for longer than `stopBeforeExpirySec`, on an Active trend whose
- * index is fresh, and not opened at the index cap (its Up is worth nothing and its Down a full
- * USDC, so quoting either around the model would give money away). Shorter windows first, then
- * the soonest to expire.
+ * index is fresh and not catching up a clamped move, and not opened at the index cap (its Up is worth
+ * nothing and its Down a full USDC, so quoting either around the model would give money away).
+ * Shorter windows first, then the soonest to expire.
  */
 export function pickSeries<T extends Candidate>(series: readonly T[], r: PickRules): T[] {
   return series
-    .filter((s) => s.active && s.tau > r.stopBeforeExpirySec && s.reportAge <= r.stalenessLimit && s.opening < INDEX_CAP_POINTS)
+    .filter((s) => s.active && !s.catchingUp && s.tau > r.stopBeforeExpirySec && s.reportAge <= r.stalenessLimit && s.opening < INDEX_CAP_POINTS)
     .sort((a, b) => a.window - b.window || a.tau - b.tau)
     .slice(0, r.maxSeries);
 }
