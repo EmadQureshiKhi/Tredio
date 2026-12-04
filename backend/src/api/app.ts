@@ -520,7 +520,7 @@ export function createApp(d: AppDeps): Hono {
     if (!isAccount(account)) return c.json({ error: "bad account" }, 400);
     return fromIndexer(c, async (ix) => standingView(account, await ix.standing(account)));
   });
-  // For the sponsor: the withdrawal token accounts it opened on its rent, each once ever (sponsored-token-accounts.ts).
+  // For the sponsor: the withdrawal token accounts it opened on its rent, each once for each trading account (sponsored-token-accounts.ts).
   // Only the deployment's sponsor key may claim; not a signed-in route.
   app.route(
     "/",

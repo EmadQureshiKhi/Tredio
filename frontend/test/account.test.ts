@@ -59,7 +59,7 @@ describe("owner requests", () => {
   });
 
   test("the sponsor's refusal to open a token account again tells a passkey owner what to do", () => {
-    const again = new SponsorError("the sponsor already opened this USDC token account once, so opening it again is not sponsored", 400);
+    const again = new SponsorError("the sponsor already opened this USDC token account once for this account, so opening it again is not sponsored", 400);
     expect(again.notSponsored).toBe(true);
     expect(describeError(again)).toContain("already opened that wallet's USDC account once");
   });

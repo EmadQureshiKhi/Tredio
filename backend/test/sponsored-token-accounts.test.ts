@@ -34,13 +34,14 @@ describe("database-backed", () => {
   const client = (signer = sponsor, now = NOW) => new ApiTokenAccounts("http://api.test", "devnet", signer, ((url: string, init?: RequestInit) => routes().request(url, init)) as typeof fetch, () => now * 1000);
   const claim = (tokenAccount: Address = TOKEN) => ({ tokenAccount, owner: OWNER, account: ACCOUNT });
 
-  test("a token account is claimed once, ever: the first claim is the only one, across restarts", async () => {
+  test("an account claims a token account once, ever, across restarts; another account's claim is its own", async () => {
     expect(await client().claim(claim())).toBe(true);
     expect(await client().claim(claim())).toBe(false);
-    // Another account withdrawing to the same token account gets no second opening either.
+    // Another account's opening of the same token account is not used up by this one (nor could it use up this one's).
+    expect(await client().claim({ ...claim(), account: OTHER })).toBe(true);
     expect(await client().claim({ ...claim(), account: OTHER })).toBe(false);
     expect(await client().claim(claim(OTHER))).toBe(true);
-    expect((await sql`SELECT token_account, owner, account FROM sponsored_token_accounts ORDER BY claimed_at, token_account`).map((r) => r.token_account).sort()).toEqual([TOKEN, OTHER].sort());
+    expect((await sql`SELECT account, token_account FROM sponsored_token_accounts`).map((r) => `${r.account === ACCOUNT ? "A" : "O"}:${r.token_account === TOKEN ? "T" : "O"}`).sort()).toEqual(["A:O", "A:T", "O:T"]);
   });
 
   test("claims racing for one token account: exactly one is first", async () => {

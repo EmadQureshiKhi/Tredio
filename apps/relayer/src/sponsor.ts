@@ -177,7 +177,7 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
 /** Why an opening is refused (the app reads a refusal ending "is not sponsored" as one its wallet may pay for itself). */
 const NO_LEDGER = "opening a token account on the sponsor's rent without its ledger";
-export const ALREADY_OPENED = "the sponsor already opened this USDC token account once, so opening it again";
+export const ALREADY_OPENED = "the sponsor already opened this USDC token account once for this account, so opening it again";
 
 /** Lamports a signature costs (the transaction's own and every precompile's). */
 export const LAMPORTS_PER_SIGNATURE = 5_000;
@@ -486,7 +486,8 @@ export class Sponsor {
       hold.resize(lamports);
       // A token account it opens is claimed now, once the simulation showed the transaction works (a
       // failing or forged one claims nothing), and before it goes out: a claim that exists already means
-      // the sponsor opened that account once, and its owner may have closed it since to keep the rent.
+      // the sponsor opened that token account once for this trading account, and its owner may have
+      // closed it since to keep the rent.
       for (const t of c.tokenAccounts) {
         let first: boolean;
         try {

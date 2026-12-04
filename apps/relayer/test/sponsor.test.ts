@@ -493,7 +493,7 @@ describe("budgets and failures", () => {
   });
 });
 
-describe("a withdrawal's token account is opened on the sponsor's rent once, ever", () => {
+describe("a withdrawal's token account is opened on the sponsor's rent once for each account, ever", () => {
   // A chain whose simulations pass (or fail when asked) and whose sends are counted.
   const chain = (o: { simErr?: unknown } = {}) => {
     const sent: string[] = [];

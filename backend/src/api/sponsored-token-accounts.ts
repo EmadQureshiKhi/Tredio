@@ -7,14 +7,16 @@ import type { SignatureLedger } from "./used-signatures";
 /**
  * Token accounts the sponsor opened on its rent (apps/relayer/src/token-accounts.ts). A withdrawal's
  * destination token account may be opened by the sponsor beside it, and its owner can close it and
- * keep the rent; so the sponsor opens a given token account at most once, ever, and keeps that record
- * here, in Postgres, where a restart of the sponsor does not lose it.
+ * keep the rent; so the sponsor opens a given token account at most once for each trading account,
+ * ever, and keeps that record here, in Postgres, where a restart of the sponsor does not lose it. The
+ * record is per account so nobody can use up another account's opening: a claim is made once the
+ * simulation passes, and a transaction that then fails on chain has spent its own account's claim only.
  *
  *   POST /v1/sponsor/token-accounts  { tokenAccount, owner, account, at, nonce, signature }  ->  { first }
  *
  * Only the deployment's sponsor key may claim (its signature over `tokenAccountClaimMessage`, made
- * within the last minute and accepted once); `first` is true only the first time a token account is
- * claimed. Nothing else changes a row, and nothing removes one.
+ * within the last minute and accepted once); `first` is true only the first time an account claims a
+ * token account. Nothing else changes a row, and nothing removes one.
  */
 
 /** How long a claim's signature stays valid (seconds either side of the API's clock). */
@@ -32,9 +34,9 @@ export const tokenAccountClaimMessage = (c: { cluster: string; tokenAccount: str
 export class SponsoredTokenAccounts {
   constructor(private readonly sql: Sql) {}
 
-  /** Records the token account: true the first time, false when the sponsor already opened it once. One insert wins a race. */
+  /** Records the account's opening of the token account: true the first time, false when the sponsor already opened it once for that account. One insert wins a race. */
   async claim(c: { tokenAccount: string; owner: string; account: string }): Promise<boolean> {
-    const rows = await this.sql`INSERT INTO sponsored_token_accounts (token_account, owner, account) VALUES (${c.tokenAccount}, ${c.owner}, ${c.account}) ON CONFLICT (token_account) DO NOTHING RETURNING token_account`;
+    const rows = await this.sql`INSERT INTO sponsored_token_accounts (account, token_account, owner) VALUES (${c.account}, ${c.tokenAccount}, ${c.owner}) ON CONFLICT (account, token_account) DO NOTHING RETURNING token_account`;
     return rows.length > 0;
   }
 }

@@ -1,12 +1,13 @@
 // Token accounts opened on the sponsor's rent. A withdrawal's destination token account may be opened
 // by the sponsor in the same transaction, and its owner can close it and keep that rent; withdrawing to
 // it again would then have the sponsor pay again, over and over. So the sponsor opens a given token
-// account at most once, ever: before it sends a transaction that opens one, it claims that account in
-// the API's database (one row per token account, `sponsored_token_accounts`), so the claim outlives a
-// restart and holds across every process of the sponsor. A token account already claimed is refused,
-// and the app's wallet-pays fallback takes over (a wallet owner pays the rent itself); the app leaves
-// the opening out when the destination already exists, so withdrawing again to a token account that
-// is still there needs no claim at all.
+// account at most once for each trading account, ever: before it sends a transaction that opens one, it
+// claims that pair in the API's database (`sponsored_token_accounts`), so the claim outlives a restart
+// and holds across every process of the sponsor. Keyed by the account, so nobody can use up another
+// account's opening (a claim is made once the simulation passes, and a transaction can still fail on
+// chain after that). A pair already claimed is refused, and the app's wallet-pays fallback takes over
+// (a wallet owner pays the rent itself); the app leaves the opening out when the destination already
+// exists, so withdrawing again to a token account that is still there needs no claim at all.
 import { type Address, getBase64Decoder, type KeyPairSigner, signBytes } from "@solana/kit";
 
 /** One token account a sponsored transaction opens: the address, the wallet that owns it, and the Tredio account whose withdrawal names it. */
@@ -17,7 +18,7 @@ export interface TokenAccountClaim {
 }
 
 export interface TokenAccountLedger {
-  /** Claims `c.tokenAccount` for the sponsor's rent: true the first time ever, false once it was claimed. Throws when it cannot tell. */
+  /** Claims `c.tokenAccount` for `c.account`'s withdrawals on the sponsor's rent: true the first time ever, false once that pair was claimed. Throws when it cannot tell. */
   claim(c: TokenAccountClaim): Promise<boolean>;
 }
 
@@ -62,8 +63,9 @@ export class ApiTokenAccounts implements TokenAccountLedger {
 export class MemoryTokenAccounts implements TokenAccountLedger {
   readonly claimed = new Map<string, TokenAccountClaim>();
   async claim(c: TokenAccountClaim): Promise<boolean> {
-    if (this.claimed.has(c.tokenAccount)) return false;
-    this.claimed.set(c.tokenAccount, c);
+    const key = `${c.account}:${c.tokenAccount}`;
+    if (this.claimed.has(key)) return false;
+    this.claimed.set(key, c);
     return true;
   }
 }

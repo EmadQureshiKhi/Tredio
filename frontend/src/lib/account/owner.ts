@@ -65,7 +65,7 @@ async function exists(address: Address): Promise<boolean> {
 
 /**
  * The destination's USDC token account, opened by `payer` only when it is missing. The sponsor opens a
- * given token account on its rent once ever (apps/relayer/src/token-accounts.ts), so a withdrawal to
+ * given token account on its rent once for each account (apps/relayer/src/token-accounts.ts), so a withdrawal to
  * one that exists leaves the opening out, and needs nothing from that once.
  */
 export async function destinationAta(action: OwnerAction, payer: TransactionSigner, destinationOwner: Address | null, present: (a: Address) => Promise<boolean> = exists): Promise<Instruction[]> {
