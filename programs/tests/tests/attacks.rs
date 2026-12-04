@@ -365,7 +365,8 @@ fn assert_book_conserved(o: &Oracle, series: Address, market: Address, accts: &[
 fn place_taking_seat(o: &mut Oracle, series: Address, market: Address, acct: Address, signer: &Keypair, side: u8, dir: u8, tick: u16, size: u64) -> Sent {
     let payer = o.s.w.payer.insecure_clone();
     let order = OrderArgs { side, dir, tick, size, tif: GTC, max_fills: 40 };
-    let mut metas = vec![r(o.s.config), r(o.registry), r(series), w(market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
+    let mut metas =
+        vec![r(o.s.config), r(o.registry), r(series), w(market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
     if let Some((owner, position, _)) = seat_victim(&read_market(o, market), 1) {
         metas.extend([w(owner), w(position)]);
     }

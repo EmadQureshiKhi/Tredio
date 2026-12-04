@@ -83,7 +83,16 @@ impl Fuzz {
         for (w_, _) in &traders {
             for m in [pda(&[b"up", &sid(1)], &tredio_id()), pda(&[b"down", &sid(1)], &tredio_id())] {
                 let a = ata(&w_.pubkey(), &m);
-                o.s.w.send(&[], vec![solana_instruction::Instruction::new_with_bytes(ata_program(), &[1], vec![ws(payer.pubkey()), w(a), r(w_.pubkey()), r(m), r(system()), r(token_program())])]).ok();
+                o.s.w
+                    .send(
+                        &[],
+                        vec![solana_instruction::Instruction::new_with_bytes(
+                            ata_program(),
+                            &[1],
+                            vec![ws(payer.pubkey()), w(a), r(w_.pubkey()), r(m), r(system()), r(token_program())],
+                        )],
+                    )
+                    .ok();
             }
         }
         let (hw, ha) = (traders[0].0.insecure_clone(), traders[0].1);
@@ -442,7 +451,8 @@ fn random_sequences_keep_the_invariants() {
                     let amount = rng.gen_range(1..40) * 1_000_000;
                     if rng.gen_bool(0.5) {
                         what = "outcome out";
-                        let metas = vec![r(f.o.s.config), r(f.series), w(mint), r(acct), w(position_of(&acct, 1)), w(tokens), rs(wallet.pubkey()), r(token_program())];
+                        let metas =
+                            vec![r(f.o.s.config), r(f.series), w(mint), r(acct), w(position_of(&acct, 1)), w(tokens), rs(wallet.pubkey()), r(token_program())];
                         f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::WithdrawOutcome { amount }, metas)])
                     } else {
                         what = "outcome back";
@@ -615,7 +625,9 @@ fn random_seat_contests_keep_the_invariants() {
                 5 => {
                     what = "cancel";
                     let mine = m.seats.iter().position(|s| s.owner == pk(&acct));
-                    let Some((b, o)) = (0..4).flat_map(|b| m.books[b][..m.len[b] as usize].iter().map(move |o| (b, *o))).find(|(_, o)| Some(o.seat as usize) == mine) else {
+                    let Some((b, o)) =
+                        (0..4).flat_map(|b| m.books[b][..m.len[b] as usize].iter().map(move |o| (b, *o))).find(|(_, o)| Some(o.seat as usize) == mine)
+                    else {
                         continue;
                     };
                     let metas = vec![r(f.series), w(f.market), w(acct), w(position_of(&acct, 1)), rs(wallet.pubkey())];

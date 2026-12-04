@@ -104,9 +104,26 @@ fn taking_a_seat_matches_the_model() {
         let create = solana_system_interface::instruction::create_account(&payer.pubkey(), &market.pubkey(), rent, size as u64, &tredio_id());
         o.s.w.send(&[&market], vec![create, ix(tredio_id(), tredio::instruction::InitMarket {}, vec![w(series), w(market.pubkey()), rs(payer.pubkey())])]).ok();
         let market = market.pubkey();
-        let place = |o: &mut Oracle, acct: Address, signer: &Keypair, (side, dir): (u8, u8), tick: u16, size: u64, tif: u8, extra: Vec<solana_instruction::AccountMeta>| {
+        let place = |o: &mut Oracle,
+                     acct: Address,
+                     signer: &Keypair,
+                     (side, dir): (u8, u8),
+                     tick: u16,
+                     size: u64,
+                     tif: u8,
+                     extra: Vec<solana_instruction::AccountMeta>| {
             let order = OrderArgs { side, dir, tick, size, tif, max_fills: 40 };
-            let mut metas = vec![r(o.s.config), r(o.registry), r(series), w(market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
+            let mut metas = vec![
+                r(o.s.config),
+                r(o.registry),
+                r(series),
+                w(market),
+                w(acct),
+                w(position_of(&acct, 1)),
+                rs(signer.pubkey()),
+                ws(payer.pubkey()),
+                r(system()),
+            ];
             metas.extend(extra);
             o.s.w.send(&[signer], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
         };

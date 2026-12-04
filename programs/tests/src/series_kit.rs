@@ -112,7 +112,18 @@ pub fn trader(o: &mut Oracle, usdc: u64, cap: u64) -> (Keypair, Keypair, Address
 
 /// `deposit_outcome`: `wallet` moves `amount` Up or Down tokens (`mint`) from `tokens` into `acct`'s
 /// position in series `id`, which is opened again at `payer`'s cost if it was closed.
-pub fn deposit_outcome_ix(series: Address, id: u64, mint: Address, acct: Address, tokens: Address, wallet: &Address, payer: &Address, amount: u64) -> solana_instruction::Instruction {
+// One argument per account the instruction names, and its amount.
+#[allow(clippy::too_many_arguments)]
+pub fn deposit_outcome_ix(
+    series: Address,
+    id: u64,
+    mint: Address,
+    acct: Address,
+    tokens: Address,
+    wallet: &Address,
+    payer: &Address,
+    amount: u64,
+) -> solana_instruction::Instruction {
     ix(
         tredio_id(),
         tredio::instruction::DepositOutcome { amount },

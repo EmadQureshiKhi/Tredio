@@ -43,11 +43,30 @@ impl Book {
 
     /// `place` with remaining accounts (the owner of the seat it would take).
     #[allow(clippy::too_many_arguments)]
-    fn place_with(&mut self, acct: Address, signer: &Keypair, dir: u8, tick: u16, tokens: u64, tif: u8, max_fills: u8, extra: Vec<solana_instruction::AccountMeta>) -> Sent {
+    fn place_with(
+        &mut self,
+        acct: Address,
+        signer: &Keypair,
+        dir: u8,
+        tick: u16,
+        tokens: u64,
+        tif: u8,
+        max_fills: u8,
+        extra: Vec<solana_instruction::AccountMeta>,
+    ) -> Sent {
         let payer = self.o.s.w.payer.insecure_clone();
         let order = OrderArgs { side: SIDE_UP, dir, tick, size: tokens, tif, max_fills };
-        let mut metas =
-            vec![r(self.o.s.config), r(self.o.registry), r(self.series), w(self.market), w(acct), w(position_of(&acct, 1)), rs(signer.pubkey()), ws(payer.pubkey()), r(system())];
+        let mut metas = vec![
+            r(self.o.s.config),
+            r(self.o.registry),
+            r(self.series),
+            w(self.market),
+            w(acct),
+            w(position_of(&acct, 1)),
+            rs(signer.pubkey()),
+            ws(payer.pubkey()),
+            r(system()),
+        ];
         metas.extend(extra);
         self.o.s.w.send(&[signer], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
     }
@@ -80,7 +99,11 @@ impl Book {
         self.o.s.w.send_by(
             &stranger.insecure_clone(),
             &[&stranger],
-            vec![ix(tredio_id(), tredio::instruction::PruneOrder { side: SIDE_UP, dir, seq }, vec![r(self.o.s.config), r(self.o.registry), r(self.series), w(self.market)])],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::PruneOrder { side: SIDE_UP, dir, seq },
+                vec![r(self.o.s.config), r(self.o.registry), r(self.series), w(self.market)],
+            )],
         )
     }
 
