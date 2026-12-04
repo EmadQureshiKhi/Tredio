@@ -13,6 +13,8 @@ export * from "./book";
 export * from "./perps-math";
 export * from "./accounts";
 export * from "./approvals";
+export * from "./passkey-assertion";
+export * from "./pause";
 export * from "./fair";
 export * from "./audit";
 export * from "./fair-exact";

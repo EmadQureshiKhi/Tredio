@@ -7,7 +7,6 @@
 // its own, so an approval never passes for an on-chain owner request, and the reverse.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { p256 } from "@noble/curves/nist.js";
 
 export const OWNER_ACTIONS = ["follow", "enable-rule", "link-identity"] as const;
 export type OwnerApprovalAction = (typeof OWNER_ACTIONS)[number];
@@ -75,25 +74,4 @@ export function ownerApprovalDigest(a: { cluster: Cluster; account: string; requ
 /** What a wallet signs for an approval. */
 export const approvalMessage = (digest: Uint8Array) => `Tredio approval\n${bytesToHex(digest)}`;
 
-const b64url = (b: Uint8Array) => Buffer.from(b).toString("base64url");
 
-/**
- * Verifies a WebAuthn assertion off chain: a `webauthn.get` for `rpId` with the user present, whose
- * challenge is `challenge`, signed by the 33-byte compressed `passkey` over
- * authenticatorData || SHA-256(clientDataJSON). High-S signatures are accepted here (browsers
- * return either); the program's precompile needs them normalised.
- */
-export function verifyPasskeyAssertion(passkey: Uint8Array, a: { authenticator_data: string; client_data_json: string; signature: string }, challenge: Uint8Array, rpId: string): boolean {
-  try {
-    const auth = Uint8Array.from(Buffer.from(a.authenticator_data, "base64url"));
-    const clientJson = Buffer.from(a.client_data_json, "base64url");
-    const client = JSON.parse(clientJson.toString("utf8")) as { type?: string; challenge?: string };
-    if (client.type !== "webauthn.get" || client.challenge !== b64url(challenge)) return false;
-    if (auth.length < 37 || Buffer.compare(Buffer.from(auth.slice(0, 32)), Buffer.from(sha256(new TextEncoder().encode(rpId)))) !== 0 || (auth[32]! & 1) !== 1) return false;
-    const signed = new Uint8Array([...auth, ...sha256(Uint8Array.from(clientJson))]);
-    const sig = Uint8Array.from(Buffer.from(a.signature, "hex"));
-    return p256.verify(sig, sha256(signed), passkey, { prehash: false, lowS: false });
-  } catch {
-    return false;
-  }
-}

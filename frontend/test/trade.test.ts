@@ -112,14 +112,16 @@ describe("attention perps, as perps.rs opens them", () => {
     const P = 1_000_000n;
     // At 50 points the cap is the pool's cash: 1,000 USDC. Longs hold 300 USDC of position size there (6 contracts).
     const market = { longQty: 6_000_000_000_000_000_000n, shortQty: 0n };
-    expect(roomOnSide(pool, market, true, 50n * P)).toBe(700_000_000n);
-    expect(roomOnSide(pool, market, false, 50n * P)).toBe(1_000_000_000n);
-    expect(roomOnSide(pool, null, true, 50n * P)).toBe(1_000_000_000n);
+    expect(roomOnSide(pool, market, true, 50n * P, 1)).toBe(700_000_000n);
+    expect(roomOnSide(pool, market, false, 50n * P, 1)).toBe(1_000_000_000n);
+    expect(roomOnSide(pool, null, true, 50n * P, 1)).toBe(1_000_000_000n);
     // Little attention still leaves a fifth of the full cap; a side past its cap has no room, never less.
-    expect(roomOnSide(pool, null, true, 10n * P)).toBe(400_000_000n);
-    expect(roomOnSide(pool, { longQty: 25_000_000_000_000_000_000n, shortQty: 0n }, true, 50n * P)).toBe(0n);
+    expect(roomOnSide(pool, null, true, 10n * P, 1)).toBe(400_000_000n);
+    expect(roomOnSide(pool, { longQty: 25_000_000_000_000_000_000n, shortQty: 0n }, true, 50n * P, 1)).toBe(0n);
+    // The live trends share the pool: with four, a side at 50 points has a quarter of the room.
+    expect(roomOnSide(pool, null, true, 50n * P, 4)).toBe(250_000_000n);
     // The admin's ceiling wins over the attention cap.
-    expect(roomOnSide({ cash: 1_000_000_000n, maxOiPerSide: 500_000_000n }, null, true, 100n * P)).toBe(500_000_000n);
+    expect(roomOnSide({ cash: 1_000_000_000n, maxOiPerSide: 500_000_000n }, null, true, 100n * P, 1)).toBe(500_000_000n);
   });
 
   test("amounts parse exactly, without floating point", () => {

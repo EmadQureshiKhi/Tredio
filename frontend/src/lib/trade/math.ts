@@ -1,4 +1,4 @@
-import { anchoredBuyTick, anchoredSellTick, fairUpUsdc, MAX_DEVIATION, notional as notionalAt, oiCap } from "@tredio/sdk/browser";
+import { anchoredBuyTick, anchoredSellTick, fairUpUsdc, MAX_DEVIATION, notional as notionalAt, oiCap, PAUSE } from "@tredio/sdk/browser";
 
 /**
  * The market maths the screens quote with, mirrored from the program (book.rs, perps.rs) with its
@@ -155,7 +155,7 @@ export const PERP = {
 } as const;
 
 /** The config's pause bit for perp opens (programs/tredio/src/state.rs `pause::PERPS`). */
-export const PAUSE_PERPS = 1 << 3;
+export const PAUSE_PERPS = PAUSE.PERPS;
 
 /**
  * Whether the program refuses perp opens now (the config's `paused` bits). The bit stops `request_open`

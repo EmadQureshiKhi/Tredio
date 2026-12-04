@@ -28,6 +28,7 @@ import {
   blinkTick,
   faucet,
   fairPrices,
+  PAUSE,
   pdas,
   planBlinkFunding,
   tredio,
@@ -68,7 +69,7 @@ const DAY = 86_400;
 const SCALE_TOP = 100_000_000n;
 const MAX_TX_BYTES = 1_232;
 /** The config's pause bit for perp opens (programs/tredio/src/state.rs `pause::PERPS`): it stops `request_open` only; closes, liquidations and settlement go on. */
-export const PAUSE_PERPS = 1 << 3;
+export const PAUSE_PERPS = PAUSE.PERPS;
 
 export interface BlinkTrend {
   identifier: string;

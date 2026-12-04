@@ -8,7 +8,7 @@ import { portfolioKey } from "@/features/portfolio/keys";
 import { useAccount } from "@/lib/account/AccountProvider";
 import type { Trend } from "@/lib/api";
 import { countdown, points, tokenAmount, usdc } from "@/lib/format";
-import { useTradingAccount, useUsdcBalance } from "@/lib/hooks/queries";
+import { useTradingAccount, useTrends, useUsdcBalance } from "@/lib/hooks/queries";
 import { addMargin, requestClose, requestOpen } from "@/lib/trade/builders";
 import { acceptableIndex, liquidationIndex, openTerms, parseAmount, PERP, perpOpensPaused, roomOnSide } from "@/lib/trade/math";
 import type { PerpView } from "@/lib/trade/reads";
@@ -80,7 +80,10 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
   const m = market.data;
   // Room this side has under its open interest cap at today's index (perps.rs `oi_cap`); the program checks
   // again at the fill index, and refunds an open that would pass it (reason 6). No market yet means none held.
-  const room = pool.data && market.isFetched ? roomOnSide(pool.data, m ?? null, isLong, idx.raw) : null;
+  // The live trends (Active or Cooling) share the pool's open interest, as the program counts them.
+  const listed = useTrends();
+  const live = listed.data ? listed.data.trends.filter((t) => t.status === "active" || t.status === "cooling").length : null;
+  const room = pool.data && market.isFetched && live !== null ? roomOnSide(pool.data, m ?? null, isLong, idx.raw, live) : null;
   const funding = terms ? fundingPctPerHour((m?.longQty ?? 0n) + (isLong ? terms.qty : 0n), (m?.shortQty ?? 0n) + (isLong ? 0n : terms.qty), isLong) : null;
 
   const closed = trend.status !== "active";
