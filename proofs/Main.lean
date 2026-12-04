@@ -9,6 +9,9 @@ One command per line on stdin, one answer per line on stdout:
   `reset`                                                       → `ok 0 0 0 open`
   `clamp <last> <proposed> <bps>`                               → the clamped index
   `fee <usdc> <bps>`                                            → the book's taker fee
+  `late <long 0|1> <oldest> <latest>`                           → a late close's index
+  `take <owner usdc> <owner tokens> <seat usdc> <seat tokens> <locked usdc> <locked tokens>`
+                                                                → the owner's USDC and tokens once its seat is taken
 -/
 
 def outcomeName : Series.Outcome → String
@@ -33,6 +36,10 @@ partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (s : Series.S) :
     | ["winnings", _, _] => apply (.redeemWinnings (n 1) (n 2))
     | ["clamp", _, _, _] => do stdout.putStrLn (toString (Registry.clampMove (n 1) (n 2) (n 3))); pure s
     | ["fee", _, _] => do stdout.putStrLn (toString (Book.feeOn (n 1) (n 2))); pure s
+    | ["late", _, _, _] => do stdout.putStrLn (toString (Perps.lateCloseIndex (n 1 == 1) (n 2) (n 3))); pure s
+    | ["take", _, _, _, _, _, _] => do
+        let t := Book.takeSeat { ownerUsdc := n 1, ownerTokens := n 2, seatUsdc := n 3, seatTokens := n 4, lockedUsdc := n 5, lockedTokens := n 6 }
+        stdout.putStrLn s!"{t.ownerUsdc} {t.ownerTokens}"; pure s
     | _ => do stdout.putStrLn "unknown"; pure s
   stdout.flush
   loop stdin stdout s'

@@ -72,4 +72,32 @@ theorem fee_rounds_up (usdc bps : Nat) : usdc * bps ≤ feeOn usdc bps * BPS := 
   have := Nat.mod_lt (usdc * bps + (10000 - 1)) (show 10000 > 0 by decide)
   rw [Nat.mul_comm]; omega
 
+/-- A maker seat and its owner, when another maker takes the seat (`take_weakest_seat`). -/
+structure Seat where
+  ownerUsdc : Nat
+  ownerTokens : Nat
+  seatUsdc : Nat
+  seatTokens : Nat
+  /-- USDC the seat's resting bids lock, and tokens its resting asks lock. -/
+  lockedUsdc : Nat
+  lockedTokens : Nat
+  deriving Repr
+
+/-- The seat's resting orders are cancelled (each lock back to the seat), then everything the seat
+holds goes to its owner's account (USDC) and position (tokens), and the seat is empty. -/
+def takeSeat (s : Seat) : Seat :=
+  { ownerUsdc := s.ownerUsdc + (s.seatUsdc + s.lockedUsdc), ownerTokens := s.ownerTokens + (s.seatTokens + s.lockedTokens),
+    seatUsdc := 0, seatTokens := 0, lockedUsdc := 0, lockedTokens := 0 }
+
+def seatUsdc (s : Seat) : Nat := s.ownerUsdc + s.seatUsdc + s.lockedUsdc
+def seatTokens (s : Seat) : Nat := s.ownerTokens + s.seatTokens + s.lockedTokens
+
+/-- Taking a seat conserves USDC and tokens and leaves all of them with the old owner: nobody loses
+anything to it, and the seat holds nothing afterwards. -/
+theorem take_seat_conserves (s : Seat) :
+    seatUsdc (takeSeat s) = seatUsdc s ∧ seatTokens (takeSeat s) = seatTokens s ∧
+      (takeSeat s).ownerUsdc = seatUsdc s ∧ (takeSeat s).ownerTokens = seatTokens s := by
+  simp only [takeSeat, seatUsdc, seatTokens]
+  omega
+
 end TredioModel.Book

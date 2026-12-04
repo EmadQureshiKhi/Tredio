@@ -58,4 +58,17 @@ theorem funding_received_le_paid (per payers receivers : Nat) : received per pay
   unfold received
   exact Nat.div_mul_le_self (per * payers) receivers
 
+/-- The index a close fills at once the first report after it has left the trend's history
+(`late_close_index`): the worse for the trader of the oldest checkpoint still held and the latest. -/
+def lateCloseIndex (isLong : Bool) (oldest latest : Nat) : Nat :=
+  if isLong then min oldest latest else max oldest latest
+
+/-- A late close is never better for the trader than either checkpoint it could have chosen: a long
+sells at no more than either, a short buys back at no less than either. -/
+theorem late_close_no_better (isLong : Bool) (oldest latest : Nat) :
+    (isLong = true → lateCloseIndex isLong oldest latest ≤ oldest ∧ lateCloseIndex isLong oldest latest ≤ latest) ∧
+      (isLong = false → oldest ≤ lateCloseIndex isLong oldest latest ∧ latest ≤ lateCloseIndex isLong oldest latest) := by
+  unfold lateCloseIndex
+  cases isLong <;> simp only [Nat.min_def, Nat.max_def] <;> (repeat' split) <;> simp_all <;> omega
+
 end TredioModel.Perps
