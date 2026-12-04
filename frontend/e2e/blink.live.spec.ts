@@ -42,4 +42,11 @@ test("a wallet trades a trend from its Blink: it signs and pays one transaction,
   await page.getByRole("button", { name: "Trade", exact: true }).click();
   await expect(page.getByTestId("blink-title")).toHaveText(/^Long 2x (requested|open)$/, { timeout: 120_000 });
   await page.screenshot({ path: `${shots}/blink-long.png` });
+
+  // The same wallet in the app: the account the Blink opened is its account, and one approval adds the session.
+  await page.goto("/");
+  await page.getByRole("button", { name: /Start trading|Sign in|Get started/ }).first().click();
+  await page.locator('[data-wallet="E2E Wallet"]').click();
+  await expect(page.getByTestId("account-address")).toBeVisible({ timeout: 90_000 });
+  expect(await page.getByTestId("account-address").getAttribute("data-address")).toBe(await pdas.walletAccount(wallet as Address));
 });
