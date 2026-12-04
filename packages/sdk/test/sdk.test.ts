@@ -213,9 +213,28 @@ describe("rpc pool forwarding raw responses (the relay's upstream)", () => {
   });
 });
 
-import { fundingOwed, liquidationIndex, notional, pendingCumulative, pnl, rate } from "../src";
+import { fundingOwed, liquidationIndex, notional, oiCap, pendingCumulative, pnl, rate } from "../src";
 
 describe("perps math matches the program", () => {
+  test("the open interest cap's vectors (perps.rs `oi_caps`)", () => {
+    const usdc = 1_000_000n;
+    const p = 1_000_000n;
+    const max = 1_000_000n * usdc;
+    // Pool 1,000 USDC: two times the pool, scaled by the index over 100 points, never below a fifth.
+    expect(oiCap(1_000n * usdc, max, 0n)).toBe(400_000_000n);
+    expect(oiCap(1_000n * usdc, max, 10n * p)).toBe(400_000_000n);
+    expect(oiCap(1_000n * usdc, max, 20n * p)).toBe(400_000_000n);
+    expect(oiCap(1_000n * usdc, max, 25n * p)).toBe(500_000_000n);
+    expect(oiCap(1_000n * usdc, max, 33_333_333n)).toBe(666_666_660n);
+    expect(oiCap(1_000n * usdc, max, 50n * p)).toBe(1_000_000_000n);
+    expect(oiCap(1_000n * usdc, max, 100n * p)).toBe(2_000_000_000n);
+    expect(oiCap(1_000n * usdc, max, 250n * p)).toBe(2_000_000_000n);
+    expect(oiCap(10_000n * usdc, max, 12_500_000n)).toBe(4_000_000_000n);
+    expect(oiCap(1_000_000n * usdc, max, 100n * p)).toBe(1_000_000_000_000n);
+    expect(oiCap(0n, max, 50n * p)).toBe(0n);
+  });
+
+
   test("the program's vectors", () => {
     expect(notional(5_982_053_820_000_000_000n, 50_000_000n)).toBe(299_102_691n);
     expect(rate(3n, 1n)).toBe(250_000_000_000n);
