@@ -5,14 +5,16 @@ import { assetClassLabel } from "@/lib/format";
 
 /**
  * The square image a trend's Blink shows (Blink clients draw the action's icon square): the trend, its
- * attention index, the last day's line and its change. Refreshed every few minutes, like the link card.
+ * attention index, the last day's line and its change. It sits under the action's live title, so it is
+ * drawn from fresh data and cached for a minute at most, never served stale.
  */
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 const SIZE = { width: 1080, height: 1080 } as const;
+const CACHE = { "cache-control": "public, max-age=60, s-maxage=60" };
 
 export async function GET(_req: Request, { params }: { params: Promise<{ identifier: string }> }) {
   const identifier = decodeURIComponent((await params).identifier);
-  const t = await trendCard(identifier);
+  const t = await trendCard(identifier, true);
   if (!t) {
     return new ImageResponse(
       (
@@ -23,7 +25,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ identif
           </div>
         </Frame>
       ),
-      { ...SIZE, fonts: ogFonts },
+      { ...SIZE, fonts: ogFonts, headers: CACHE },
     );
   }
   const name = trendName(t);
@@ -54,6 +56,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ identif
         </div>
       </Frame>
     ),
-    { ...SIZE, fonts: ogFonts },
+    { ...SIZE, fonts: ogFonts, headers: CACHE },
   );
 }

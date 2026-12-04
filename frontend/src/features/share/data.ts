@@ -13,19 +13,22 @@ import type { PnlShare } from "./share";
 
 const REVALIDATE = 120;
 
-async function getJson<T>(path: string): Promise<T | null> {
+async function getJson<T>(path: string, fresh = false): Promise<T | null> {
   try {
-    const res = await fetch(`${BACKEND_URL}${path}`, { next: { revalidate: REVALIDATE }, signal: AbortSignal.timeout(4000) });
+    const res = await fetch(`${BACKEND_URL}${path}`, { ...(fresh ? { cache: "no-store" as const } : { next: { revalidate: REVALIDATE } }), signal: AbortSignal.timeout(4000) });
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
   }
 }
 
-/** A trend as the home cards show it (with its 24h change and hourly sparkline), any status. */
-export async function trendCard(identifier: string): Promise<Trend | null> {
+/**
+ * A trend as the home cards show it (with its 24h change and hourly sparkline), any status. `fresh`
+ * skips the data cache, whose first answer after a quiet spell is the old one (stale while revalidating).
+ */
+export async function trendCard(identifier: string, fresh = false): Promise<Trend | null> {
   const id = identifier.toLowerCase();
-  const list = await getJson<{ trends: Trend[] }>("/v1/trends?all=1");
+  const list = await getJson<{ trends: Trend[] }>("/v1/trends?all=1", fresh);
   return list?.trends.find((t) => t.identifier === id) ?? null;
 }
 
