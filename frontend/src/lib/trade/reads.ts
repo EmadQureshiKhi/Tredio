@@ -1,6 +1,6 @@
 import type { Address } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { pdas, tredio } from "@tredio/sdk/browser";
+import { pdas, seatToTake, tredio } from "@tredio/sdk/browser";
 import { DEPLOYMENT } from "@/lib/config";
 import { fetchAllTolerant, type Maybe } from "@/lib/solana/accounts";
 import { COMMITMENT, rpc } from "@/lib/solana/rpc";
@@ -150,6 +150,11 @@ export interface Book {
   trades: bigint;
   /** Seats: balances the book holds for an account (filled orders' proceeds, refunds), to collect. */
   seats: Array<{ owner: string; usdc: bigint; up: bigint; down: bigint; orders: number }>;
+  /**
+   * When every maker seat is taken: the account holding the weakest seat (its resting orders lock
+   * the least), which a resting order from an account without a seat takes by locking more.
+   */
+  weakestSeat: Address | null;
 }
 
 /** Books are stored best-last (book.rs): 0 Up bids, 1 Up asks, 2 Down bids, 3 Down asks. */
@@ -167,6 +172,7 @@ export function decodeBook(m: tredio.Market): Book {
     volumeUsdc: m.volumeUsdc,
     trades: m.trades,
     seats: m.seats.filter((s) => s.owner !== NO_KEY).map((s) => ({ owner: s.owner as string, usdc: s.usdc, up: s.up, down: s.down, orders: s.orders })),
+    weakestSeat: seatToTake(m, NO_KEY as Address)?.owner ?? null,
   };
 }
 

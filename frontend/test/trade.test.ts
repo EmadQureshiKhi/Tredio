@@ -135,6 +135,20 @@ describe("instruction builders", () => {
     expect(signerOf(ix!, payer.address)).toBe(AccountRole.WRITABLE_SIGNER);
   });
 
+  test("an order that may take the weakest seat names its owner's account and position, writable, after the program's own accounts", async () => {
+    const owner = "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU" as Address;
+    const [plain] = await placeOrder(series, { side: "up", dir: "buy", tick: 450, size: 1_000_000n, tif: "gtc" })({ account, signer, payer });
+    const [taking] = await placeOrder(series, { side: "up", dir: "buy", tick: 450, size: 1_000_000n, tif: "gtc" }, owner)({ account, signer, payer });
+    expect(taking!.accounts!.slice(0, plain!.accounts!.length)).toEqual(plain!.accounts!);
+    expect(taking!.accounts!.slice(plain!.accounts!.length)).toEqual([
+      { address: owner, role: AccountRole.WRITABLE },
+      { address: await pdas.position(owner, 7n), role: AccountRole.WRITABLE },
+    ]);
+    // Its own account is never named as the seat to take.
+    const [own] = await placeOrder(series, { side: "up", dir: "buy", tick: 450, size: 1_000_000n, tif: "gtc" }, account)({ account, signer, payer });
+    expect(own!.accounts!.length).toBe(plain!.accounts!.length);
+  });
+
   test("post-only and cancels carry the program's numbers", async () => {
     const [post] = await placeOrder(series, { side: "up", dir: "sell", tick: 610, size: 1_000n, tif: "postOnly" })({ account, signer, payer });
     expect(tredio.getPlaceInstructionDataDecoder().decode(post!.data!)).toMatchObject({ side: 0, dir: 1, tif: 1 });

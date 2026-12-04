@@ -261,7 +261,13 @@ export function PositionRow({ p, index, market, retired, as: Tag = "li" }: { p: 
       {p.state !== "open" ? (
         <p className="text-[12.5px] leading-[18px] text-text-2" data-testid="perp-pending">
           {p.state === "pending-open" ? "Fills at the next report's index" : "Closes at the next report's index"}, if it is {p.isLong === (p.state === "pending-open") ? "at most" : "at least"} {points(Number(p.acceptableIndex) / 1e6)}.{" "}
-          {p.deadline * 1000 > now ? <span className="num text-text-3">Refundable in {countdown(p.deadline, now)} if no report comes.</span> : <span className="text-text-3">Waiting for the keeper.</span>}
+          {p.state === "pending-close" ? (
+            <span className="text-text-3">A close has no time limit: it waits for that report.</span>
+          ) : p.deadline * 1000 > now ? (
+            <span className="num text-text-3">Refundable in {countdown(p.deadline, now)} if no report comes.</span>
+          ) : (
+            <span className="text-text-3">Waiting for the keeper.</span>
+          )}
         </p>
       ) : liq !== null ? (
         <p className="num text-[12px] text-text-3">Liquidation near {points(Number(liq) / 1e6)}</p>

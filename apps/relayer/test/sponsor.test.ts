@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { findAssociatedTokenPda, getCreateAssociatedTokenIdempotentInstructionAsync, getTransferCheckedInstruction, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { faucet, tredio } from "@tredio/sdk";
+import { faucet, tredio, withRemainingAccounts } from "@tredio/sdk";
 import faucetIdl from "../../../programs/idl/tredio_faucet.json";
 import tredioIdl from "../../../programs/idl/tredio.json";
 import { type Idl, policyFor, slotsOf } from "../src/policy";
@@ -291,6 +291,26 @@ describe("where the sponsor's own address may stand", () => {
       const t = await build({ ixs });
       await refuses(check(t.wire, t.sponsor, policy, limits), reason);
     }
+  });
+
+  test("a place that takes the weakest maker seat names that seat's owner after its own accounts: sponsored for the placer, never with the sponsor there or read from a table", async () => {
+    const OWNER = "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5" as Address;
+    const OWNER_POSITION = "DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc" as Address;
+    const place = (owner: "named" | "sponsor"): Make => async (k) => {
+      const ix = await tredio.getPlaceInstructionAsync({ registry: CONFIG, series: CONFIG, market: SOURCE, account: ACCOUNT, position: POSITION, signer: noop(k.user), payer: noop(k.sponsor), side: 0, dir: 0, tick: 450, size: 1_000_000n, tif: 0, maxFills: 40 });
+      return withRemainingAccounts(ix, [
+        { address: owner === "named" ? OWNER : k.sponsor, role: AccountRole.WRITABLE },
+        { address: OWNER_POSITION, role: AccountRole.WRITABLE },
+      ]);
+    };
+    const t = await build({ ixs: [place("named")] });
+    const c = await check(t.wire, t.sponsor, policy, limits);
+    expect(c.instructions).toEqual(["place"]);
+    expect(c.acts).toEqual([{ kind: "named", account: ACCOUNT }]);
+    const s = await build({ ixs: [place("sponsor")] });
+    await refuses(check(s.wire, s.sponsor, policy, limits), "cannot be an extra account of place");
+    const tabled = await build({ ixs: [place("named")], table: TABLE, tableHolds: [OWNER] });
+    await refuses(check(tabled.wire, tabled.sponsor, policy, limits), "an extra account of place signs, so it must be named in full");
   });
 
   test("a lookup table cannot stand in for a signer, the sponsor included", async () => {
