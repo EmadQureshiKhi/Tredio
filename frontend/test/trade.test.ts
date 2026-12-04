@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { AccountRole, type Address, createNoopSigner } from "@solana/kit";
 import { pdas, tredio } from "@tredio/sdk/browser";
 import { cancelOrder, closePosition, collectSeat, mintSets, placeOrder, requestOpen } from "../src/lib/trade/builders";
-import { acceptableIndex, band, cost, effectiveTick, feeOn, levelsOf, liquidationIndex, mid, openTerms, parseAmount, roomOnSide, sizeForBudget, sweep, toLots } from "../src/lib/trade/math";
+import { acceptableIndex, band, cost, effectiveTick, feeOn, levelsOf, liquidationIndex, mid, openTerms, PAUSE_PERPS, parseAmount, perpOpensPaused, roomOnSide, sizeForBudget, sweep, toLots } from "../src/lib/trade/math";
 import { DEPLOYMENT } from "../src/lib/config";
 
 // Asks: 2 tokens at 0.400, 3 at 0.450 (two orders). Bids: 1 at 0.380, 5 at 0.350 (raw, 6 decimals).
@@ -188,5 +188,16 @@ describe("instruction builders", () => {
     const [close] = await closePosition(series, payer.address)({ account, signer, payer });
     expect(close!.accounts!.at(-1)!.address).toBe(signer.address);
     expect(signerOf(close!, signer.address)).toBe(AccountRole.READONLY_SIGNER);
+  });
+});
+
+describe("pauses", () => {
+  test("only the config's perps bit pauses perp opens, whatever else is paused", () => {
+    expect(perpOpensPaused(undefined)).toBe(false);
+    expect(perpOpensPaused(0)).toBe(false);
+    // Accounts, series, the book and reports each have their own bit (state.rs `pause`).
+    expect(perpOpensPaused(0b10111)).toBe(false);
+    expect(perpOpensPaused(PAUSE_PERPS)).toBe(true);
+    expect(perpOpensPaused(PAUSE_PERPS | 0b10000)).toBe(true);
   });
 });

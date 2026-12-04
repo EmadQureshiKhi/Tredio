@@ -154,6 +154,15 @@ export const PERP = {
   indexScale: 1_000_000n,
 } as const;
 
+/** The config's pause bit for perp opens (programs/tredio/src/state.rs `pause::PERPS`). */
+export const PAUSE_PERPS = 1 << 3;
+
+/**
+ * Whether the program refuses perp opens now (the config's `paused` bits). The bit stops `request_open`
+ * alone: closes, margin top-ups, liquidations and settlement go on.
+ */
+export const perpOpensPaused = (paused: number | undefined): boolean => ((paused ?? 0) & PAUSE_PERPS) !== 0;
+
 /** Margin after the open fee, the fee, the notional (USDC) and the contracts (1e18 per point), at `index` (perps.rs `open_terms`). */
 export function openTerms(margin: bigint, leverageBps: number, index: bigint) {
   const lev = BigInt(leverageBps);

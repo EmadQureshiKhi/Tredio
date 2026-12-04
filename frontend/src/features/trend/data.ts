@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { pdas, tredio } from "@tredio/sdk/browser";
 import { DEPLOYMENT } from "@/lib/config";
 import { COMMITMENT, rpc } from "@/lib/solana/rpc";
-import { readBook, readCurve, readHolding, readLabels, readPerpMarket, readPerps, readPool, readPosition, readTrendSeries, type SeriesView, usdcAta, tokenBalance } from "@/lib/trade/reads";
+import { readBook, readConfig, readCurve, readHolding, readLabels, readPerpMarket, readPerps, readPool, readPosition, readTrendSeries, type SeriesView, usdcAta, tokenBalance } from "@/lib/trade/reads";
 
 /** Live chain state for the trend page, each read refreshed at the pace it moves. */
 
@@ -38,6 +38,11 @@ export function usePosition(account: string | undefined, series: SeriesView | un
 
 export function usePerpMarket(trendNumber: number | undefined) {
   return useQuery({ queryKey: ["perp-market", trendNumber], enabled: trendNumber !== undefined, refetchInterval: 10_000, queryFn: () => readPerpMarket(trendNumber!) });
+}
+
+/** The program's config (its pause bits, fees), read at most once a minute. */
+export function useProgramConfig() {
+  return useQuery({ queryKey: ["config"], refetchInterval: 60_000, staleTime: 30_000, queryFn: () => readConfig() });
 }
 
 export function usePool() {

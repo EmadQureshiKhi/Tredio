@@ -10,10 +10,10 @@ import type { Trend } from "@/lib/api";
 import { countdown, points, tokenAmount, usdc } from "@/lib/format";
 import { useTradingAccount, useUsdcBalance } from "@/lib/hooks/queries";
 import { addMargin, requestClose, requestOpen } from "@/lib/trade/builders";
-import { acceptableIndex, liquidationIndex, openTerms, parseAmount, PERP, roomOnSide } from "@/lib/trade/math";
+import { acceptableIndex, liquidationIndex, openTerms, parseAmount, PERP, perpOpensPaused, roomOnSide } from "@/lib/trade/math";
 import type { PerpView } from "@/lib/trade/reads";
 import { useTx } from "@/lib/trade/useTx";
-import { indexState, usePerpMarket, usePerps, usePool, useTrendAccount } from "./data";
+import { indexState, usePerpMarket, usePerps, usePool, useProgramConfig, useTrendAccount } from "./data";
 import { AmountField, confirmNote, Note, Section, SubmitButton, useNow } from "./ticket";
 
 /**
@@ -67,6 +67,7 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
   const onChain = useTrendAccount(trend.number);
   const balance = useUsdcBalance(account.address);
   const pool = usePool();
+  const config = useProgramConfig();
   const [side, setSide] = useState<"long" | "short">("long");
   const [lev, setLev] = useState<(typeof LEVERAGES)[number]>("2");
   const [text, setText] = useState("");
@@ -108,6 +109,16 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
       void client.invalidateQueries({ queryKey: portfolioKey(account.address) });
     }
   };
+
+  // While the program refuses perp opens, the ticket offers none; positions below still close and take margin.
+  if (perpOpensPaused(config.data?.paused)) {
+    return (
+      <div className="flex flex-col gap-4" data-testid="perp-paused">
+        <Note tone="warn">New perps are paused on Tredio for now. Open positions can still be closed and topped up with margin, and they settle as usual if the trend retires.</Note>
+        {account.authenticated ? <Positions trend={trend} perpSeq={acct.data?.perpSeq} /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-4">

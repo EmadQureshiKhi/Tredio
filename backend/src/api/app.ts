@@ -268,6 +268,7 @@ export function createApp(d: AppDeps): Hono {
         lookupTable: dep.accounts.lookupTable ? address(dep.accounts.lookupTable) : null,
         // Raw USDC units, as the deployment records it (#mainnet: no faucet, so 0).
         faucetDailyLimit: d.cfg.cluster === "devnet" ? BigInt(dep.params.faucetDailyLimit ?? 0) : 0n,
+        config: address(dep.accounts.config),
       });
     app.route(
       "/v1/actions",

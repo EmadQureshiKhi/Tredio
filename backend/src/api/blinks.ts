@@ -67,6 +67,8 @@ const DAY = 86_400;
 /** The top of the method's 0 to 100 scale (raw units): a series opened there has an Up that cannot win. */
 const SCALE_TOP = 100_000_000n;
 const MAX_TX_BYTES = 1_232;
+/** The config's pause bit for perp opens (programs/tredio/src/state.rs `pause::PERPS`): it stops `request_open` only; closes, liquidations and settlement go on. */
+export const PAUSE_PERPS = 1 << 3;
 
 export interface BlinkTrend {
   identifier: string;
@@ -105,6 +107,8 @@ export interface BlinkChain {
   position(account: Address, seriesId: bigint): Promise<{ up: bigint; down: bigint } | null>;
   perpRequest(account: Address, seq: bigint): Promise<{ state: string; isLong: boolean; margin: bigint } | null>;
   lookupTable(): Promise<Parameters<typeof compressTransactionMessageUsingAddressLookupTables>[1] | null>;
+  /** The program config's pause bits (`PAUSE_PERPS` and the rest). */
+  paused(): Promise<number>;
 }
 
 export interface BlinkDeps {
@@ -167,17 +171,20 @@ export function blinkRoutes(d: BlinkDeps): Hono {
   /** What a trend's Blink offers now, or why it offers nothing. */
   async function offer(identifier: string) {
     const trend = await d.chain.trend(identifier);
-    if (!trend) return { trend: null, series: null, asks: null } as const;
-    const series = trend.status === "Active" || trend.status === "Cooling" ? await d.chain.daySeries(trend.number) : null;
+    if (!trend) return { trend: null, series: null, asks: null, perps: false, perpsPaused: false } as const;
+    const live = trend.status === "Active" || trend.status === "Cooling";
+    const [series, paused] = live ? await Promise.all([d.chain.daySeries(trend.number), d.chain.paused()]) : [null, 0];
     // A series opened at the top of the scale is left out: its Up can never win (the program opens none there now).
     const open = series && series.market && series.expiry > now() + 120 && series.openingIndex < SCALE_TOP ? series : null;
     const asks = open?.market ? await d.chain.bestAsks(open.market) : null;
-    return { trend, series: open, asks } as const;
+    // Perp opens are offered only with a slot and while the program takes them (the admin may pause them alone).
+    const perpsPaused = (paused & PAUSE_PERPS) !== 0;
+    return { trend, series: open, asks, perps: trend.slot !== null && !perpsPaused, perpsPaused } as const;
   }
 
   app.get("/trend/:identifier", async (c) => {
     const identifier = c.req.param("identifier").toLowerCase();
-    const { trend, series, asks } = await offer(identifier);
+    const { trend, series, asks, perps, perpsPaused } = await offer(identifier);
     if (!trend) return err(c, "Tredio has no trend by that name.", 404);
     const title = `${trend.name}: attention ${points(trend.index)}`;
     const live = trend.status === "Active" || trend.status === "Cooling";
@@ -191,25 +198,25 @@ export function blinkRoutes(d: BlinkDeps): Hono {
       return ask !== null ? cents(ask) : fair ? `about ${Math.round(fair[side] * 100)}¢` : "no seller yet";
     };
     const question = series ? `Will attention on ${trend.name} be above ${points(opening)} at ${utc(series.expiry)}? Up pays 1 USDC if it is, Down if it is not. Up ${price("up")}, Down ${price("down")}.` : `${trend.name}'s next 24-hour series has not opened yet.`;
-    const perp = trend.slot !== null ? " Or trade the index itself with a 2x attention perp, filled at the next oracle report." : "";
+    const perp = perps ? " Or trade the index itself with a 2x attention perp, filled at the next oracle report." : perpsPaused && trend.slot !== null ? " New attention perps are paused for now; open ones still close and settle." : "";
     const description = `${question}${perp} Solana devnet: test USDC comes from Tredio's faucet, and your wallet pays the network fee.`;
     const actions: Array<Record<string, unknown>> = [];
     if (series) {
       actions.push({ type: "transaction", label: `Up ${QUICK.up} USDC`, href: `${base(trend.identifier)}/up?amount=${QUICK.up}` });
       actions.push({ type: "transaction", label: `Down ${QUICK.down} USDC`, href: `${base(trend.identifier)}/down?amount=${QUICK.down}` });
     }
-    if (trend.slot !== null) {
+    if (perps) {
       actions.push({ type: "transaction", label: `Long 2x · ${QUICK.long} USDC`, href: `${base(trend.identifier)}/long?amount=${QUICK.long}` });
       actions.push({ type: "transaction", label: `Short 2x · ${QUICK.short} USDC`, href: `${base(trend.identifier)}/short?amount=${QUICK.short}` });
     }
-    const kinds = [...(series ? ["up", "down"] : []), ...(trend.slot !== null ? ["long", "short"] : [])];
+    const kinds = [...(series ? ["up", "down"] : []), ...(perps ? ["long", "short"] : [])];
     if (kinds.length > 0) {
       actions.push({
         type: "transaction",
         label: "Trade",
         href: `${base(trend.identifier)}/{kind}?amount={amount}`,
         parameters: [
-          { name: "kind", label: "Up, Down, Long or Short", type: "select", required: true, options: kinds.map((k) => ({ label: k === "up" ? "Up" : k === "down" ? "Down" : k === "long" ? "Long 2x" : "Short 2x", value: k })) },
+          { name: "kind", label: perps ? (series ? "Up, Down, Long or Short" : "Long or Short") : "Up or Down", type: "select", required: true, options: kinds.map((k) => ({ label: k === "up" ? "Up" : k === "down" ? "Down" : k === "long" ? "Long 2x" : "Short 2x", value: k })) },
           { name: "amount", label: `USDC (${BLINK_MIN_USDC} to ${BLINK_MAX_USDC})`, type: "number", required: true, min: BLINK_MIN_USDC, max: BLINK_MAX_USDC },
         ],
       });
@@ -227,9 +234,11 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     const account = typeof body?.account === "string" && isAddress(body.account) ? address(body.account) : null;
     if (!account) return err(c, "The request names no wallet (account).");
 
-    const { trend, series, asks } = await offer(identifier);
+    const { trend, series, asks, perps, perpsPaused } = await offer(identifier);
     if (!trend) return err(c, "Tredio has no trend by that name.", 404);
     if (trend.status !== "Active" && trend.status !== "Cooling") return err(c, `${trend.name} is no longer a live trend.`, 422);
+    // While the program refuses perp opens, so does the Blink, before it reads anything else.
+    if ((kind === "long" || kind === "short") && perpsPaused) return err(c, `New attention perps are paused on Tredio for now; open ones still close and settle. ${series ? `Up and Down on ${trend.name} still trade.` : `Try again later, or open ${page(trend.identifier)}.`}`, 422);
     const holdings = await d.chain.holdings(account);
     const wallet = createNoopSigner(account);
     let trade: Parameters<typeof blinkInstructions>[0]["trade"];
@@ -239,7 +248,7 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     if (kind === "up" || kind === "down") {
       if (!series?.market) return err(c, `${trend.name}'s 24-hour series is not open right now; try again after the next one opens.`, 422);
       const tick = blinkTick(asks?.[kind] ?? null);
-      if (tick === null) return err(c, `Nobody is selling ${kind === "up" ? "Up" : "Down"} on ${trend.name} right now; try the other side or a perp.`, 422);
+      if (tick === null) return err(c, `Nobody is selling ${kind === "up" ? "Up" : "Down"} on ${trend.name} right now; try the other side${perps ? " or a perp" : ""}.`, 422);
       const order = blinkOrder(amount, tick);
       if (order.size === 0n) return err(c, "That amount buys less than one lot at this price.");
       trade = { kind, series: { id: series.id, address: series.address, market: series.market }, tick, size: order.size };
@@ -324,8 +333,18 @@ export class SolanaBlinkChain implements BlinkChain {
   private tableCache: { at: number; table: Awaited<ReturnType<typeof fetchAddressesForLookupTables>> } | null = null;
   constructor(
     private readonly rpc: Rpc<SolanaRpcApi>,
-    private readonly o: { trends: () => Promise<Array<{ identifier: string; number: number; slot: number | null; status: string; index: number; updatedAt: number }>>; name: (identifier: string) => Promise<string>; usdcMint: Address; lookupTable: Address | null; faucetDailyLimit: bigint },
+    private readonly o: { trends: () => Promise<Array<{ identifier: string; number: number; slot: number | null; status: string; index: number; updatedAt: number }>>; name: (identifier: string) => Promise<string>; usdcMint: Address; lookupTable: Address | null; faucetDailyLimit: bigint; config: Address },
+    private readonly now: () => number = Date.now,
   ) {}
+
+  private pausedCache: { at: number; bits: number } | null = null;
+  /** The config's pause bits, read at most every 30 seconds (a Blink client may poll the GET). */
+  async paused(): Promise<number> {
+    if (this.pausedCache && this.now() - this.pausedCache.at < 30_000) return this.pausedCache.bits;
+    const bits = (await tredio.fetchConfig(this.rpc, this.o.config, { commitment: "confirmed" })).data.paused;
+    this.pausedCache = { at: this.now(), bits };
+    return bits;
+  }
 
   async trend(identifier: string): Promise<BlinkTrend | null> {
     const all = await this.o.trends();
