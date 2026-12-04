@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder, type V0CompiledTransactionMessage } from "@solana/kit";
 import { pdas, TREDIO_FAUCET_PROGRAM_ADDRESS, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
 import { ACTION_VERSION, type BlinkChain, blinkAmount, blinkRoutes } from "../src/api/blinks";
 
@@ -63,7 +63,8 @@ describe("Blinks (Solana Actions)", () => {
     expect(body.message).toContain("draws 5 test USDC");
     expect(body.links.next).toEqual({ type: "post", href: "/v1/actions/trend/person%3Ajensen-huang/up/done?series=119" });
     const tx = getTransactionDecoder().decode(Buffer.from(body.transaction, "base64"));
-    const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    // The action builds v0 transactions.
+    const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes) as V0CompiledTransactionMessage;
     // One signature slot, empty, for the wallet, which is also the fee payer.
     expect(Object.keys(tx.signatures)).toEqual([WALLET]);
     expect(Object.values(tx.signatures)[0]).toBeNull();
@@ -83,7 +84,7 @@ describe("Blinks (Solana Actions)", () => {
     expect(body.message).toContain("2x long");
     expect(body.message).not.toContain("opens your Tredio account");
     expect(body.links.next.href).toBe("/v1/actions/trend/person%3Ajensen-huang/long/done?seq=7");
-    const msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(Buffer.from(body.transaction, "base64")).messageBytes);
+    const msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(Buffer.from(body.transaction, "base64")).messageBytes) as V0CompiledTransactionMessage;
     expect(msg.instructions).toHaveLength(3);
     const position = await pdas.perpPosition(await pdas.walletAccount(address(WALLET)), 7n);
     expect(msg.staticAccounts).toContain(position);

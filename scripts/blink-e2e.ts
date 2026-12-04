@@ -58,18 +58,19 @@ if (args.includes("--local")) {
 const live = ((await (await fetch("https://api.tredio.bid/v1/trends")).json()) as { trends: Array<{ identifier: string; status: string }> }).trends.filter((t) => t.status === "active").map((t) => t.identifier);
 const candidates = value("--trend") ? [value("--trend")!] : live;
 let trend = "";
-let action: { title: string; links: { actions: Array<{ label: string; href: string }> } } | null = null;
+type Action = { title: string; links?: { actions: Array<{ label: string; href: string }> } };
+let action: Action | null = null;
 for (const id of candidates) {
   const res = await call(`/v1/actions/trend/${encodeURIComponent(id)}`);
-  const a = (await res.json()) as typeof action & { links?: unknown };
-  if (res.ok && a?.links && (a.links as { actions: Array<{ label: string }> }).actions.some((x) => x.label.startsWith("Up"))) {
+  const a = (await res.json()) as Action;
+  if (res.ok && a.links?.actions.some((x) => x.label.startsWith("Up"))) {
     trend = id;
     action = a;
     break;
   }
 }
 if (!action) fail("no live trend offers Up and Down now");
-console.log(`ok    GET action: "${action!.title}" with ${action!.links.actions.map((x) => x.label).join(" | ")}`);
+console.log(`ok    GET action: "${action!.title}" with ${action!.links!.actions.map((x) => x.label).join(" | ")}`);
 
 // 2. A new wallet with a little SOL.
 const wallet = await generateKeyPairSigner();
@@ -102,7 +103,7 @@ async function trade(href: string): Promise<string> {
 }
 
 // 3. Up for 5 USDC: one transaction opens the account, draws, deposits and buys.
-const up = action!.links.actions.find((x) => x.label.startsWith("Up"))!;
+const up = action!.links!.actions.find((x) => x.label.startsWith("Up"))!;
 const held = await trade(up.href);
 if (!/^You hold [\d.,]+ Up$/.test(held)) fail(`expected to hold Up, the card says "${held}"`);
 const account = await pdas.walletAccount(wallet.address);
@@ -111,7 +112,7 @@ if (acct.data.wallet !== wallet.address) fail("the account is not owned by the w
 console.log(`ok    the wallet owns Tredio account ${account}, holding ${(Number(acct.data.usdc) / 1e6).toFixed(2)} USDC besides its Up`);
 
 // 4. A 2x long from the account it now has.
-const long = action!.links.actions.find((x) => x.label.startsWith("Long"));
+const long = action!.links!.actions.find((x) => x.label.startsWith("Long"));
 if (long) {
   const title = await trade(long.href.replace(/amount=\d+/, "amount=2"));
   if (!/^Long 2x (requested|open)$/.test(title)) fail(`expected a long, the card says "${title}"`);

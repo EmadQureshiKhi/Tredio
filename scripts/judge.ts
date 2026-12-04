@@ -178,13 +178,13 @@ if (!QUICK) {
     },
     {
       name: "Typecheck",
-      // Every package's typecheck script ends in tsc, so the flag reaches each compiler.
-      cmd: ["pnpm", "-r", "--if-present", "run", "typecheck", "--incremental", "false"],
+      // Every package's typecheck script ends in tsc, so the flag reaches each compiler; then the scripts (scripts/tsconfig.json).
+      cmd: ["sh", "-c", "pnpm -r --if-present run typecheck --incremental false && pnpm exec tsc -p scripts"],
       network: null,
       stream: false,
       env: { NEXT_DIST_DIR: ".next-check" },
       around: hermeticTypecheck,
-      detail: (out) => `${done(out, "typecheck")} packages`,
+      detail: (out) => `${done(out, "typecheck")} packages and scripts/`,
     },
     {
       name: "Lint",

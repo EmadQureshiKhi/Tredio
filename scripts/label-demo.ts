@@ -46,7 +46,7 @@ export async function e2eAccounts(): Promise<Address[]> {
   return [...out];
 }
 
-const accounts = await programAccounts(rpc, tredio.TRADING_ACCOUNT_DISCRIMINATOR, tredio.getTradingAccountDecoder(), undefined, [{ dataSize: BigInt(tredio.getTradingAccountSize()) }]);
+const accounts = await programAccounts(rpc, tredio.TRADING_ACCOUNT_DISCRIMINATOR, tredio.getTradingAccountDecoder(), undefined, [{ dataSize: tredio.getTradingAccountSize() }]);
 const byAddress = new Map(accounts.map((a) => [a.address as string, a.data]));
 
 if (command === "list") {

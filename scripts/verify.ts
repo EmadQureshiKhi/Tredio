@@ -30,6 +30,8 @@ const D = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "ut
   /** The reproducible builds' hashes (solana-verify get-executable-hash), per program library name. */
   builds?: Record<string, string>;
   oracle: { signers: Address[]; threshold: number };
+  /** The enclave signer: where it answers, the image digest its attestation must name, and the coordinator it trusts. */
+  enclave?: { url: string; imageDigest: string; coordinator: string };
 };
 // With no key, everything goes to the public endpoint, which answers bursts with 429: wait it out (up to three minutes a call) rather than fail.
 const rpc = readRpc(CLUSTER, { maxWaitMs: 180_000 });
@@ -131,10 +133,14 @@ check("The signer set is the one deployments names", JSON.stringify([...reg.sign
 if (D.enclave) {
   const E = D.enclave as { url: string; imageDigest: string; coordinator: string };
   const nonce = `vf${crypto.randomUUID().replaceAll("-", "")}`;
-  const att = await fetch(`${E.url}/attestation?nonce=${nonce}`).then((r) => r.json() as Promise<{ address: string; token: string }>, () => null);
+  // An enclave that is down (Cloudflare answers with an HTML error page) fails this check; the rest still runs.
+  const att = await fetch(`${E.url}/attestation?nonce=${nonce}`, { signal: AbortSignal.timeout(20_000) })
+    .then((r) => (r.ok ? (r.json() as Promise<{ address: string; token: string }>) : null))
+    .catch(() => null);
   const verdict = att ? await verifyEnclaveToken(att.token, { signer: att.address, nonce, imageDigest: E.imageDigest, coordinatorKey: E.coordinator }, await attestationKeys()) : null;
   check("The enclave signer's attestation verifies, for a key in the set", !!verdict?.ok && reg.signers.includes(att!.address), verdict ? (verdict.ok ? `${verdict.claims?.hwmodel}, ${verdict.claims?.swname}, image ${E.imageDigest.slice(7, 19)}...` : verdict.problems.join("; ")) : "the enclave did not answer");
-}const live = reg.trends.filter((t) => t.status !== "retired");
+}
+const live = reg.trends.filter((t) => t.status !== "retired");
 const fresh = live.filter((t) => now - t.updated_at <= reg.params.stalenessLimit);
 info("Live trends", `${live.length} (${fresh.length} fresh within ${reg.params.stalenessLimit} s): ${live.map((t) => `${t.id} ${(t.index / 1e6).toFixed(2)}`).join(", ")}`);
 

@@ -26,7 +26,10 @@ const E = D.enclave;
 const nonce = `v${crypto.randomUUID().replaceAll("-", "")}`;
 const res = await fetch(`${E.url}/attestation?nonce=${nonce}`);
 if (!res.ok) {
-  console.log(`verify:enclave: the enclave answered ${res.status}: ${await res.text()}`);
+  // A proxy's error page is HTML: its title says enough (525: the enclave's TLS is not up).
+  const body = await res.text();
+  const title = /<title>([^<]*)<\/title>/i.exec(body)?.[1]?.trim();
+  console.log(`verify:enclave: the enclave answered ${res.status}${title ? ` (${title})` : `: ${body.slice(0, 200)}`}`);
   process.exit(1);
 }
 const { address, token } = (await res.json()) as { address: string; token: string };
