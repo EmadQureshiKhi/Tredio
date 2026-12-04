@@ -134,8 +134,14 @@ export interface CheckContext {
   minConfirmNetflowUsd: number;
 }
 
-/** How far ahead of the chain's last run id (or the signer's clock, in seconds) a report's run id may go. */
-export const MAX_RUN_ID_LEAD = 64n;
+/**
+ * Run ids track the clock in milliseconds (the registry's ids are millisecond-scale), and a report's run
+ * id may be at most this far ahead of the chain's last run id or the signer's clock: two minutes, so a
+ * coordinator whose clock runs a little ahead is still signed for.
+ */
+export const MAX_RUN_ID_LEAD = 120_000n;
+/** A signer's clock (unix seconds) as a run id. */
+export const runIdClock = (nowSec: number): bigint => BigInt(Math.floor(nowSec)) * 1000n;
 
 /**
  * An observation time within the signer's clock and the program's own window: no further ahead than
@@ -159,7 +165,8 @@ export function checkReport(p: ReportProposal, c: CheckContext): string | null {
   if (r.registry !== c.registry) return "another registry";
   if (r.runId <= c.chain.lastRunId) return "run id not above the chain's";
   // The registry keeps the highest run id for good: a far-ahead one would make every later report stale.
-  const ceiling = (c.chain.lastRunId > BigInt(c.now) ? c.chain.lastRunId : BigInt(c.now)) + MAX_RUN_ID_LEAD;
+  const clock = runIdClock(c.now);
+  const ceiling = (c.chain.lastRunId > clock ? c.chain.lastRunId : clock) + MAX_RUN_ID_LEAD;
   if (r.runId > ceiling) return "run id too far ahead of the chain's and the clock";
   const time = timeProblem(r.observedAt, c);
   if (time) return time;

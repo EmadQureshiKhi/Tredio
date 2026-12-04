@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_RUN_ID_LEAD } from "../src/proposal";
+import { MAX_RUN_ID_LEAD, runIdClock } from "../src/proposal";
 import { hashOf, readJson, SignedRuns, writeAtomic } from "../src/signer-state";
 
 const dir = mkdtempSync(join(tmpdir(), "signer-state-"));
@@ -40,24 +40,41 @@ describe("a signer's record of the run ids it signed", () => {
     expect(failing.size).toBe(0);
   });
 
+  test("a host that lost its record signs again once the clock passes its floor, even when the chain's run ids are ahead of the clock in seconds", () => {
+    // Devnet on 2026-12-04: the registry's last run id was millisecond-scale, far above the clock in seconds. With
+    // ids and the lead in seconds the floor (chain + lead) equalled the ceiling (chain + lead), so no id was left to sign.
+    const chainLast = 1_796_258_541_500n;
+    const lostAtSec = 1_796_409_000;
+    const runs = new SignedRuns(MAX_RUN_ID_LEAD);
+    runs.lost(lostAtSec);
+    runs.prune(chainLast);
+    const nowSec = lostAtSec + 121;
+    const clock = runIdClock(nowSec);
+    const ceiling = (chainLast > clock ? chainLast : clock) + MAX_RUN_ID_LEAD;
+    // The coordinator's next id (the clock in milliseconds) is above the floor and within the ceiling.
+    expect(clock > runs.floor!).toBe(true);
+    expect(clock <= ceiling).toBe(true);
+    expect(runs.claim(clock, A, nowSec)).toBeNull();
+  });
+
   test("a lost record refuses every run id the key may have signed before, until the chain passes them", () => {
     const runs = new SignedRuns(MAX_RUN_ID_LEAD);
     expect(runs.restore({ v: 1, runs: [["12", "zz", 1]] })).toBe(false);
     expect(runs.restore("garbage")).toBe(false);
     runs.lost(1_000);
-    expect(runs.problem(2_000n, A)).toContain("not ready");
-    // The chain's last run id is below the time of loss: the floor is that time plus the lead.
-    runs.prune(990n);
-    expect(runs.floor).toBe(1_000n + MAX_RUN_ID_LEAD);
-    expect(runs.claim(1_000n + MAX_RUN_ID_LEAD, A, 1)).toContain("lost its record");
-    expect(runs.claim(1_001n + MAX_RUN_ID_LEAD, A, 1)).toBeNull();
+    expect(runs.problem(2_000_000n, A)).toContain("not ready");
+    // The chain's last run id is below the time of loss (run ids are milliseconds): the floor is that time plus the lead.
+    runs.prune(990_000n);
+    expect(runs.floor).toBe(1_000_000n + MAX_RUN_ID_LEAD);
+    expect(runs.claim(1_000_000n + MAX_RUN_ID_LEAD, A, 1)).toContain("lost its record");
+    expect(runs.claim(1_000_001n + MAX_RUN_ID_LEAD, A, 1)).toBeNull();
     // A chain ahead of the clock sets the floor from its own last id.
     const ahead = new SignedRuns(MAX_RUN_ID_LEAD);
     ahead.lost(1_000);
-    ahead.prune(5_000n);
-    expect(ahead.floor).toBe(5_000n + MAX_RUN_ID_LEAD);
+    ahead.prune(5_000_000n);
+    expect(ahead.floor).toBe(5_000_000n + MAX_RUN_ID_LEAD);
     // Once the chain is past the floor it no longer matters.
-    ahead.prune(5_000n + MAX_RUN_ID_LEAD);
+    ahead.prune(5_000_000n + MAX_RUN_ID_LEAD);
     expect(ahead.floor).toBeNull();
   });
 

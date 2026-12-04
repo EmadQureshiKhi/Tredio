@@ -53,7 +53,7 @@ export const MAX_SIGNED_RUNS = 10_000;
  */
 export class SignedRuns {
   private readonly runs = new Map<string, { hash: string; at: number }>();
-  /** Unix seconds at which the record was lost, until the floor is set from the chain. */
+  /** When the record was lost, as a run id (unix milliseconds), until the floor is set from the chain. */
   private lostAt: number | null = null;
   /** Run ids at or below this are refused (the record of them was lost). */
   floor: bigint | null = null;
@@ -69,7 +69,7 @@ export class SignedRuns {
 
   /** The record was lost at `nowSec`: refuse every id this signer may have signed before. */
   lost(nowSec: number): void {
-    this.lostAt = nowSec;
+    this.lostAt = nowSec * 1000;
   }
 
   /** Takes back a saved record; false when it is not one (the caller then calls `lost`). */

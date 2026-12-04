@@ -20,7 +20,7 @@ import { COORDINATOR_HEADERS, coordinatorMessage, listingBytes, measure, type Me
 import { type Identifiers, type LiveTrend, readRegistry } from "@tredio/sdk";
 import { waitingPerpRequests } from "./perp-requests";
 import { allocate, assetClassOf, baseOf, type Candidate, decide, freeListing } from "./plan";
-import type { ListingProposal, Proposal, ReportProposal } from "./proposal";
+import { type ListingProposal, type Proposal, type ReportProposal, runIdClock } from "./proposal";
 import { assetClassCode, type NewTrend, type Update } from "./types";
 
 /** The registry's status code of a retired trend (registry.rs STATUS_RETIRED). */
@@ -389,9 +389,11 @@ export class Oracle {
     );
 
     const result: RunResult = { runId: null, sampled: sample.trends.length + listings.length, created: [], updated: 0, txs: [] };
-    // Above the chain's last run id and every id this coordinator asked for in earlier runs (ids track
-    // the clock in seconds, and a run asks for a few at most).
-    const firstRunId = chain.lastRunId + 1n > BigInt(observedAt) ? chain.lastRunId + 1n : BigInt(observedAt);
+    // Above the chain's last run id and every id this coordinator asked for in earlier runs: ids track the
+    // clock in milliseconds (a run asks for a few at most), so a signer that lost its record of signed ids,
+    // which refuses ids up to its loss time plus the lead, signs again once the clock passes that.
+    const clockId = runIdClock(observedAt);
+    const firstRunId = chain.lastRunId + 1n > clockId ? chain.lastRunId + 1n : clockId;
     const reported = await this.reportUpdates(decided.updates, firstRunId, observedAt, chain, readingsOf);
     result.txs.push(...reported.txs);
     result.updated = reported.updated;

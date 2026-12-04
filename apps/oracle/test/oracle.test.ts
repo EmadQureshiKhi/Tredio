@@ -3,7 +3,7 @@ import { address } from "@solana/kit";
 import { listingBytes, METHOD as METHOD_WITH_TRANSITION, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
-import { type CheckContext, checkListing, checkReport, parseListing, parseReport } from "../src/proposal";
+import { type CheckContext, checkListing, checkReport, MAX_RUN_ID_LEAD, parseListing, parseReport } from "../src/proposal";
 import { refusedItemsOf, updatesPerReport } from "../src/oracle";
 import type { Status } from "../src/types";
 
@@ -168,8 +168,8 @@ describe("a signer's checks", () => {
   });
 
   test("refuses a run id far ahead (the registry would keep it for good), an empty report, and a time the program would refuse", () => {
-    expect(checkReport(report(good, { runId: BigInt(NOW) + 64n }), ctx())).toBeNull();
-    expect(checkReport(report(good, { runId: BigInt(NOW) + 65n }), ctx())).toContain("too far ahead");
+    expect(checkReport(report(good, { runId: BigInt(NOW) * 1000n + MAX_RUN_ID_LEAD }), ctx())).toBeNull();
+    expect(checkReport(report(good, { runId: BigInt(NOW) * 1000n + MAX_RUN_ID_LEAD + 1n }), ctx())).toContain("too far ahead");
     expect(checkReport(report(good, { runId: 2n ** 64n - 1n }), ctx())).toContain("too far ahead");
     const empty = { kind: "report" as const, bytes: Buffer.from(reportBytes(REGISTRY, 11n, BigInt(NOW), [])).toString("base64"), items: [] };
     expect(checkReport(empty, ctx())).toBe("a report with no updates");
