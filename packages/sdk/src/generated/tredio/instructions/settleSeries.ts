@@ -16,7 +16,7 @@ export const SETTLE_SERIES_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([1
 export function getSettleSeriesDiscriminatorBytes(): ReadonlyUint8Array { return fixEncoderSize(getBytesEncoder(), 8).encode(SETTLE_SERIES_DISCRIMINATOR); }
 
 export type SettleSeriesInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountConfig extends string | AccountMeta<string> = string, TAccountRegistry extends string | AccountMeta<string> = string, TAccountSeries extends string | AccountMeta<string> = string, TRemainingAccounts extends readonly AccountMeta<string>[] = []> =
-Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountConfig extends string ? ReadonlyAccount<TAccountConfig> : TAccountConfig, TAccountRegistry extends string ? ReadonlyAccount<TAccountRegistry> : TAccountRegistry, TAccountSeries extends string ? WritableAccount<TAccountSeries> : TAccountSeries, ...TRemainingAccounts]>;
+Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array> & InstructionWithAccounts<[TAccountConfig extends string ? ReadonlyAccount<TAccountConfig> : TAccountConfig, TAccountRegistry extends string ? WritableAccount<TAccountRegistry> : TAccountRegistry, TAccountSeries extends string ? WritableAccount<TAccountSeries> : TAccountSeries, ...TRemainingAccounts]>;
 
 export type SettleSeriesInstructionData = { discriminator: ReadonlyUint8Array;  };
 
@@ -36,6 +36,7 @@ export function getSettleSeriesInstructionDataCodec(): FixedSizeCodec<SettleSeri
 
 export type SettleSeriesAsyncInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountRegistry extends InstructionAccountInput = InstructionAccountInput, TAccountSeries extends InstructionAccountInput = InstructionAccountInput> =  {
   config?: TAccountConfig;
+/** Written: the series releases its hold on the captured settlement. */
 registry: TAccountRegistry;
 series: TAccountSeries;
 }
@@ -49,7 +50,7 @@ const programAddress = typeof programAddressInput === 'string' ? programAddressI
 const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
 
  // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, registry: { value: input.registry ?? null, isSigner: false, isWritable: false }, series: { value: input.series ?? null, isSigner: false, isWritable: true } }
+const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, registry: { value: input.registry ?? null, isSigner: false, isWritable: true }, series: { value: input.series ?? null, isSigner: false, isWritable: true } }
 const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
 
 
@@ -63,6 +64,7 @@ return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), get
 
 export type SettleSeriesInput<TAccountConfig extends InstructionAccountInput = InstructionAccountInput, TAccountRegistry extends InstructionAccountInput = InstructionAccountInput, TAccountSeries extends InstructionAccountInput = InstructionAccountInput> =  {
   config: TAccountConfig;
+/** Written: the series releases its hold on the captured settlement. */
 registry: TAccountRegistry;
 series: TAccountSeries;
 }
@@ -76,7 +78,7 @@ const programAddress = typeof programAddressInput === 'string' ? programAddressI
 const getAccountMeta = getAccountMetaFactory(programAddress, 'programId');
 
  // Original accounts.
-const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, registry: { value: input.registry ?? null, isSigner: false, isWritable: false }, series: { value: input.series ?? null, isSigner: false, isWritable: true } }
+const originalAccounts = { config: { value: input.config ?? null, isSigner: false, isWritable: false }, registry: { value: input.registry ?? null, isSigner: false, isWritable: true }, series: { value: input.series ?? null, isSigner: false, isWritable: true } }
 const accounts = originalAccounts as Record<keyof typeof originalAccounts, ResolvedInstructionAccount>;
 
 
@@ -88,6 +90,7 @@ return Object.freeze({ accounts: [getAccountMeta("config", accounts.config), get
 export type ParsedSettleSeriesInstruction<TProgram extends string = typeof TREDIO_PROGRAM_ADDRESS, TAccountMetas extends readonly AccountMeta[] = readonly AccountMeta[]> = { programAddress: Address<TProgram>;
 accounts: {
 config: TAccountMetas[0];
+/** Written: the series releases its hold on the captured settlement. */
 registry: TAccountMetas[1];
 series: TAccountMetas[2];
 };

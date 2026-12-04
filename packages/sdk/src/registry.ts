@@ -23,6 +23,41 @@ export interface Trend {
 export const SLOTS = 64;
 /** A retired trend keeps its slot this long before a listing may take it (the program's rule). */
 export const SLOT_REUSE_AFTER = 10 * 86_400;
+/** Settlements a trend holds for series that have not settled; opening another series waits for one to settle (`SETTLED_LEN`). */
+export const SETTLED_LEN = 32;
+/** A settlement stored before the program counted its series is kept this long after its expiry (`LEGACY_HOLD`). */
+export const LEGACY_HOLD = 9 * 86_400;
+const SETTLED_FINAL = 1;
+
+/** Whether a series may still read this stored settlement (the program's `Settled::is_live`). */
+export function settlementLive(e: tredio.Settled, now: number): boolean {
+  if (e.state === 0) return false;
+  return e.held === 1 ? e.refs > 0 : now < Number(e.expiry) + LEGACY_HOLD;
+}
+
+/** Series of a trend that may still read a settlement: expiries waiting for their observation and stored settlements still held (`live_settlements`). */
+export function liveSettlements(slot: tredio.Slot, now: number): number {
+  return slot.pendingCount + slot.settled.filter((e) => settlementLive(e, now)).length;
+}
+
+/**
+ * The settlement of a series of `expiry` in its trend's slot, as `settle_series` reads it: the
+ * stored value, or a retired trend's final index from its retirement on. Not finalized means the
+ * series waits for its observation (and voids two days after its expiry without one).
+ */
+export function settlementOf(slot: tredio.Slot, expiry: bigint | number): { finalized: boolean; value: bigint } {
+  const e = BigInt(expiry);
+  const stored = slot.settled.find((x) => x.expiry === e && x.state === SETTLED_FINAL);
+  if (stored) return { finalized: true, value: stored.value };
+  if (slot.status === 3 && slot.statusSince <= e) return { finalized: true, value: slot.index };
+  return { finalized: false, value: 0n };
+}
+
+/** Whether a listing may take `slot` now: empty, or retired long enough ago with every series of its trend settled. */
+export function slotFree(slot: tredio.Slot, now: number): boolean {
+  if (!STATUS[slot.status]) return true;
+  return slot.status === 3 && now - Number(slot.statusSince) >= SLOT_REUSE_AFTER && !slot.settled.some((e) => settlementLive(e, now));
+}
 
 export interface LiveTrend extends Trend {
   /** Registered series expiries at or before now: the next observation settles them. */
@@ -100,10 +135,8 @@ export async function readRegistry(rpc: Rpc<SolanaRpcApi>, registry: Address, id
   for (let slot = 0; slot < r.slots.length; slot++) {
     const s = r.slots[slot]!;
     const status = STATUS[s.status];
-    if (!status || (status === "retired" && now - Number(s.statusSince) >= SLOT_REUSE_AFTER)) {
-      freeSlots.push(slot);
-      if (!status) continue;
-    }
+    if (slotFree(s, now)) freeSlots.push(slot);
+    if (!status) continue;
     const pending = s.pending.slice(0, s.pendingCount).map(Number);
     trends.push({
       slot,
