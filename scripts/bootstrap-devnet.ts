@@ -59,7 +59,7 @@ if (!(await exists(registryKey.address))) {
   const init = await tredio.getInitRegistryInstructionAsync({
     registry: registryKey.address,
     admin,
-    params: { stalenessLimit: 900n, maxMoveBps: 5_000n, attentionFloor: 5_000_000n, coolingWindow: 3_600n, retireWindow: 7_200n, staleRetireWindow: 21_600n, settlementTolerance: 900n, maxReportAge: 600n, maxFutureSkew: 60n },
+    params: { stalenessLimit: 900n, maxMoveBps: 2_000n, attentionFloor: 5_000_000n, coolingWindow: 3_600n, retireWindow: 7_200n, staleRetireWindow: 21_600n, settlementTolerance: 900n, maxReportAge: 600n, maxFutureSkew: 60n },
     signers: oracleSigners.map((s) => s.address),
     threshold: THRESHOLD,
   });
@@ -88,7 +88,7 @@ const deployment = {
   roles: { admin: admin.address, upgradeAuthority: admin.address, sponsor: sponsor.address, ticketSigner: ticketSigner.address, treasury: admin.address },
   oracle: { signers: oracleSigners.map((s) => s.address), threshold: THRESHOLD },
   params: {
-    registry: { stalenessLimit: 900, maxMoveBps: 5_000, attentionFloor: 5_000_000, coolingWindow: 3_600, retireWindow: 7_200, staleRetireWindow: 21_600, settlementTolerance: 900, maxReportAge: 600, maxFutureSkew: 60 },
+    registry: { stalenessLimit: 900, maxMoveBps: 2_000, attentionFloor: 5_000_000, coolingWindow: 3_600, retireWindow: 7_200, staleRetireWindow: 21_600, settlementTolerance: 900, maxReportAge: 600, maxFutureSkew: 60 },
     seriesTestWindow: 900,
     bookTakerFeeBps: 20,
     maxOpenInterestPerSide: 250_000_000_000,
