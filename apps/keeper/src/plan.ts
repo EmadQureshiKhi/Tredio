@@ -2,7 +2,7 @@
 // (liquidations, filling pending perp requests, retired settlements), then pay out (series
 // settlement, graduation), then lifecycle, then new series and markets, then funding marks and
 // cleanup of expired markets. Pure, so it is tested without a chain.
-import { equity, fairUpUsdc, liquidatable } from "@tredio/sdk";
+import { equity, fairUpUsdc, liquidatable, liveSettlements, SETTLED_LEN, settlementOf } from "@tredio/sdk";
 import type { Snapshot } from "./snapshot";
 
 export type ActionKind =
@@ -76,15 +76,18 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
     }
   }
 
-  // Pending perp requests: filled once a newer report exists, refunded after their deadline.
+  // Pending perp requests: filled once a newer report exists. An open is refunded after its
+  // deadline; a close has none (it fills at the next report, or settles if the trend retired first).
   for (const p of s.positions) {
     if (p.data.state !== 0 && p.data.state !== 2) continue;
     const slot = rawSlot(p.data.slot);
     if (!slot || slot.number !== p.data.trendNumber) continue;
     const hist = Array.from({ length: slot.historyLen }, (_, k) => slot.history[(slot.historyHead + k) % slot.history.length]!);
     const newer = hist.some((c) => c.run > p.data.requestRun);
-    const late = now > Number(p.data.deadline) || slot.status === 3;
-    if (newer || late) out.push({ key: `execute:${p.address}`, kind: "executePerp", reason: newer ? "a newer report exists" : "deadline passed", args: { position: p.address, account: p.data.account, trendNumber: p.data.trendNumber, rentPayer: p.data.rentPayer } });
+    const retiredTrend = slot.status === 3;
+    const late = p.data.state === 0 ? now > Number(p.data.deadline) || retiredTrend : retiredTrend;
+    const reason = newer ? "a newer report exists" : p.data.state === 0 ? "deadline passed" : "trend retired";
+    if (newer || late) out.push({ key: `execute:${p.address}`, kind: "executePerp", reason, args: { position: p.address, account: p.data.account, trendNumber: p.data.trendNumber, rentPayer: p.data.rentPayer } });
   }
 
   let retired = 0;
@@ -95,14 +98,12 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
     out.push({ key: `settleRetired:${p.address}`, kind: "settleRetired", reason: "trend retired", args: { position: p.address, account: p.data.account, trendNumber: p.data.trendNumber, rentPayer: p.data.rentPayer } });
   }
 
+  // Settling also releases the series' hold on its stored settlement, which lets the trend open more.
   for (const v of s.series) {
     const d = v.data;
     if (d.outcome !== 0 || now < Number(d.expiry) + cfg.settleDelaySec) continue;
     const slot = rawSlot(d.slot);
-    const settled =
-      !!slot &&
-      slot.number === d.trendNumber &&
-      (Array.from({ length: slot.settledLen }, (_, k) => slot.settled[(slot.settledHead + k) % slot.settled.length]!).some((x) => x.expiry === d.expiry && x.state === 1n) || (slot.status === 3 && Number(slot.statusSince) <= Number(d.expiry)));
+    const settled = !!slot && slot.number === d.trendNumber && slot.status !== 0 && settlementOf(slot, d.expiry).finalized;
     if (settled || now >= Number(d.expiry) + VOID_GRACE) out.push({ key: `settle:${d.id}`, kind: "settleSeries", reason: settled ? "settlement captured" : "void grace passed", args: { series: v.address } });
   }
 
@@ -120,9 +121,14 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
 
   for (const t of live) {
     if (t.status !== "active" || !fresh(t) || t.index >= INDEX_CAP_UNITS) continue;
+    // A trend holding a settlement for every one of its 32 places opens nothing until a series settles (above).
+    let room = SETTLED_LEN - liveSettlements(rawSlot(t.slot)!, now);
     for (const w of cfg.windows) {
+      if (room <= 0) break;
       const head = s.heads.find((h) => h.data.trendNumber === t.number && Number(h.data.window) === w);
-      if (!head || now >= Number(head.data.latestExpiry)) out.push({ key: `open:${t.number}:${w}`, kind: "openSeries", reason: head ? "previous series expired" : "first series", args: { slot: t.slot, number: t.number, window: w } });
+      if (head && now < Number(head.data.latestExpiry)) continue;
+      out.push({ key: `open:${t.number}:${w}`, kind: "openSeries", reason: head ? "previous series expired" : "first series", args: { slot: t.slot, number: t.number, window: w } });
+      room--;
     }
   }
 

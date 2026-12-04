@@ -37,7 +37,7 @@ function slotArgs(o: { number: number; status: number; index: number; history?: 
     settledLen: 0,
     pad: new Uint8Array(5),
     pending: Array.from({ length: 64 }, () => 0n),
-    settled: Array.from({ length: 32 }, () => ({ expiry: 0n, value: 0n, state: 0n })),
+    settled: Array.from({ length: 32 }, () => ({ expiry: 0n, value: 0n, state: 0, held: 0, pad: new Uint8Array(2), refs: 0 })),
     history,
   };
 }
