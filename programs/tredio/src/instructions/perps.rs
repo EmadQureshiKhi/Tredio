@@ -657,7 +657,8 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
         if !acceptable(index) {
             return refund_or_reopen(ctx, 2);
         }
-        return close(ctx, index, now, false);
+        // Funding of a retired trend stops at its retirement, as `poke_perp` and `settle_retired` keep it.
+        return close(ctx, index, if retired { retired_at } else { now }, false);
     }
     let Fill::At(cp) = fill else {
         // No newer report in time, or its first one left the history: the open is refunded.

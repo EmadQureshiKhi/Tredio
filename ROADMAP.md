@@ -11,7 +11,7 @@ This page is the order of work from here, and each item says where it stands now
 2. **An independent audit, then the keys.**
    The programs have integration tests, invariant fuzzing, static checks, a Lean model of the money rules, and an external review whose findings are fixed with regression tests ([SECURITY.md](SECURITY.md)).
    An independent audit firm reviews `tredio` next.
-   The upgrade authority already sits behind a 2-of-3 Squads multisig on devnet; the admin role moves there next, and mainnet's members are independent.
+   The upgrade authority and the admin role sit behind a 2-of-3 Squads multisig on devnet; mainnet's members are independent, with a time lock.
 3. **Fresher readings.**
    The oracle leaves any reading past its window out of the blend, so a slow source only narrows the index; mainnet runs every source on a paid plan.
 4. **Budgets that persist.**

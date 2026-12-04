@@ -5661,6 +5661,11 @@
       "code": 6070,
       "name": "NotFirstLayout",
       "msg": "not a trading account of the first layout"
+    },
+    {
+      "code": 6071,
+      "name": "ReportsPauseNeedsAdmin",
+      "msg": "only the admin pauses oracle reports"
     }
   ],
   "types": [

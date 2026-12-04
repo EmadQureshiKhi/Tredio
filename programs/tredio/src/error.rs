@@ -144,4 +144,6 @@ pub enum TredioError {
     ResumeNeedsAdmin,
     #[msg("not a trading account of the first layout")]
     NotFirstLayout,
+    #[msg("only the admin pauses oracle reports")]
+    ReportsPauseNeedsAdmin,
 }

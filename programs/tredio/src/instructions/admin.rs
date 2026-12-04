@@ -3,7 +3,7 @@ use anchor_spl::token::{Mint, Token, TokenAccount};
 
 use crate::error::TredioError;
 use crate::events::{AccountLabelled, ConfigChanged, OperatorSet};
-use crate::state::{Config, Operator, TradingAccount, LABEL_BOT};
+use crate::state::{pause, Config, Operator, TradingAccount, LABEL_BOT};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
 pub struct ConfigUpdate {
@@ -126,14 +126,16 @@ pub struct SetPaused<'info> {
     pub authority: Signer<'info>,
 }
 
-/// Sets the paused areas: the admin sets any; the operator only adds areas, so a pause is quick and
-/// resuming always goes through the admin.
+/// Sets the paused areas: the admin sets any; the operator only adds areas, and never touches oracle
+/// reports, so a pause is quick, resuming always goes through the admin, and the operator cannot hold
+/// back the reports that settle series and keep trends live.
 pub fn set_paused(ctx: Context<SetPaused>, paused: u32) -> Result<()> {
     let signer = ctx.accounts.authority.key();
     let c = &mut ctx.accounts.config;
     require!(admin_or_operator(c, &ctx.accounts.operator, &signer), TredioError::NotAdmin);
     if signer != c.admin {
         require!(paused & c.paused == c.paused, TredioError::ResumeNeedsAdmin);
+        require!(paused & pause::REPORTS == c.paused & pause::REPORTS, TredioError::ReportsPauseNeedsAdmin);
     }
     c.paused = paused;
     emit_config(c);

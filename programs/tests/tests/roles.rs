@@ -60,6 +60,13 @@ fn the_operator_labels_and_pauses_and_only_the_admin_resumes() {
     assert_eq!(s.w.account::<Config>(&s.config).paused, 10);
     set_paused(&mut s, &admin, 0).ok();
     assert_eq!(s.w.account::<Config>(&s.config).paused, 0);
+    // The operator never touches oracle reports (bit 16): holding them back past a series' expiry would void it.
+    set_paused(&mut s, &operator, 16).fails_with("ReportsPauseNeedsAdmin");
+    set_paused(&mut s, &operator, 16 | 8).fails_with("ReportsPauseNeedsAdmin");
+    set_paused(&mut s, &admin, 16).ok();
+    set_paused(&mut s, &operator, 16 | 8).ok();
+    set_paused(&mut s, &operator, 8).fails_with("ResumeNeedsAdmin");
+    set_paused(&mut s, &admin, 0).ok();
 
     // A new operator replaces the old one.
     let next = s.w.funded();

@@ -3,7 +3,7 @@
 use solana_address::Address;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-use tredio::instructions::{PerpPosition, PerpRefunded, PerpRequest, Pool, OPEN_POSITION, PENDING_OPEN};
+use tredio::instructions::{PerpPosition, PerpRefunded, PerpRequest, Pool, PositionClosed, OPEN_POSITION, PENDING_OPEN};
 use tredio::state::TradingAccount;
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -87,6 +87,33 @@ impl Perps {
             vec![ix(
                 tredio_id(),
                 tredio::instruction::ExecutePerp {},
+                vec![
+                    w(self.o.s.config),
+                    r(self.o.registry),
+                    w(self.pool),
+                    w(market),
+                    w(trend),
+                    w(earner),
+                    w(acct),
+                    w(pos),
+                    w(payer.pubkey()),
+                    ws(payer.pubkey()),
+                    r(system()),
+                ],
+            )],
+        )
+    }
+
+    fn settle_retired(&mut self, acct: Address, pos: Address) -> Sent {
+        let payer = self.o.s.w.payer.insecure_clone();
+        let market = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        let trend = pda(&[b"trend", &1u32.to_le_bytes()], &tredio_id());
+        let earner = pda(&[b"earn", &[7u8; 32]], &tredio_id());
+        self.o.s.w.send(
+            &[],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::SettleRetired {},
                 vec![
                     w(self.o.s.config),
                     r(self.o.registry),
@@ -399,4 +426,42 @@ fn live_trends_share_the_pool_so_each_side_together_stays_within_twice_its_cash(
     p.execute(a, fits).ok();
     let pp: PerpPosition = p.o.s.w.account(&fits);
     assert_eq!(pp.state, OPEN_POSITION, "about 2,090 USDC of notional fits");
+}
+
+/// Two 3x longs; the trend falls under the floor and retires on the report that answers A's close.
+/// Returns the funding A's late close and B's settlement each paid.
+fn retirement_funding(delay: i64) -> (i64, i64) {
+    let mut p = setup(100_000 * USDC);
+    let (_wa, sa, a) = trader(&mut p.o, 10_000 * USDC, 10_000 * USDC);
+    let (_wb, sb, b) = trader(&mut p.o, 10_000 * USDC, 10_000 * USDC);
+    let (sent, pa) = p.request_open(a, &sa, true, 1_000 * USDC, 30_000, 100 * P);
+    sent.ok();
+    let (sent, pb) = p.request_open(b, &sb, true, 1_000 * USDC, 30_000, 100 * P);
+    sent.ok();
+    p.report(50 * P, 10);
+    p.execute(a, pa).ok();
+    p.execute(b, pb).ok();
+    for i in [25, 13, 7, 4] {
+        p.report(i * P, 60);
+    }
+    for _ in 0..6 {
+        p.report(4 * P, 600);
+    }
+    p.request_close(a, pa, &sa, 0).ok();
+    p.report(4 * P, 1_800);
+    assert_eq!(p.o.slot(0).status, 3, "retired by the report that answers A's close");
+    let t = p.o.now();
+    p.o.at(t + delay);
+    let fa = p.execute(a, pa).events::<PositionClosed>()[0].funding;
+    let fb = p.settle_retired(b, pb).events::<PositionClosed>()[0].funding;
+    (fa, fb)
+}
+
+/// A close answered by a report on a trend that retired before anyone executed it accrued funding up
+/// to when it was executed, and the positions settled after it paid that too (round-4 review).
+#[test]
+fn funding_of_a_retired_trend_stops_at_retirement_however_late_a_close_runs() {
+    let soon = retirement_funding(1);
+    let late = retirement_funding(86_400);
+    assert_eq!(late, soon, "a day's delay changes nobody's funding");
 }

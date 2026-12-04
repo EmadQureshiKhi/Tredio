@@ -14,7 +14,8 @@ Tredio holds people's USDC in one program-owned vault, so the program is written
 | Session keys | Trade within their grant. | The program checks each action against the session's action bits, its end time and its daily USDC cap (which counts what a session spends and what its sales could give away), and anchors session orders to within 0.10 USDC of the index's implied value; a session cannot grant or extend sessions, or withdraw. |
 | The keeper and anyone else | Crank settled work. | Every crank uses state the program already holds (the report on chain, an expired timestamp); none takes a price or an amount from the caller. |
 | The admin (the multisig's vault) | Configure the program. | The admin is the Squads vault that also holds the upgrade authority, so each admin call is a proposal two of the three members approve ([below](#who-can-change-the-code)). It cannot move USDC out of a trading account through any instruction. It sets the perps pool's ceiling on each side's open interest only within 1,000 to 100,000,000 USDC, and a change applies only to opens filled afterwards. It can replace the oracle's signer set and the registry's parameters with no delay once two members approve; a time lock comes with mainnet's independent members. |
-| The operator key | Label the team's accounts; pause. | It labels accounts and may pause areas, never resume them (`set_paused` refuses `ResumeNeedsAdmin`), so a leaked operator key can at most stop trading until the admin resumes it. |
+| The operator key | Label the team's accounts; pause trading. | It labels accounts and may pause trading areas (accounts, series, the book, perp opens), never resume them (`ResumeNeedsAdmin`) and never oracle reports (`ReportsPauseNeedsAdmin`): holding reports back past a series' expiry would void it and could let trends go stale. So a leaked operator key can at most stop trading until the admin resumes it. |
+| The oracle's coordinator (the team's server) | Gather readings, propose reports, submit what the signers sign. | Every signer recounts the readings a proposal carries and refuses one whose index is more than 1 point from its own; the registry needs 4 of 6 over the exact bytes and clamps each move. What it does not bound: the coordinator chooses which live sources a proposal carries (at least two), the observation time within the skew, which signed report to submit and when, and whether to report at all, so near a series' expiry it can choose which report becomes the settlement within the 900 s tolerance, or post none and let the series void. Independent operators and a coordinator any of them can run come before mainnet. |
 | The upgrade authority | Ship new program code. | A Squads v4 multisig: a release is a proposal two of its three members approve before it runs ([below](#who-can-change-the-code)); on devnet the team holds all three member keys. |
 | The app and the backend | Show the truth. | Nothing they say moves money: balances, positions and the index are read from chain, and `pnpm verify` and `pnpm audit:index` check the program's state directly. |
 
@@ -74,7 +75,7 @@ Routine calls that need no such weight go to an operator key: it labels the team
 
 ## Tests
 
-`pnpm test:programs` runs 78 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 30 unit tests run inside the program crate (among them a randomized check that every series settles at the first observation after its expiry, or voids without one, whenever it settles).
+`pnpm test:programs` runs 79 LiteSVM tests against the compiled programs, with mainnet's active feature set and the real Ed25519 and secp256r1 precompiles, and 30 unit tests run inside the program crate (among them a randomized check that every series settles at the first observation after its expiry, or voids without one, whenever it settles).
 
 | Suite | What it covers |
 | --- | --- |
@@ -181,6 +182,15 @@ The fourth round closed the rest of that list and lowered the oracle's LunarCrus
 - **The enclave's TLS** is a Cloudflare Origin CA certificate whose key is in Secret Manager, released only to the enclave image's digest through its attestation and written only to memory with mode 600, so a reboot no longer waits on Let's Encrypt's five certificates a week. TLS only protects the hop to Cloudflare: requests are authorised by the coordinator's signature, and reports by the registry.
 - **Paused perp opens** stop `request_open` alone; the app's ticket and every Blink stop offering opens while the config's PERPS bit is set, and closes, liquidations and settlement keep working (`blinks.test.ts`, `frontend/test/trade.test.ts`).
 - **Claims.** Every claim in [JUDGES.md](JUDGES.md) cites a test or a devnet transaction that `pnpm claims` checks, and `pnpm claims --run` runs the cited TypeScript tests.
+
+A fourth independent review (round 4, the same brief) scored the release above 7.5 of 10 and raised the following; H1 and H2 were fixed after it in build `{build}` (Squads proposal 11), each with a test that failed before the fix.
+
+| # | Severity | Finding | Status | Test |
+| --- | --- | --- | --- | --- |
+| H1 | Medium (mainnet) | The operator could pause oracle reports: held back past a series' expiry, the first report after it misses the 900 s tolerance and the series voids at 0.50 a token, and after 6 h anyone may retire the trends. | Fixed: only the admin pauses reports (`ReportsPauseNeedsAdmin`). | `the_operator_labels_and_pauses_and_only_the_admin_resumes` |
+| H2 | Low | A pending close answered by a report on a trend that retired before anyone executed it accrued funding up to when it ran, and positions settled after it paid that too. | Fixed: funding of a retired trend stops at its retirement on that path too, as `poke_perp` and `settle_retired` already kept it. | `funding_of_a_retired_trend_stops_at_retirement_however_late_a_close_runs` |
+| H3 | Medium (trust model) | The coordinator's discretion (which sources a proposal carries, when to report, which signed report to submit) is not bounded by the threshold. | Disclosed in the threat model above; independent operators come before mainnet. | |
+| H4 | Low (economic) | The fair value behind the rest band and the house's quotes assumes no drift, while trends tend to fade after listing and ties go Down: of the first 13 settled 24-hour series, 11 went Down. | Disclosed; the band only bounds where orders rest, takers choose their price. | |
 
 Accepted by design:
 
