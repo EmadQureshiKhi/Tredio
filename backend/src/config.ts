@@ -42,6 +42,8 @@ const schema = z.object({
   FRONTEND_URL: z.string().default("http://localhost:3000"),
   /** Comma-separated website origins allowed by CORS, for the waitlist form only. */
   LANDING_URL: z.string().default("http://localhost:3004"),
+  /** The app's public origin, for links and images the API hands out (Blinks); the first FRONTEND_URL when unset. */
+  APP_URL: optional(z.string().url()),
   /**
    * Proxies in front of the backend that append to X-Forwarded-For (Caddy in front: 1). 0 trusts no
    * header and rate limits by the socket address; n takes the entry n positions from the right.
@@ -231,6 +233,8 @@ export type Config = Omit<z.infer<typeof schema>, "ACTIVATION_TICKET_KEY" | "SIG
   deployment: Deployment;
   frontendOrigins: string[];
   landingOrigins: string[];
+  /** The app's public origin (APP_URL, else the first FRONTEND_URL), without a trailing slash. */
+  appUrl: string;
   /** What the admin system view probes: STATUS_SERVICES, then ADMIN_SERVICES, the first entry of each name winning. */
   systemServices: ServiceProbe[];
 };
@@ -256,6 +260,7 @@ export function loadConfig(env: Record<string, string | undefined>, deploymentOf
     deployment,
     frontendOrigins: list(parsed.FRONTEND_URL),
     landingOrigins: list(parsed.LANDING_URL),
+    appUrl: (parsed.APP_URL ?? list(parsed.FRONTEND_URL)[0] ?? "http://localhost:3000").replace(/\/$/, ""),
     systemServices,
   };
 }

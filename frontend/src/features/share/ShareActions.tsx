@@ -1,5 +1,5 @@
 "use client";
-import { Check, Link2, Share2 } from "lucide-react";
+import { Check, Link2, Share2, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button, cn } from "@/components/ui";
 import { useCopy } from "@/lib/hooks/useCopy";
@@ -38,13 +38,15 @@ export function ShareActions({ text, path, className, size = "md" }: { text: str
 const ITEM = "flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left font-strong text-[13px] text-text transition-colors hover:bg-surface-2 focus-visible:bg-surface-2";
 
 /**
- * A Share button with a small menu: "Share to X" and "Copy link". Closes on a choice, a click
- * outside or Escape; a copied link shows its check for a moment before the menu goes. `compact`
- * draws the button as a small icon for list rows, named by `label`.
+ * A Share button with a small menu: "Share to X" and "Copy link", and "Copy Blink link" when `blink`
+ * names one (a trend's Solana Action, which a Blink client shows with buttons to trade it). Closes on
+ * a choice, a click outside or Escape; a copied link shows its check for a moment before the menu
+ * goes. `compact` draws the button as a small icon for list rows, named by `label`.
  */
-export function ShareMenu({ text, path, className, compact = false, label = "Share" }: { text: string; path: string; className?: string; compact?: boolean; label?: string }) {
+export function ShareMenu({ text, path, className, compact = false, label = "Share", blink }: { text: string; path: string; className?: string; compact?: boolean; label?: string; blink?: string }) {
   const [open, setOpen] = useState(false);
   const { copied, copy } = useCopy();
+  const blinkCopy = useCopy();
   const root = useRef<HTMLDivElement>(null);
   const url = () => `${appOrigin()}${path}`;
 
@@ -115,6 +117,20 @@ export function ShareMenu({ text, path, className, compact = false, label = "Sha
             {copied ? <Check className="size-4 text-up" aria-hidden /> : <Link2 className="size-4 text-text-2" aria-hidden />}
             {copied ? "Copied" : "Copy link"}
           </button>
+          {blink ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={ITEM}
+              data-testid="share-blink"
+              onClick={() => {
+                void blinkCopy.copy(blink, "Blink link copied: anyone can trade this trend from it with their own wallet").then(() => setTimeout(() => setOpen(false), 600));
+              }}
+            >
+              {blinkCopy.copied ? <Check className="size-4 text-up" aria-hidden /> : <Zap className="size-4 text-text-2" aria-hidden />}
+              {blinkCopy.copied ? "Copied" : "Copy Blink link"}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

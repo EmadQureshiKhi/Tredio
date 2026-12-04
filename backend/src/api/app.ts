@@ -1,4 +1,4 @@
-import type { Address } from "@solana/kit";
+import { type Address, address } from "@solana/kit";
 import { ALLOWANCE, allowanceOf, apiScopes, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -27,7 +27,8 @@ import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
 import { type AccountReader, isSolanaAddress } from "./solana-auth";
 import type { Config } from "../config";
-import { ASSET_CLASSES, assetClassOf, baseOf, isNormalized, tickerOf } from "../identifiers";
+import { ASSET_CLASSES, assetClassOf, baseOf, defaultName, isNormalized, tickerOf } from "../identifiers";
+import { type BlinkChain, blinkRoutes, SolanaBlinkChain } from "./blinks";
 import { LinkError, resolveLink } from "../links";
 import type { Log } from "../log";
 import { autoSymbol, PHOENIX_SITE, type Phoenix, suggestSymbols } from "../markets/phoenix";
@@ -87,6 +88,8 @@ export interface AppDeps {
   push: Push;
   /** Sends the memos that commit paid signals; null leaves signals off. */
   memo?: Pick<MemoSender, "send"> | null;
+  /** Solana Actions: what the Blink routes read from the chain (tests give fixed answers); null turns the routes off. */
+  blinks?: BlinkChain | null;
   /** Tests: the x402 facilitator instead of the configured URL. */
   facilitator?: FacilitatorClient | null;
   /** Signs the program's activation tickets; null when no ticket key is configured. */
@@ -223,6 +226,8 @@ export function standingView(account: string | null, s: Standing) {
  * them unbounded; a real user signs in a few times a day.
  */
 export const SIGN_INS_PER_WINDOW = 60;
+/** Blink requests per IP a minute: each reads the chain, and a trade request simulates a transaction. */
+export const BLINK_REQUESTS_PER_MINUTE = 40;
 export const SIGN_IN_WINDOW_MS = 600_000;
 
 export function createApp(d: AppDeps): Hono {
@@ -246,6 +251,30 @@ export function createApp(d: AppDeps): Hono {
 
   // The app and admin origins reach every route; the website reaches only the waitlist form. Pages
   // read Retry-After to say when a refused request may try again, and admin downloads keep their names.
+  // Solana Actions (Blinks): any origin may read them, with the Actions headers (blinks.ts). Mounted
+  // before the app's CORS, which admits only the app's origins.
+  if (d.blinks !== null) {
+    const dep = d.cfg.deployment;
+    const usdcMint = address(dep.accounts.usdcMint);
+    const blinkChain =
+      d.blinks ??
+      new SolanaBlinkChain(d.chain.rpc, {
+        trends: () => d.chain.trends(),
+        name: async (id) => {
+          const meta = await d.store.trendMeta();
+          return meta.get(id)?.displayName ?? meta.get(baseOf(id))?.displayName ?? defaultName(baseOf(id));
+        },
+        usdcMint,
+        lookupTable: dep.accounts.lookupTable ? address(dep.accounts.lookupTable) : null,
+        // Raw USDC units, as the deployment records it (#mainnet: no faucet, so 0).
+        faucetDailyLimit: d.cfg.cluster === "devnet" ? BigInt(dep.params.faucetDailyLimit ?? 0) : 0n,
+      });
+    app.route(
+      "/v1/actions",
+      blinkRoutes({ chain: blinkChain, cluster: d.cfg.cluster, registry: address(dep.accounts.registry), usdcMint, appUrl: d.cfg.appUrl, limit: rateLimit(BLINK_REQUESTS_PER_MINUTE, 60_000, (c) => `blink:${ipLimit(c)}`, now) }),
+    );
+  }
+
   const corsOrigin = (origin: string, c: Context) => (d.cfg.frontendOrigins.includes(origin) || (c.req.path === "/v1/waitlist" && d.cfg.landingOrigins.includes(origin)) ? origin : null);
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["content-type", "authorization", "x-tredio-account", "x-tredio-timestamp", "x-tredio-nonce", "x-tredio-signature", "payment-signature"], exposeHeaders: ["retry-after", "content-disposition", "payment-required", "payment-response"], maxAge: 600 }));
   if (d.cfg.TRUSTED_PROXY_HOPS === 0) {
