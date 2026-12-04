@@ -107,6 +107,19 @@ describe("the RPC relay carries reads", () => {
 });
 
 describe("the RPC relay's limits", () => {
+  test("a name the method table inherits (constructor, toString, __proto__) is refused and cannot switch the limits off (review of 2026-12-04)", async () => {
+    const { post, forwarded } = relay({ limits: { perIpPerMinute: 8 } });
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      const r = await post(req(name, []));
+      expect(r.json.error).toMatchObject({ code: -32601, data: { relay: "method" } });
+    }
+    expect(forwarded).toEqual([]);
+    // Each refused request counted one unit, so three reads fit the minute's eight and the next is refused
+    // (before the fix, units of NaN switched every limit off and nothing was ever refused).
+    for (let i = 0; i < 3; i++) expect((await post(req("getSlot"))).status).toBe(200);
+    expect((await post(req("getSlot"))).status).toBe(429);
+  });
+
   test("per address a minute (by the address the trusted proxy saw), with Retry-After; other addresses go on", async () => {
     const { post, advance } = relay({ limits: { perIpPerMinute: 12 } });
     expect((await post(req("getProgramAccounts", [TREDIO, { filters: [DISCRIMINATOR] }]))).status).toBe(200);

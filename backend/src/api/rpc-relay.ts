@@ -148,8 +148,9 @@ export function rpcRelayRoutes(d: RpcRelayDeps): Hono {
     if (!r || typeof r !== "object" || Array.isArray(r) || r.jsonrpc !== JSONRPC || typeof r.method !== "string" || id === null) {
       return { ok: false, answer: failure(id, CODE.invalid, "a JSON-RPC 2.0 request with an id and a method", "invalid") };
     }
-    const m = METHODS[r.method];
-    if (!m) return { ok: false, answer: failure(id, CODE.method, `the relay carries only these read methods: ${RELAY_METHODS.join(", ")}; read ${r.method.slice(0, 60)} from another endpoint`, "method") };
+    // Own keys only: an inherited name (constructor, toString, __proto__) is no method, and its missing units would make every limit NaN.
+    const m = Object.hasOwn(METHODS, r.method) ? METHODS[r.method] : undefined;
+    if (!m || !Number.isFinite(m.units) || m.units <= 0) return { ok: false, answer: failure(id, CODE.method, `the relay carries only these read methods: ${RELAY_METHODS.join(", ")}; read ${r.method.slice(0, 60)} from another endpoint`, "method") };
     if (r.params !== undefined && !Array.isArray(r.params)) return { ok: false, answer: failure(id, CODE.params, "params must be an array", "params") };
     const params = (r.params as unknown[] | undefined) ?? [];
     const refused = m.check?.(params, programs) ?? null;
