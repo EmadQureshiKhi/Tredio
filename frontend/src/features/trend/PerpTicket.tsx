@@ -10,10 +10,10 @@ import type { Trend } from "@/lib/api";
 import { countdown, points, tokenAmount, usdc } from "@/lib/format";
 import { useTradingAccount, useUsdcBalance } from "@/lib/hooks/queries";
 import { addMargin, requestClose, requestOpen } from "@/lib/trade/builders";
-import { acceptableIndex, liquidationIndex, openTerms, parseAmount, PERP } from "@/lib/trade/math";
+import { acceptableIndex, liquidationIndex, openTerms, parseAmount, PERP, roomOnSide } from "@/lib/trade/math";
 import type { PerpView } from "@/lib/trade/reads";
 import { useTx } from "@/lib/trade/useTx";
-import { indexState, usePerpMarket, usePerps, useTrendAccount } from "./data";
+import { indexState, usePerpMarket, usePerps, usePool, useTrendAccount } from "./data";
 import { AmountField, confirmNote, Note, Section, SubmitButton, useNow } from "./ticket";
 
 /**
@@ -66,6 +66,7 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
   const acct = useTradingAccount(account.address);
   const onChain = useTrendAccount(trend.number);
   const balance = useUsdcBalance(account.address);
+  const pool = usePool();
   const [side, setSide] = useState<"long" | "short">("long");
   const [lev, setLev] = useState<(typeof LEVERAGES)[number]>("2");
   const [text, setText] = useState("");
@@ -76,6 +77,9 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
   const terms = margin && idx.raw > 0n ? openTerms(margin, leverageBps, idx.raw) : null;
   const liq = terms ? liquidationIndex(isLong, terms.qty, idx.raw, terms.net) : null;
   const m = market.data;
+  // Room this side has under its open interest cap at today's index (perps.rs `oi_cap`); the program checks
+  // again at the fill index, and refunds an open that would pass it (reason 6). No market yet means none held.
+  const room = pool.data && market.isFetched ? roomOnSide(pool.data, m ?? null, isLong, idx.raw) : null;
   const funding = terms ? fundingPctPerHour((m?.longQty ?? 0n) + (isLong ? terms.qty : 0n), (m?.shortQty ?? 0n) + (isLong ? 0n : terms.qty), isLong) : null;
 
   const closed = trend.status !== "active";
@@ -85,6 +89,7 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
     if (!margin) return "Enter an amount";
     if (account.authenticated && balance.data && margin > balance.data.raw) return "More than your USDC balance";
     if (terms && terms.net < PERP.minMargin) return "The smallest margin is about 1.01 USDC";
+    if (terms && room !== null && terms.notional > room) return room === 0n ? `The ${side} side is at its open interest cap for now` : `The ${side} side has room for ${money(room)} USDC of position size`;
     return null;
   })();
 
@@ -128,6 +133,7 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
         <Row label="Fills at" value="The next report's index" tone="muted" />
         <Row label="Fills only if the index is" value={`${isLong ? "at most" : "at least"} ${points(Number(acceptableIndex(isLong, true, idx.raw, SLIPPAGE_PCT)) / 1e6)}`} tone="muted" />
         <Row label="Position size" value={terms ? <Usdc raw={terms.notional} /> : "-"} />
+        <Row label={`Room on the ${side} side`} value={room === null ? "-" : <Usdc raw={room} />} tone="muted" />
         <Row
           label="Each index point"
           value={

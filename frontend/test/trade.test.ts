@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { AccountRole, type Address, createNoopSigner } from "@solana/kit";
 import { pdas, tredio } from "@tredio/sdk/browser";
 import { cancelOrder, closePosition, collectSeat, mintSets, placeOrder, requestOpen } from "../src/lib/trade/builders";
-import { acceptableIndex, band, cost, effectiveTick, feeOn, levelsOf, liquidationIndex, mid, openTerms, parseAmount, sizeForBudget, sweep, toLots } from "../src/lib/trade/math";
+import { acceptableIndex, band, cost, effectiveTick, feeOn, levelsOf, liquidationIndex, mid, openTerms, parseAmount, roomOnSide, sizeForBudget, sweep, toLots } from "../src/lib/trade/math";
 import { DEPLOYMENT } from "../src/lib/config";
 
 // Asks: 2 tokens at 0.400, 3 at 0.450 (two orders). Bids: 1 at 0.380, 5 at 0.350 (raw, 6 decimals).
@@ -105,6 +105,21 @@ describe("attention perps, as perps.rs opens them", () => {
     expect(acceptableIndex(true, true, 40_000_000n, 5)).toBe(42_000_000n);
     expect(acceptableIndex(true, false, 40_000_000n, 5)).toBe(38_000_000n);
     expect(acceptableIndex(false, true, 40_000_000n, 5)).toBe(38_000_000n);
+  });
+
+  test("the room a side has left is its open interest cap, scaled by attention, less what it holds", () => {
+    const pool = { cash: 1_000_000_000n, maxOiPerSide: 1_000_000_000_000n };
+    const P = 1_000_000n;
+    // At 50 points the cap is the pool's cash: 1,000 USDC. Longs hold 300 USDC of position size there (6 contracts).
+    const market = { longQty: 6_000_000_000_000_000_000n, shortQty: 0n };
+    expect(roomOnSide(pool, market, true, 50n * P)).toBe(700_000_000n);
+    expect(roomOnSide(pool, market, false, 50n * P)).toBe(1_000_000_000n);
+    expect(roomOnSide(pool, null, true, 50n * P)).toBe(1_000_000_000n);
+    // Little attention still leaves a fifth of the full cap; a side past its cap has no room, never less.
+    expect(roomOnSide(pool, null, true, 10n * P)).toBe(400_000_000n);
+    expect(roomOnSide(pool, { longQty: 25_000_000_000_000_000_000n, shortQty: 0n }, true, 50n * P)).toBe(0n);
+    // The admin's ceiling wins over the attention cap.
+    expect(roomOnSide({ cash: 1_000_000_000n, maxOiPerSide: 500_000_000n }, null, true, 100n * P)).toBe(500_000_000n);
   });
 
   test("amounts parse exactly, without floating point", () => {
