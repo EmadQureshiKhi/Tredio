@@ -193,6 +193,50 @@ impl Market {
         Ok(())
     }
 
+    /// What each seat's resting orders lock, valued as the rest rule values them (`cost` at their ticks).
+    pub fn seat_locks(&self) -> Result<Vec<u64>> {
+        let mut locks = vec![0u64; SEATS];
+        for b in 0..4 {
+            for o in &self.books[b][..self.len[b] as usize] {
+                let l = &mut locks[o.seat as usize];
+                *l = l.checked_add(cost(o.size, o.tick)?).ok_or(TredioError::Overflow)?;
+            }
+        }
+        Ok(locks)
+    }
+
+    /// Cancels every resting order of seat `i` (each lock back to the seat, time priority of the
+    /// rest kept) and empties the seat for another maker; returns what it held.
+    fn clear_seat(&mut self, i: usize) -> Result<(u64, u64, u64)> {
+        let owner = self.seats[i].owner;
+        for b in 0..4 {
+            let n = self.len[b] as usize;
+            let mut kept = 0;
+            for k in 0..n {
+                let o = self.books[b][k];
+                if o.seat as usize == i {
+                    self.refund_to_seat(b, &o)?;
+                    emit!(OrderCancelled {
+                        series: self.series,
+                        side: (b / 2) as u8,
+                        dir: if b.is_multiple_of(2) { BUY } else { SELL },
+                        seq: o.seq,
+                        owner,
+                        remaining: o.size
+                    });
+                } else {
+                    self.books[b][kept] = o;
+                    kept += 1;
+                }
+            }
+            self.len[b] = kept as u16;
+        }
+        let s = &mut self.seats[i];
+        let held = (s.usdc, s.up, s.down);
+        *s = Seat::default();
+        Ok(held)
+    }
+
     fn remove(&mut self, b: usize, at: usize) {
         let n = self.len[b] as usize;
         self.books[b].copy_within(at + 1..n, at);
@@ -280,6 +324,19 @@ pub struct SeatCollected {
     pub down: u64,
 }
 
+/// Every seat was taken and a maker whose rest locks more than `owner`'s seat (the seat whose
+/// resting orders locked the least) took it; `owner`'s orders were cancelled and what its seat held
+/// went back to its account and position (`SeatCollected` beside it).
+#[event]
+pub struct SeatTaken {
+    pub series: u64,
+    pub owner: Pubkey,
+    pub by: Pubkey,
+    /// What the old owner's resting orders locked, and what the new maker's rest locks.
+    pub lock: u64,
+    pub rest_lock: u64,
+}
+
 #[event]
 pub struct FeesSwept {
     pub series: u64,
@@ -339,7 +396,41 @@ pub struct OrderArgs {
     pub max_fills: u8,
 }
 
-/// Places an order: fills what crosses (up to `max_fills`), then rests the rest unless IOC.
+/// When every seat is taken, a maker whose rest locks more than the seat whose resting orders lock
+/// the least takes that seat. `remaining` names that seat's owner (its trading account, then its
+/// position in this series, both writable): the owner's orders are cancelled and everything its
+/// seat held is credited to them, so nobody loses anything and no cheap set of orders can hold the
+/// seats. Returns false (the rest is skipped) when the accounts are missing, are not that seat's
+/// owner, or the rest locks no more than it.
+fn take_weakest_seat<'info>(m: &mut Market, rest_lock: u64, remaining: &'info [AccountInfo<'info>], series: u64, by: Pubkey) -> Result<bool> {
+    let [acct_info, pos_info, ..] = remaining else { return Ok(false) };
+    if !acct_info.is_writable || !pos_info.is_writable {
+        return Ok(false);
+    }
+    let Some(i) = m.seat_of(acct_info.key) else { return Ok(false) };
+    let locks = m.seat_locks()?;
+    let lock = locks[i];
+    if locks.iter().any(|l| *l < lock) || rest_lock <= lock {
+        return Ok(false);
+    }
+    let (Ok(mut owner), Ok(mut position)) = (Account::<TradingAccount>::try_from(acct_info), Account::<Position>::try_from(pos_info)) else { return Ok(false) };
+    if position.account != acct_info.key() || position.series != series {
+        return Ok(false);
+    }
+    let (usdc, up, down) = m.clear_seat(i)?;
+    owner.credit(usdc)?;
+    position.up = position.up.checked_add(up).ok_or(TredioError::Overflow)?;
+    position.down = position.down.checked_add(down).ok_or(TredioError::Overflow)?;
+    owner.exit(&crate::ID)?;
+    position.exit(&crate::ID)?;
+    emit!(SeatCollected { series, owner: acct_info.key(), usdc, up, down });
+    emit!(SeatTaken { series, owner: acct_info.key(), by, lock, rest_lock });
+    Ok(true)
+}
+
+/// Places an order: fills what crosses (up to `max_fills`), then rests the rest unless IOC. When
+/// every seat is taken, the remaining accounts may name the owner of the seat it would take
+/// (`take_weakest_seat`).
 pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     require!(ctx.accounts.config.paused & pause::BOOK == 0, TredioError::Paused);
     require!(o.side <= SIDE_DOWN && o.dir <= SELL && o.tif <= IOC, TredioError::BadOrder);
@@ -437,26 +528,32 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     let left = o.size - filled;
     if left > 0 && o.tif != IOC {
         let rest_book = Market::book_of(o.side, o.dir == BUY);
-        let full = m.len[rest_book] as usize == DEPTH;
+        let rest_lock = cost(left, limit)?;
         // What fills stays filled; a rest that may not rest is dropped and said why.
-        let skip = if m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit)) {
+        let mut skip = if m.best(maker_book).is_some_and(|b| crosses(o.dir, b.tick, limit)) {
             // The fill cap stopped the sweep: resting now would cross the book.
             Some(2)
-        } else if cost(left, limit)? < MIN_REST_USDC {
+        } else if rest_lock < MIN_REST_USDC {
             Some(3)
-        } else if full && !m.beats_worst(rest_book, limit) {
+        } else if m.len[rest_book] as usize == DEPTH && !m.beats_worst(rest_book, limit) {
             Some(4)
         } else if !within_rest_band(o.dir, fair, limit) {
             Some(6)
-        } else if m.seat_of(&account_key).is_none() && m.seats.iter().all(|s| s.owner != Pubkey::default()) {
-            Some(5)
         } else {
             None
         };
+        if skip.is_none()
+            && m.seat_of(&account_key).is_none()
+            && m.seats.iter().all(|s| s.owner != Pubkey::default())
+            && !take_weakest_seat(&mut m, rest_lock, ctx.remaining_accounts, series.id, account_key)?
+        {
+            skip = Some(5);
+        }
         if let Some(reason) = skip {
             emit!(OrderSkipped { series: series.id, owner: account_key, reason, unfilled: left });
         } else {
-            if full {
+            // Taking a seat may have cancelled orders of this book: it is full only if it still is.
+            if m.len[rest_book] as usize == DEPTH {
                 // A better price takes the place of the worst order, whose lock goes back to its seat.
                 m.evict_worst(rest_book)?;
             }
