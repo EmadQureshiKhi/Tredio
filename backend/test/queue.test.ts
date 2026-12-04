@@ -30,10 +30,10 @@ const opts = { nowSec: NOW, confirmNetflowUsd: 100_000, tradable: new Set(["BTC"
 describe("oracle queue", () => {
   test("offers only candidates with the readings the oracle still accepts: two live attention sources", () => {
     const latest = new Map<string, Partial<Record<SourceName, Reading>>>([
-      // A LunarCrush count from 13 hours ago and a fresh Bluesky one: one source left, so no index.
-      ["equity:stale", { lunarcrush: at(70, 46_800), bluesky: at(30, 600) }],
+      // A LunarCrush count from 17 hours ago (past its 16) and a fresh Bluesky one: one source left, so no index.
+      ["equity:stale", { lunarcrush: at(70, 61_200), bluesky: at(30, 600) }],
       // A day-old Wikipedia count is still within its two days.
-      ["topic:wiki", { lunarcrush: at(5, 46_800), wikipedia: at(90_000, 86_400), bluesky: at(50, 600) }],
+      ["topic:wiki", { lunarcrush: at(5, 61_200), wikipedia: at(90_000, 86_400), bluesky: at(50, 600) }],
       ["topic:loud", { lunarcrush: at(900, 600), bluesky: at(80, 600) }],
       // One busy source alone never lists.
       ["topic:one-source", { lunarcrush: at(9_000, 600) }],
