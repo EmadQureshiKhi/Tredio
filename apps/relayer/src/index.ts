@@ -10,6 +10,7 @@ import { policyFor, TREDIO_SPONSORED } from "./policy";
 import { chainAccounts } from "./accounts";
 import { perAddress } from "./limits";
 import { parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
+import { ApiTokenAccounts } from "./token-accounts";
 import { SOLANA_DEVNET, SOLANA_MAINNET, x402Routes } from "./x402";
 
 const STARTED_AT = Math.floor(Date.now() / 1000);
@@ -31,7 +32,11 @@ const limits = {
 const allowances = cfg.API_URL ? new ApiAllowances(cfg.API_URL.replace(/\/$/, ""), fetch, Date.now, log) : undefined;
 // Who may act for each Tredio account, read on chain: a transaction counts against the account it acts for (sponsor.ts `actingFor`).
 const accounts = chainAccounts(rpc, cfg.programs.tredio);
-const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, allowances, accounts, log });
+// A withdrawal's destination token account is opened on the sponsor's rent once ever, claimed in the API's database (token-accounts.ts);
+// without the API the sponsor opens none, and the app's wallet pays for that opening.
+const tokenAccounts = cfg.API_URL ? new ApiTokenAccounts(cfg.API_URL.replace(/\/$/, ""), cfg.SOLANA_CLUSTER, key) : undefined;
+if (!tokenAccounts) log({}, "API_URL is not set: the sponsor opens no withdrawal token accounts (the app's wallet pays for them)");
+const sponsor = new Sponsor({ rpc, sponsor: key, policy, limits, signerLimits, allowances, accounts, tokenAccounts, log });
 
 const x402RpcUrl = cfg.heliusKeys[0] ? `https://${cfg.SOLANA_CLUSTER}.helius-rpc.com/?api-key=${cfg.heliusKeys[0]}` : cfg.SOLANA_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com";
 const x402 = x402Routes(

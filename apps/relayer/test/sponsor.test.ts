@@ -14,6 +14,7 @@ import {
   getCompiledTransactionMessageEncoder,
   getTransactionDecoder,
   type Instruction,
+  type KeyPairSigner,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -28,6 +29,7 @@ import tredioIdl from "../../../programs/idl/tredio.json";
 import { type Idl, policyFor, slotsOf } from "../src/policy";
 import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, ED25519, MAX_REREAD_ACCOUNTS, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
 import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
+import { MemoryTokenAccounts, type TokenAccountClaim, tokenAccountClaimMessage } from "../src/token-accounts";
 
 const PROGRAM = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" as Address;
 const FAUCET = "8ezGsPiLTYxdEHz7NBiJL3Rx8fDYGG4tCKNpt21iRvMx" as Address;
@@ -62,9 +64,9 @@ const onFaucet = (disc: ArrayLike<number>): Make => (k) => ({ programAddress: FA
 
 type Compiled = ReturnType<ReturnType<typeof getCompiledTransactionMessageDecoder>["decode"]>;
 
-async function build(opts: { feePayer?: Address; program?: Address; ixs?: Array<Uint8Array | Make>; sign?: boolean; price?: bigint; units?: number; table?: Address; tableHolds?: Address[]; memo?: string; edit?: (m: Compiled) => Compiled } = {}) {
-  const sponsor = await generateKeyPairSigner();
-  const user = await generateKeyPairSigner();
+async function build(opts: { sponsorKey?: KeyPairSigner; userKey?: KeyPairSigner; feePayer?: Address; program?: Address; ixs?: Array<Uint8Array | Make>; sign?: boolean; price?: bigint; units?: number; table?: Address; tableHolds?: Address[]; memo?: string; edit?: (m: Compiled) => Compiled } = {}) {
+  const sponsor = opts.sponsorKey ?? (await generateKeyPairSigner());
+  const user = opts.userKey ?? (await generateKeyPairSigner());
   const k = { sponsor: sponsor.address, user: user.address };
   const main: Instruction[] = [];
   for (const d of opts.ixs ?? [data(tredio.DEPOSIT_DISCRIMINATOR)]) {
@@ -488,6 +490,84 @@ describe("budgets and failures", () => {
   test("redaction covers query keys and long path tokens", () => {
     expect(redact("https://devnet.helius-rpc.com/?api-key=secret-123")).toBe("https://devnet.helius-rpc.com/?api-key=...");
     expect(redact("https://x.solana-devnet.quiknode.pro/abcdefghijklmnopqrstuvwxyz0123/")).not.toContain("abcdefghijklmnopqrstuvwxyz0123");
+  });
+});
+
+describe("a withdrawal's token account is opened on the sponsor's rent once, ever", () => {
+  // A chain whose simulations pass (or fail when asked) and whose sends are counted.
+  const chain = (o: { simErr?: unknown } = {}) => {
+    const sent: string[] = [];
+    const rpc = {
+      getBalance: () => ({ send: async () => ({ value: 1_000_000_000n }) }),
+      simulateTransaction: () => ({ send: async () => ({ value: { err: o.simErr ?? null, logs: [], accounts: [{ lamports: 997_950_000 }] } }) }),
+      sendTransaction: (wire: string) => ({ send: async () => (sent.push(wire), `sig${sent.length}`) }),
+    } as never;
+    return { rpc, sent };
+  };
+  const roomy = { ...limits, perSignerPerHour: 100, perSignerPerDay: 100, lamportsPerSignerPerDay: 1e9, lamportsPerHour: 1e9, lamportsPerDay: 1e9 };
+
+  test("the transaction names what it opens: the token account, the wallet it belongs to and the account withdrawing to it", async () => {
+    for (const passkey of [false, true]) {
+      const t = await build({ ixs: [tokenAccount(), ownerRequest(passkey)] });
+      const c = await check(t.wire, t.sponsor, policy, limits);
+      expect(c.tokenAccounts).toEqual([{ tokenAccount: await userAta(t.user), owner: t.user, account: CONFIG }]);
+      // A withdrawal to a token account that already exists opens nothing (the app leaves the opening out).
+      const plain = await build({ ixs: [ownerRequest(passkey)] });
+      expect((await check(plain.wire, plain.sponsor, policy, limits)).tokenAccounts).toEqual([]);
+    }
+  });
+
+  test("the second opening of one token account is refused as unsponsored, so the app's wallet pays; withdrawing to it while it exists still goes through", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const user = await generateKeyPairSigner();
+    const ledger = new MemoryTokenAccounts();
+    const { rpc, sent } = chain();
+    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits: roomy, tokenAccounts: ledger });
+    for (const passkey of [false, true]) {
+      ledger.claimed.clear();
+      const opening = () => build({ sponsorKey, userKey: user, ixs: [tokenAccount(), ownerRequest(passkey)] });
+      expect((await s.sponsor((await opening()).wire)).signature).toMatch(/^sig/);
+      expect([...ledger.claimed.values()]).toEqual([{ tokenAccount: await userAta(user.address), owner: user.address, account: CONFIG }]);
+      // The owner closed it to keep the rent and asks again: refused in words the app reads as "pay it yourself".
+      const again = await s.sponsor((await opening()).wire).then(() => null, (e: SponsorError) => e);
+      expect(again).toBeInstanceOf(SponsorError);
+      expect(again!.status).toBe(400);
+      expect(again!.message).toMatch(/already opened this USDC token account once.*is not sponsored$/);
+      // A withdrawal without the opening (the token account is there) needs no claim.
+      expect((await s.sponsor((await build({ sponsorKey, userKey: user, ixs: [ownerRequest(passkey)] })).wire)).signature).toMatch(/^sig/);
+    }
+    expect(sent).toHaveLength(4);
+  });
+
+  test("a failing transaction claims nothing; without a ledger, or while it cannot answer, nothing is opened on the sponsor's rent", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const ledger = new MemoryTokenAccounts();
+    const failing = new Sponsor({ rpc: chain({ simErr: { InstructionError: [1, { Custom: 6000 }] } }).rpc, sponsor: sponsorKey, policy, limits: roomy, tokenAccounts: ledger });
+    await refuses(failing.sponsor((await build({ sponsorKey, ixs: [tokenAccount(), ownerRequest(false)] })).wire), "the transaction fails");
+    expect(ledger.claimed.size).toBe(0);
+
+    const none = chain();
+    const without = new Sponsor({ rpc: none.rpc, sponsor: sponsorKey, policy, limits: roomy });
+    const e = await without.sponsor((await build({ sponsorKey, ixs: [tokenAccount(), ownerRequest(true)] })).wire).then(() => null, (x: SponsorError) => x);
+    expect(e?.status).toBe(400);
+    expect(e?.message).toMatch(/is not sponsored$/);
+    // A withdrawal that opens nothing is sponsored as before.
+    expect((await without.sponsor((await build({ sponsorKey, ixs: [ownerRequest(true)] })).wire)).signature).toBe("sig1");
+
+    const down = chain();
+    const logs: string[] = [];
+    const unreachable = { claim: async (_: TokenAccountClaim) => Promise.reject(new Error("fetch failed")) };
+    const s = new Sponsor({ rpc: down.rpc, sponsor: sponsorKey, policy, limits: roomy, tokenAccounts: unreachable, log: (_, m) => logs.push(m) });
+    const u = await s.sponsor((await build({ sponsorKey, ixs: [tokenAccount(), ownerRequest(false)] })).wire).then(() => null, (x: SponsorError) => x);
+    expect(u?.status).toBe(503);
+    expect(down.sent).toHaveLength(0);
+    expect(logs).toContain("token account ledger did not answer");
+    expect(s.budgets().heldLamports).toBe(0);
+  });
+
+  test("what the sponsor signs for a claim is the API's message, byte for byte", () => {
+    const c = { tokenAccount: "A" as Address, owner: "B" as Address, account: "C" as Address, cluster: "devnet", at: 1, nonce: "ff" };
+    expect(tokenAccountClaimMessage(c)).toBe("Tredio sponsor opens a token account\ndevnet\nA\nB\nC\n1\nff");
   });
 });
 

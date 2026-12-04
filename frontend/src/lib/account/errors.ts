@@ -84,6 +84,8 @@ export function describeError(e: unknown): string {
     if (e.status === 0) return "Tredio's sponsor could not be reached, so nothing was sent. Check your connection and try again.";
     if (e.status === 429) return rateLimitMessage(e.message, null);
     if (e.status === 503) return "Tredio's sponsor cannot pay for transactions right now. Try again in a little while.";
+    // A wallet owner's wallet pays such an opening itself (tx.ts `execute`); a passkey owner has no SOL to.
+    if (e.notSponsored && /already opened this USDC token account/.test(e.message)) return "Tredio's sponsor already opened that wallet's USDC account once, and it has been closed since. Withdraw to a wallet whose USDC account is open (any wallet opens it when it first receives USDC), or to another wallet.";
     if (e.notSponsored) return "Tredio's sponsor does not pay for this kind of transaction yet, and a passkey account holds no SOL to pay itself. A wallet account can do it now.";
     return `The sponsor refused this transaction: ${e.message}.`;
   }

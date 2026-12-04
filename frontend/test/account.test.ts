@@ -3,7 +3,9 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { p256 } from "@noble/curves/nist.js";
 import { type Address, getAddressEncoder } from "@solana/kit";
 import { tredio, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk/browser";
-import { addressed, ownerActions, ownerChallenge, passkeyOwnerCall, usdcAccountOf } from "../src/lib/account/owner";
+import { describeError } from "../src/lib/account/errors";
+import { addressed, destinationAta, ownerActions, ownerChallenge, passkeyOwnerCall, usdcAccountOf } from "../src/lib/account/owner";
+import { SponsorError } from "../src/lib/solana/sponsor";
 import { underRpId } from "../src/lib/account/passkeys";
 import { roomFor } from "../src/lib/account/service";
 import { candidatePasskeys, compactLowS } from "../src/lib/account/webauthn";
@@ -38,6 +40,28 @@ describe("owner requests", () => {
     expect(action).toEqual({ __kind: "Withdraw", amount: 5_000_000n, destination: await usdcAccountOf(SESSION) });
     expect(await addressed(ownerActions.revoke(SESSION), null)).toEqual(ownerActions.revoke(SESSION));
     await expect(addressed(ownerActions.withdraw(1n), null)).rejects.toThrow(/destination/);
+  });
+
+  test("a withdrawal opens its destination's USDC account only when it is missing, since the sponsor opens each one once ever", async () => {
+    const payer = { address: ACCOUNT, signTransactions: async () => [] } as never;
+    const action = await addressed(ownerActions.withdraw(5_000_000n), SESSION);
+    const asked: string[] = [];
+    const present = (yes: boolean) => async (a: Address) => (asked.push(a), yes);
+    const opening = await destinationAta(action, payer, SESSION, present(false));
+    expect(opening).toHaveLength(1);
+    expect(opening[0]!.programAddress).toBe("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" as Address);
+    expect(opening[0]!.accounts![1]!.address).toBe(await usdcAccountOf(SESSION));
+    expect(await destinationAta(action, payer, SESSION, present(true))).toEqual([]);
+    expect(asked).toEqual([await usdcAccountOf(SESSION), await usdcAccountOf(SESSION)]);
+    // Nothing but a withdrawal opens one, and nothing is read for it.
+    expect(await destinationAta(ownerActions.revoke(SESSION), payer, SESSION, present(false))).toEqual([]);
+    expect(asked).toHaveLength(2);
+  });
+
+  test("the sponsor's refusal to open a token account again tells a passkey owner what to do", () => {
+    const again = new SponsorError("the sponsor already opened this USDC token account once, so opening it again is not sponsored", 400);
+    expect(again.notSponsored).toBe(true);
+    expect(describeError(again)).toContain("already opened that wallet's USDC account once");
   });
 
   test("a passkey request puts the secp256r1 check right before the call, pointing at the call's final index and its auth bytes", async () => {
