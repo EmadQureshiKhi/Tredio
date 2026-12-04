@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { type Address, getAddressDecoder } from "@solana/kit";
-import { tredio } from "@tredio/sdk";
+import { API_SCOPES, tredio } from "@tredio/sdk";
 import { channelMessage, epochOf, openSignal, signalCommitment, signalMessage } from "@tredio/autopilot";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import { UsedSignatures } from "../src/api/used-signatures";
+import type { SignedIn } from "../src/api/user-auth";
 import type { Sql } from "../src/db";
 import { moderationRoutes } from "../src/social/moderation";
 import { accessMemo, COMMIT_MEMO_PREFIX, readLogs, type TxFacts } from "../src/signals/chain";
@@ -50,12 +51,13 @@ const purchase = (o: { to?: string; amount?: bigint; memo?: string; at?: number;
 
 let sql: Sql;
 let now = NOW;
-/** The signed-in account comes from a header, as the real middleware sets it from a token. */
-const signedIn: MiddlewareHandler<{ Variables: { user: string; token: string } }> = async (c, next) => {
+/** The signed-in account comes from a header, as the real middleware sets it from a token; every key here holds every scope (scopes.test.ts checks them). */
+const signedIn: SignedIn = () => async (c, next) => {
   const user = c.req.header("x-user");
   if (!user) return c.json({ error: "sign in" }, 401);
   c.set("user", user);
   c.set("token", "t");
+  c.set("scopes", [...API_SCOPES]);
   await next();
 };
 const MARKET = "crypto:btc";

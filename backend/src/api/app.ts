@@ -1,5 +1,5 @@
 import type { Address } from "@solana/kit";
-import { ALLOWANCE, allowanceOf, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
+import { ALLOWANCE, allowanceOf, apiScopes, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -22,7 +22,7 @@ import { openStoredSignal, signalAccessActive, signalsRoutes } from "../signals/
 import { type MemoSender, readTransaction } from "../signals/chain";
 import { socialRoutes } from "../social/routes";
 import { heldTrends, parseServices, serviceDetails, status } from "../status";
-import { AccountKeys, ChainUnavailableError, issueUserToken, SIGNER_CHECK_TTL_MS, SignInError, userAuth } from "./user-auth";
+import { AccountKeys, ChainUnavailableError, issueUserToken, SIGNER_CHECK_TTL_MS, SignInError, type UserVars, userAuth } from "./user-auth";
 import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
 import { type AccountReader, isSolanaAddress } from "./solana-auth";
@@ -532,8 +532,8 @@ export function createApp(d: AppDeps): Hono {
     }
     return c.json(radarCache.body);
   });
-  app.get("/v1/candidates/watching", signedIn, async (c) => c.json({ ids: [...(await d.store.watching(c.get("user")))] }));
-  app.post("/v1/candidates/:id/watch", rateLimit(120, 3_600_000, ipLimit, now), signedIn, async (c) => {
+  app.get("/v1/candidates/watching", signedIn("read"), async (c) => c.json({ ids: [...(await d.store.watching(c.get("user")))] }));
+  app.post("/v1/candidates/:id/watch", rateLimit(120, 3_600_000, ipLimit, now), signedIn("account"), async (c) => {
     const id = Number(c.req.param("id"));
     if (!Number.isInteger(id) || id <= 0) return c.json({ error: "bad id" }, 400);
     // Watching is also a vote for community picks, so one account waits on a limited number at once.
@@ -543,7 +543,7 @@ export function createApp(d: AppDeps): Hono {
     radarCache = null;
     return c.json({ watching: true });
   });
-  app.delete("/v1/candidates/:id/watch", signedIn, async (c) => {
+  app.delete("/v1/candidates/:id/watch", signedIn("account"), async (c) => {
     const id = Number(c.req.param("id"));
     if (!Number.isInteger(id) || id <= 0) return c.json({ error: "bad id" }, 400);
     await d.store.unwatch(id, c.get("user"));
@@ -559,7 +559,7 @@ export function createApp(d: AppDeps): Hono {
 
   // Link paste: a signed-in account proposes a trend and is its surfacer (the first surfacer of a
   // listed trend earns curation fees). Links always wait for a reviewer.
-  app.post("/v1/links", rateLimit(6, 3_600_000, ipLimit, now), signedIn, async (c) => {
+  app.post("/v1/links", rateLimit(6, 3_600_000, ipLimit, now), signedIn("account"), async (c) => {
     const parsed = linkBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? "bad request" }, 400);
     const surfacer = c.get("user");
@@ -649,20 +649,22 @@ export function createApp(d: AppDeps): Hono {
   const signInLimit = rateLimit(SIGN_INS_PER_WINDOW, SIGN_IN_WINDOW_MS, (c) => `sign-in:${ipLimit(c)}`, now);
   app.use("/v1/auth/session", signInLimit);
   app.use("/v1/identity/session", signInLimit);
-  // App sign-in: the account's wallet, or one of its active session keys, signs `signInMessage`.
+  // App sign-in: the account's wallet, or one of its active session keys, signs `signInMessage`. The
+  // token records which, and the scopes it holds follow from that (user-auth.ts).
   app.post("/v1/auth/session", async (c) => {
     const body = signInBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: body.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") }, 400);
     try {
-      const { account, signer, expiresAt } = await keys.verify(body.data, Math.floor(now() / 1000));
-      return c.json({ token: issueUserToken(d.adminSessionSecret, account, signer, expiresAt), account, signer, expiresAt });
+      const t = await keys.verify(body.data, Math.floor(now() / 1000));
+      const scopes = apiScopes(t.kind === "wallet" ? { kind: "wallet" } : { kind: "session", allowed: t.allowed });
+      return c.json({ token: issueUserToken(d.adminSessionSecret, t), account: t.account, signer: t.signer, kind: t.kind, allowed: t.allowed, scopes, expiresAt: t.expiresAt });
     } catch (e) {
       if (e instanceof SignInError) return c.json({ error: e.message }, 401);
       if (e instanceof ChainUnavailableError) return c.json({ error: "could not check the account on chain; try again" }, 503);
       throw e;
     }
   });
-  app.post("/v1/auth/session/revoke", signedIn, async (c) => {
+  app.post("/v1/auth/session/revoke", signedIn("any"), async (c) => {
     const token = c.get("token");
     await d.store.revoke(tokenHash(token), tokenExpiry(token));
     return c.json({ ok: true });
@@ -1010,7 +1012,7 @@ export function createApp(d: AppDeps): Hono {
   app.get("/v1/push/vapid", (c) => (d.push.vapid ? c.json({ publicKey: d.push.vapid.publicKey }) : c.json({ error: "push is not configured" }, 503)));
   // Attention alerts (alerts.ts): set on a live topic, kept per account, checked every minute and
   // pushed under the "alerts" topic.
-  type Vars = { Variables: { user: string; token: string } };
+  type Vars = UserVars;
   const alertTarget = z.object({ trend: z.string().min(3).max(64) });
   const alertBody = z.union([
     alertTarget.extend({ kind: z.enum(["rise", "drop"]), changePct: z.number().min(5).max(500), windowMin: z.number().int().min(15).max(1440) }),
@@ -1041,12 +1043,12 @@ export function createApp(d: AppDeps): Hono {
     for (const t of (await d.chain.trends()).filter((x) => x.status === "Active" || x.status === "Cooling").sort((a, b) => a.createdAt - b.createdAt)) out.set(baseOf(t.identifier), t.identifier);
     return out;
   };
-  app.get("/v1/alerts", signedIn, async (c) => {
+  app.get("/v1/alerts", signedIn("read"), async (c) => {
     if (!d.alerts) return c.json({ error: "alerts are not available" }, 503);
     const [list, live, names] = await Promise.all([d.alerts.list(c.get("user")), liveByBase(), d.store.trendMeta()]);
     return c.json({ alerts: list.map((a) => alertJson(a, live, names)), max: MAX_ALERTS });
   });
-  app.post("/v1/alerts", signedIn, rateLimit<Vars>(60, 3_600_000, (c) => `alerts:${c.get("user")}`, now), async (c) => {
+  app.post("/v1/alerts", signedIn("account"), rateLimit<Vars>(60, 3_600_000, (c) => `alerts:${c.get("user")}`, now), async (c) => {
     if (!d.alerts) return c.json({ error: "alerts are not available" }, 503);
     const b = alertBody.safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: b.error.issues[0]?.message ?? "bad alert" }, 400);
@@ -1069,7 +1071,7 @@ export function createApp(d: AppDeps): Hono {
     const [live, names] = await Promise.all([liveByBase(), d.store.trendMeta()]);
     return c.json({ alert: alertJson(alert, live, names), alreadyPast: crossing && past }, 201);
   });
-  app.delete("/v1/alerts/:id", signedIn, async (c) => {
+  app.delete("/v1/alerts/:id", signedIn("account"), async (c) => {
     if (!d.alerts) return c.json({ error: "alerts are not available" }, 503);
     const id = Number(c.req.param("id"));
     if (!Number.isInteger(id) || id <= 0) return c.json({ error: "bad id" }, 400);
@@ -1077,14 +1079,14 @@ export function createApp(d: AppDeps): Hono {
     return c.json({ removed: id });
   });
 
-  app.post("/v1/push/subscriptions", signedIn, async (c) => {
+  app.post("/v1/push/subscriptions", signedIn("account"), async (c) => {
     const b = subscription.safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: b.error.issues[0]?.message ?? "bad subscription" }, 400);
     const stored = await d.push.subscribe(c.get("user"), { endpoint: b.data.endpoint, p256dh: b.data.keys.p256dh, auth: b.data.keys.auth, topics: b.data.topics });
     if (!stored) return c.json({ error: "another account receives notifications on this browser; it must turn them off first" }, 409);
     return c.json({ ok: true }, 201);
   });
-  app.delete("/v1/push/subscriptions", signedIn, async (c) => {
+  app.delete("/v1/push/subscriptions", signedIn("account"), async (c) => {
     const b = z.object({ endpoint: z.string() }).safeParse(await c.req.json().catch(() => null));
     if (!b.success) return c.json({ error: "endpoint required" }, 400);
     await d.push.unsubscribe(c.get("user"), b.data.endpoint);

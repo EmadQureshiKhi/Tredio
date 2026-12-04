@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { OwnerApprovals } from "../api/owner-approval";
 import { rateLimit } from "../api/rate-limit";
 import { type AccountReader, isSolanaAddress } from "../api/solana-auth";
-import { type AccountKeys, userAuth } from "../api/user-auth";
+import { type AccountKeys, type UserVars, userAuth } from "../api/user-auth";
 import type { IndexerReader } from "../indexer";
 import type { Log } from "../log";
 import { ACTION_BITS, AUTOPILOT_ACTIONS, actionNames, identityOfLeader, isLeader, MAX_LEVERAGE, ruleSchema, type Rule } from "./rules";
@@ -102,8 +102,10 @@ const grantJson = (g: { sessionKey: string; status: string; statusReason?: strin
 export function autopilotRoutes(d: AutopilotRouteDeps) {
   const now = d.now ?? Date.now;
   const nowSec = () => Math.floor(now() / 1000);
-  type Vars = { Variables: { user: string; token: string } };
+  type Vars = UserVars;
   const app = new Hono<Vars>();
+  // Each signed-in route names its scope: reading needs `read`, backtesting `perps`, and anything
+  // that changes the account's rules, grant or follows `account` (the owner or the app's own session).
   const auth = userAuth(d.sessionSecret, d.isRevoked, d.keys, now);
   const backtestLimit = rateLimit<Vars>(MAX_BACKTESTS_PER_HOUR, 3_600_000, (c) => `account:${c.get("user")}`, now);
   const off = { error: "Autopilot is not configured on this server" } as const;
@@ -129,7 +131,7 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     return c.json(leadersCache.body);
   });
 
-  app.post("/autopilot/backtests", auth, backtestLimit, async (c) => {
+  app.post("/autopilot/backtests", auth("perps"), backtestLimit, async (c) => {
     const body = backtestBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: issues(body.error) }, 400);
     const rule = parseRule(body.data.rule);
@@ -140,9 +142,9 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     return c.json({ id, ruleHash: ruleHash(rule.rule), result });
   });
 
-  app.get("/autopilot/rules", auth, async (c) => c.json({ rules: (await d.store.rulesOf(c.get("user"))).map(ruleJson) }));
+  app.get("/autopilot/rules", auth("read"), async (c) => c.json({ rules: (await d.store.rulesOf(c.get("user"))).map(ruleJson) }));
 
-  app.post("/autopilot/rules", auth, async (c) => {
+  app.post("/autopilot/rules", auth("account"), async (c) => {
     const body = ruleBody.safeParse(await c.req.json().catch(() => null));
     const rule = parseRule(body.success ? body.data.rule : undefined);
     if (!rule.ok) return c.json({ error: rule.error }, 400);
@@ -158,13 +160,13 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     return r && r.owner === user ? r : null;
   };
 
-  app.get("/autopilot/rules/:id", auth, async (c) => {
+  app.get("/autopilot/rules/:id", auth("read"), async (c) => {
     const r = await owned(Number(c.req.param("id")), c.get("user"));
     if (!r) return c.json({ error: "no such rule" }, 404);
     return c.json(await ruleDetail(d, r));
   });
 
-  app.put("/autopilot/rules/:id", auth, async (c) => {
+  app.put("/autopilot/rules/:id", auth("account"), async (c) => {
     const body = ruleBody.safeParse(await c.req.json().catch(() => null));
     const rule = parseRule(body.success ? body.data.rule : undefined);
     if (!rule.ok) return c.json({ error: rule.error }, 400);
@@ -174,7 +176,7 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     return c.json({ rule: ruleJson(updated) });
   });
 
-  app.post("/autopilot/rules/:id/status", auth, async (c) => {
+  app.post("/autopilot/rules/:id/status", auth("account"), async (c) => {
     const body = statusBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: issues(body.error) }, 400);
     const r = await owned(Number(c.req.param("id")), c.get("user"));
@@ -195,13 +197,13 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
       ? c.json({ sessionKey: d.executorKey, allowed: AUTOPILOT_ACTIONS, actions: actionNames(AUTOPILOT_ACTIONS), maxDays: MAX_GRANT_DAYS })
       : c.json(off, 503),
   );
-  app.get("/autopilot/grant", auth, async (c) => {
+  app.get("/autopilot/grant", auth("read"), async (c) => {
     const g = await d.store.grant(c.get("user"), nowSec());
     return c.json({ grant: g ? grantJson(g) : null });
   });
 
   // The session the account's owner grants on chain (a GrantSession owner action), for the executor's key.
-  app.post("/autopilot/grant", auth, async (c) => {
+  app.post("/autopilot/grant", auth("account"), async (c) => {
     if (!d.executorKey) return c.json(off, 503);
     const body = grantBody.safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: issues(body.error) }, 400);
@@ -212,7 +214,7 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
   });
 
   // Reads the account on chain and makes the grant active with the terms it holds.
-  app.post("/autopilot/grant/confirm", auth, async (c) => {
+  app.post("/autopilot/grant/confirm", auth("account"), async (c) => {
     if (!d.executorKey) return c.json(off, 503);
     const user = c.get("user");
     const g = await d.store.grant(user, nowSec());
@@ -233,8 +235,8 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
   });
 
   // Copy-trading.
-  app.get("/follows", auth, async (c) => c.json({ follows: await d.store.follows({ follower: c.get("user") }) }));
-  app.post("/follows", auth, async (c) => {
+  app.get("/follows", auth("read"), async (c) => c.json({ follows: await d.store.follows({ follower: c.get("user") }) }));
+  app.post("/follows", auth("account"), async (c) => {
     const raw = (await c.req.json().catch(() => null)) as { settings?: unknown } | null;
     const body = followBody.safeParse(raw);
     if (!body.success) return c.json({ error: issues(body.error) }, 400);
@@ -251,7 +253,7 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     await d.store.addAudit(user, "follow_started", { leader: f.leader, settings: f.settings }, null, f.id);
     return c.json({ follow: f }, 201);
   });
-  app.post("/follows/:id/status", auth, async (c) => {
+  app.post("/follows/:id/status", auth("account"), async (c) => {
     const body = z.object({ status: z.enum(["active", "paused", "stopped"]), approval: z.unknown().optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: issues(body.error) }, 400);
     // Resuming copies trades again, so it needs the owner (and, for signals, early access); pausing and stopping do not.

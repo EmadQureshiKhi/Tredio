@@ -55,6 +55,8 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - What the sponsor pays per account is that account's allowance (`packages/sdk/src/standing.ts`): it starts small and grows with days traded and volume; the sponsor reads on chain which account a transaction acts for (that account's wallet or a live session must sign; an opening or a passkey request is booked to its account only once its simulation passes), asks the API (`API_URL`) for that account's standing, and counts all of an account's keys together (`apps/relayer/src/sponsor.ts` `actingFor`).
   The same standing gates the rankings (traders and callers rank only with a record) and how many trend links an account may propose a day.
 - API sign-in is a signed message by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
+  The token records which key signed and its action bits, and every signed-in route declares its scope (`signedIn(scope)` in `backend/src/api/user-auth.ts`, the mapping in `packages/sdk/src/session.ts` `apiScopes`): only the wallet or a session holding every action bit (the app's own) changes settings or acts in the account's name; a narrower session reads, and backtests with the perp bit; each request re-reads the key on chain (30 s cache), so a revoked, expired or narrowed session limits its tokens.
+  A new signed-in route must pick a scope; add it to `backend/test/scopes.test.ts` `ROUTES`.
 
 ## Conventions
 

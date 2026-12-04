@@ -35,28 +35,30 @@ export function tokenExpiry(token: string): number {
 /**
  * A session token for `address` in `role`, valid until `expiresAt` (seconds). A random id makes
  * every token unique, so signing one out never ends another issued in the same second. App tokens
- * also name the key that signed in (`signer`), so each request can check that key is still active.
+ * also name the key that signed in (`signer`), so each request can check that key is still active,
+ * and what it was (`more`: user-auth.ts records the kind of key and its action bits).
  */
-export function issueSession(secret: string, address: string, expiresAt: number, role: Role = "admin", signer?: string): string {
+export function issueSession(secret: string, address: string, expiresAt: number, role: Role = "admin", signer?: string, more: readonly string[] = []): string {
   const id = randomBytes(9).toString("base64url");
   // Addresses and keys are base58 and case-sensitive, so they are kept as they are. Fields are
-  // joined with "|", which no address, key or id can contain.
-  const fields = [role, address, String(expiresAt), id, ...(signer ? [signer] : [])];
+  // joined with "|", which no address, key, id or recorded field can contain.
+  if (more.some((f) => f.includes(TOKEN_FIELD_SEPARATOR))) throw new Error("token fields may not contain |");
+  const fields = [role, address, String(expiresAt), id, ...(signer ? [signer, ...more] : [])];
   const payload = b64url(Buffer.from(fields.join(TOKEN_FIELD_SEPARATOR)));
   return `${payload}.${b64url(createHmac("sha256", secret).update(payload).digest())}`;
 }
 
 /** What a genuine, unexpired token of `role` says, or null when it is forged, expired or for another role. */
-export function readSession(secret: string, token: string, nowSec: number, role: Role = "admin"): { address: string; expiresAt: number; signer: string | null } | null {
+export function readSession(secret: string, token: string, nowSec: number, role: Role = "admin"): { address: string; expiresAt: number; signer: string | null; more: string[] } | null {
   const [payload, mac] = token.split(".");
   if (!payload || !mac) return null;
   const expected = createHmac("sha256", secret).update(payload).digest();
   const given = Buffer.from(mac, "base64url");
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  const [tokenRole, address, expiry, , signer] = Buffer.from(payload, "base64url").toString().split(TOKEN_FIELD_SEPARATOR);
+  const [tokenRole, address, expiry, , signer, ...more] = Buffer.from(payload, "base64url").toString().split(TOKEN_FIELD_SEPARATOR);
   const expiresAt = Number(expiry);
   if (tokenRole !== role || !address || !isAccount(address) || !(expiresAt > nowSec)) return null;
-  return { address, expiresAt, signer: signer && isSolanaAddress(signer) ? signer : null };
+  return { address, expiresAt, signer: signer && isSolanaAddress(signer) ? signer : null, more };
 }
 
 /** The address a session token belongs to, or null when it is forged, expired or for another role. */

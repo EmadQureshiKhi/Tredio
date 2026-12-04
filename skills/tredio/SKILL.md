@@ -80,3 +80,6 @@ Generic x402 clients accept Tredio's devnet USDC only when it is listed in `spen
 
 When it is reachable: `GET /v1/status`, `/v1/trends` (`?all=1` adds retired ones), `/v1/trends/:identifier`, `/v1/trends/:identifier/stats`, `/v1/accounts/:address` with `/activity`, `/orders`, `/outcomes` and `/standing` (the sponsor's allowance for it and what it needs to be ranked), `/v1/leaderboard/traders`, `/v1/reviews/:hash` (the review bodies behind a listing's hashes), and the paid `/v1/x402/...` routes listed at `/v1/x402`.
 The chain is the source of truth: prefer the MCP tools' on-chain answers when the two differ.
+
+Signing in (`POST /v1/auth/session` over the message in `backend/src/api/user-auth.ts`) with an agent's session key gives a token with only the scopes its action bits cover, listed in the answer's `scopes`: `read` (the account's own rules, grant, follows, alerts, watches and signal access) for any trading bit, and `perps` (backtests) with the perp-order bit.
+Changing settings or acting in the account's name (rules, the Autopilot grant, follows, alerts, links, notifications, signal purchases and viewing keys) needs the `account` scope, which only the owner's wallet or the app's own session holds: answer a `403` with `code: "scope"` by asking the user to do it in the app, never by asking for a wider key.

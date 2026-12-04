@@ -1,4 +1,4 @@
-import { type OwnerApproval, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerRequests } from "@tredio/sdk/browser";
+import { type ApiScope, type OwnerApproval, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerRequests } from "@tredio/sdk/browser";
 import type { ActivationTicket } from "@/lib/account/owner";
 import type { PuzzleChallenge } from "@/lib/account/puzzle";
 import { api, ApiError } from "./client";
@@ -736,7 +736,11 @@ export const activation = {
 };
 
 export const auth = {
-  /** Sign-in by an active session key or the account's wallet, over `signInMessage` (backend/src/api/user-auth.ts). */
-  session: (body: { account: string; signer: string; issuedAt: number; signature: string }) => api<{ token: string; account: string; signer: string; expiresAt: number }>("/v1/auth/session", { body }),
+  /**
+   * Sign-in by an active session key or the account's wallet, over `signInMessage` (backend/src/api/user-auth.ts). The token's
+   * scopes follow from the key: the app's own session holds every action bit, so it holds every scope.
+   */
+  session: (body: { account: string; signer: string; issuedAt: number; signature: string }) =>
+    api<{ token: string; account: string; signer: string; kind: "wallet" | "session"; allowed: number; scopes: ApiScope[]; expiresAt: number }>("/v1/auth/session", { body }),
   revoke: (token: string) => api<{ ok: true }>("/v1/auth/session/revoke", { body: {}, token }),
 };

@@ -77,7 +77,7 @@ function routes(o: { access?: boolean; session?: AccountView["sessions"][number]
     executorKey: o.executor === undefined ? EXECUTOR : o.executor || undefined,
     approvals: { check: async () => null },
     signalAccess: async (_f: string, leader: string) => (o.access ?? false) && leader.startsWith("signals:"),
-    keys: { stillActive: async () => true },
+    keys: { grant: async () => ({ kind: "wallet", allowed: 0xff, activeUntil: nowSec + 3600 }) },
     sessionSecret: SECRET,
     botAccount: undefined,
     log: quietLog,
@@ -86,7 +86,7 @@ function routes(o: { access?: boolean; session?: AccountView["sessions"][number]
   return { app: autopilotRoutes(deps), created, audit, grant: () => grant };
 }
 
-const token = issueUserToken(SECRET, USER, USER, nowSec + 3600);
+const token = issueUserToken(SECRET, { account: USER, signer: USER, kind: "wallet", allowed: 0xff, expiresAt: nowSec + 3600 });
 const send = (app: ReturnType<typeof routes>["app"], method: string, path: string, body?: unknown) =>
   app.request(path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
