@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { equity as perpEquity, rate, type tredio } from "@tredio/sdk/browser";
 import { AlertTriangle, Hourglass } from "lucide-react";
 import { useState } from "react";
-import { Badge, Button, cn, Num, Row, Segmented, TxStatus } from "@/components/ui";
+import { Badge, Button, cn, Num, Row, Segmented, Skeleton, TxStatus } from "@/components/ui";
 import { portfolioKey } from "@/features/portfolio/keys";
 import { useAccount } from "@/lib/account/AccountProvider";
 import type { Trend } from "@/lib/api";
@@ -110,6 +110,16 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
     }
   };
 
+  // Until the config is read, whether opens are paused is unknown: a placeholder, not a form that may vanish.
+  if (config.isPending) {
+    return (
+      <div className="flex flex-col gap-4" data-testid="perp-loading">
+        <Skeleton className="h-11 rounded-xl" />
+        <Skeleton className="h-[72px] rounded-xl" />
+        <Skeleton className="h-64 rounded-xl" />
+      </div>
+    );
+  }
   // While the program refuses perp opens, the ticket offers none; positions below still close and take margin.
   if (perpOpensPaused(config.data?.paused)) {
     return (

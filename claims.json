@@ -266,7 +266,7 @@
         "2Gpg3iPkm6ZZ6EGXVYQ4rCRxjx1mBkpJF3tb6QGF7HNoytd2kiUuY9bjL6gWXwo1NQXQ1Tyc7hPZz3idFFPvm651",
         "5dRvvVMNcp67oBgBh114Jx5AfsraZ8THrVnZu5DwpXdbrRXqeSPbJw9iCsJrBG8AbcMiZqNmpxMhvstAz169uqPC"
       ],
-      "check": "The sponsor is the fee payer of the transactions above; it pays only for allowlisted person-facing instructions, a wallet that only sets its own priority fee, as Solflare does, is still sponsored (a withdrawal approved in the Solflare extension, 2Gpg3iPk), and one that changes anything else pays its own fee instead (5dRvvVMN); sponsor.test.ts checks what it co-signs, where its address may stand, its budgets and the token accounts it opens once each."
+      "check": "The sponsor is the fee payer of the transactions above; it pays only for allowlisted person-facing instructions, a wallet that only sets its own priority fee, as Solflare does, is still sponsored (a withdrawal approved in the Solflare extension, 2Gpg3iPk), and one that changes anything else pays its own fee instead (5dRvvVMN); sponsor.test.ts checks what it co-signs, where its address may stand, its budgets and the token accounts it opens, once for each account."
     },
     {
       "claim": "Fake accounts gain little, with no identity check",
@@ -359,7 +359,7 @@
         "5ZdmwYCxHfwVHwLApEohvYgbumbTZzANHbqpkE61aNyr9rEKcRxMLKpa9KFy3tkvm2sYWKhHjuNiheCAu9bUjdGQ",
         "2QkpfXBiVoF61GA3tQvY58yVXdpBiLcZRn6WpWRRKKAF8vBmNQtuos1HWtAfCjtMaguexjxaVi8eD4CQisVoQhZp"
       ],
-      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild; the multisig upgraded `tredio` to its reproducible build `1e0fd88a` (5ZdmwYCx) and `tredio_faucet` to `4713b25a` (2QkpfXBi), each the build `deployments/devnet.json` recorded then."
+      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild; the multisig upgraded `tredio` to its reproducible build `1e0fd88a` (5ZdmwYCx) and released `tredio_faucet` through it too (2QkpfXBi)."
     },
     {
       "claim": "The IDLs are on chain",
@@ -373,7 +373,7 @@
         "4NXaFzsb9BUmPk7AkjEKSvzEBjcA8yKTGGjymiazjgjbWz3nTPXr5p37xoqaxFgvekEBmLrNhmm7dEKRRL7M4uC9",
         "5HqkuEDtG4EPMKBbDWhP6WMdP5GvCAojRWuKrHgr3rbSnAvMaemig4TvXXQXLKXHPQ3M3iUi8MsKgNLTebXY3gVm"
       ],
-      "check": "Published through the program metadata program (`tredio`'s IDL written in 4NXaFzsb, the faucet's in 5HqkuEDt); `anchor idl fetch` returns the same IDL as programs/idl."
+      "check": "Published through the program metadata program, each set from an uploaded buffer (`tredio`'s IDL in 4NXaFzsb, the faucet's in 5HqkuEDt); `anchor idl fetch` returns the same IDL as programs/idl."
     },
     {
       "claim": "The money rules are proved",
