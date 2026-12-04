@@ -457,6 +457,41 @@ fn v6_a_pending_close_completes_after_its_report_left_the_history() {
     assert_eq!(closed[0].exit_index, oldest.min(latest), "at the worse of the oldest held and the latest index for a long");
 }
 
+/// V8: settlements were kept in a ring of the trend's last 32 captures, and anyone may open a
+/// test-window series every few minutes, so while nobody settled a series for 32 such windows (8
+/// hours on devnet) its capture rolled out and the series voided (0.50 a token) although the oracle
+/// had reported. A capture is now held until every series that registered its expiry has settled.
+#[test]
+fn v8_a_captured_settlement_survives_a_week_without_the_keeper() {
+    let mut o = listed(40 * P);
+    let (sent, series) = open_series(&mut o, 0, 1, 86_400);
+    sent.ok();
+    let (wa, _, a) = trader(&mut o, 100 * USDC, 100 * USDC);
+    mint(&mut o, series, 1, a, &wa, 10 * USDC).ok();
+    // The first report after the expiry captures 45 points: Up wins.
+    let expiry = NOW + 86_400;
+    let mut run = 1;
+    o.at(expiry + 30);
+    o.submit(&[0, 1, 2], o.report(run, expiry + 25, &[(0, 1, 45 * P)])).ok();
+    // The keeper is down. Someone opens a 10-minute series after another (anyone may), and the
+    // oracle captures each one; they settle their own series, never the 24-hour one.
+    let mut t = expiry + 30;
+    for round in 0..40u64 {
+        let (sent, short) = open_series(&mut o, 0, 1, 600);
+        sent.ok();
+        t += 601;
+        run += 1;
+        o.at(t);
+        o.submit(&[0, 1, 2], o.report(run, t - 1, &[(0, 1, 45 * P + round)])).ok();
+        settle(&mut o, short).ok();
+    }
+    // A week after the expiry, the series still settles at the value the oracle captured.
+    o.at(expiry + 7 * 86_400);
+    settle(&mut o, series).ok();
+    let s: Series = o.s.w.account(&series);
+    assert_eq!((s.outcome, s.settlement_index), (tredio::instructions::UP, 45 * P), "settled Up at the captured index, not void");
+}
+
 /// A withdrawal into the vault itself (which would take the amount off the owner's balance and
 /// keep it) is refused by Anchor's duplicate mutable account check.
 #[test]

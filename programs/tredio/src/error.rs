@@ -136,4 +136,6 @@ pub enum TredioError {
     OrderInBand,
     #[msg("a perp position of the slot's retired trend is still open")]
     OpenPerps,
+    #[msg("a series of the slot's retired trend has not settled yet")]
+    UnsettledSeries,
 }

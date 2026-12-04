@@ -52,8 +52,9 @@ pub fn redeem_metas(series: Address, id: u64, acct: Address, signer: &Keypair) -
     vec![w(series), w(acct), w(position_of(&acct, id)), rs(signer.pubkey())]
 }
 
+/// Settling releases the series' hold on its captured settlement, so the registry is written.
 pub fn settle(o: &mut Oracle, series: Address) -> Sent {
-    o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::SettleSeries {}, vec![r(o.s.config), r(o.registry), w(series)])])
+    o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::SettleSeries {}, vec![r(o.s.config), w(o.registry), w(series)])])
 }
 
 /// What every seat's resting orders lock, by the program's measure (`cost` of each order at its tick).

@@ -120,18 +120,44 @@ pub struct Checkpoint {
     pub run: u64,
 }
 
+/// A captured settlement. The store is a set of `SETTLED_LEN` entries per trend: an entry is held
+/// while a series that registered its expiry has not settled (`refs`), so no number of newer
+/// expiries can push a capture out before its series reads it, however long nobody settles.
 #[zero_copy]
 #[repr(C)]
 #[derive(Default, Debug)]
 pub struct Settled {
     pub expiry: i64,
     pub value: u64,
-    /// 1 when captured, 2 when the first observation came too late (missed).
-    pub state: u64,
+    /// 0 empty, 1 when captured, 2 when the first observation came too late (missed).
+    pub state: u8,
+    /// 1 when `refs` counts the series still to settle on this entry; 0 for an entry written
+    /// before the count existed (held until `LEGACY_HOLD` after its expiry).
+    pub held: u8,
+    pub _pad: [u8; 2],
+    /// Series that registered this expiry and have not settled yet.
+    pub refs: u32,
 }
 
-pub const SETTLED_FINAL: u64 = 1;
-pub const SETTLED_MISSED: u64 = 2;
+pub const SETTLED_EMPTY: u8 = 0;
+pub const SETTLED_FINAL: u8 = 1;
+pub const SETTLED_MISSED: u8 = 2;
+
+/// How long an entry written before the count existed is still kept for its series: a week
+/// without anyone settling, after the longest void grace.
+pub const LEGACY_HOLD: i64 = 9 * 86_400;
+
+impl Settled {
+    /// Whether a series may still need this entry: one of its counted series has not settled, or it
+    /// predates the count and is recent enough.
+    pub fn is_live(&self, now: i64) -> bool {
+        match (self.state, self.held) {
+            (SETTLED_EMPTY, _) => false,
+            (_, 1) => self.refs > 0,
+            _ => now < self.expiry.saturating_add(LEGACY_HOLD),
+        }
+    }
+}
 
 /// Where a pending perp request fills (`Slot::fill_after`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,23 +349,39 @@ impl Slot {
         }
     }
 
-    fn push_settled(&mut self, s: Settled) {
-        let i = (self.settled_head as usize + self.settled_len as usize) % SETTLED_LEN;
-        self.settled[i] = s;
-        if (self.settled_len as usize) < SETTLED_LEN {
-            self.settled_len += 1;
-        } else {
-            self.settled_head = ((self.settled_head as usize + 1) % SETTLED_LEN) as u8;
-        }
+    /// Series that may still read a settlement here: the expiries waiting for their observation
+    /// and the captured entries still held.
+    pub fn live_settlements(&self, now: i64) -> usize {
+        self.pending_count as usize + self.settled.iter().filter(|s| s.is_live(now)).count()
     }
 
-    /// Records `expiry` for settlement capture (deduplicated, sorted).
-    pub fn register_expiry(&mut self, expiry: i64) -> Result<()> {
+    /// The entry a new capture takes: an empty one, else one no series needs any more, else (only
+    /// while entries written before the count are still in their hold, which open_series cannot
+    /// see coming) the one of those with the oldest expiry.
+    fn free_entry(&self, now: i64) -> usize {
+        let s = &self.settled;
+        (0..SETTLED_LEN)
+            .find(|&i| s[i].state == SETTLED_EMPTY)
+            .or_else(|| (0..SETTLED_LEN).find(|&i| !s[i].is_live(now)))
+            .or_else(|| (0..SETTLED_LEN).filter(|&i| s[i].held == 0).min_by_key(|&i| s[i].expiry))
+            .unwrap_or_else(|| (0..SETTLED_LEN).min_by_key(|&i| s[i].expiry).unwrap_or(0))
+    }
+
+    /// Stores `expiry`'s settlement, held for the `refs` series that registered it.
+    fn hold_settlement(&mut self, expiry: i64, value: u64, missed: bool, refs: u32, now: i64) {
+        let i = self.free_entry(now);
+        self.settled[i] = Settled { expiry, value: if missed { 0 } else { value }, state: if missed { SETTLED_MISSED } else { SETTLED_FINAL }, held: 1, _pad: [0; 2], refs };
+        self.settled_head = 0;
+        self.settled_len = self.settled.iter().filter(|e| e.state != SETTLED_EMPTY).count() as u8;
+    }
+
+    /// Records `expiry` for settlement capture (sorted; one entry per series, so equal expiries
+    /// count their series). Refused when the trend already holds `SETTLED_LEN` settlements its
+    /// series may still read: nothing may push a capture out before its series settles, and
+    /// anyone may settle an expired series to make room.
+    pub fn register_expiry(&mut self, expiry: i64, now: i64) -> Result<()> {
         let n = self.pending_count as usize;
-        if self.pending[..n].contains(&expiry) {
-            return Ok(());
-        }
-        require!(n < MAX_PENDING_EXPIRIES, TredioError::TooManyExpiries);
+        require!(n < MAX_PENDING_EXPIRIES && self.live_settlements(now) < SETTLED_LEN, TredioError::TooManyExpiries);
         let at = self.pending[..n].iter().position(|e| *e > expiry).unwrap_or(n);
         self.pending.copy_within(at..n, at + 1);
         self.pending[at] = expiry;
@@ -347,25 +389,60 @@ impl Slot {
         Ok(())
     }
 
-    /// The first accepted observation at or after each due expiry settles it, if it is within the
-    /// tolerance; a later one marks it missed. Either way the expiry leaves the pending list.
-    /// An expiry is due only once the chain's clock has also passed it, so an observation dated
-    /// slightly in the future can never fix a settlement while the series still trades.
-    fn capture_settlements(&mut self, observed_at: i64, now: i64, value: u64, tolerance: i64) {
+    /// Moves the first `due` pending expiries into held entries at `value`; `missed(expiry)` says
+    /// which came too late to settle.
+    fn capture_due(&mut self, due: usize, now: i64, first_observation: i64, value: u64, missed: impl Fn(i64) -> bool) {
         let n = self.pending_count as usize;
-        let cutoff = observed_at.min(now);
-        let due = self.pending[..n].iter().take_while(|e| **e <= cutoff).count();
-        for k in 0..due {
+        let mut k = 0;
+        while k < due {
             let expiry = self.pending[k];
-            let missed = observed_at > expiry.saturating_add(tolerance);
-            self.push_settled(Settled { expiry, value: if missed { 0 } else { value }, state: if missed { SETTLED_MISSED } else { SETTLED_FINAL } });
-            emit!(SettlementCaptured { number: self.number, expiry, value, missed, first_observation: observed_at });
+            let refs = self.pending[k..due].iter().take_while(|e| **e == expiry).count();
+            let missed = missed(expiry);
+            self.hold_settlement(expiry, value, missed, refs as u32, now);
+            emit!(SettlementCaptured { number: self.number, expiry, value, missed, first_observation });
+            k += refs;
         }
         self.pending.copy_within(due..n, 0);
         self.pending_count = (n - due) as u8;
     }
 
-    fn evaluate_lifecycle(&mut self, floor: u64, p: &Params, at: i64) {
+    /// The first accepted observation at or after each due expiry settles it, if it is within the
+    /// tolerance; a later one marks it missed. Either way the expiry leaves the pending list for a
+    /// held entry. An expiry is due only once the chain's clock has also passed it, so an
+    /// observation dated slightly in the future can never fix a settlement while the series still
+    /// trades.
+    fn capture_settlements(&mut self, observed_at: i64, now: i64, value: u64, tolerance: i64) {
+        let n = self.pending_count as usize;
+        let cutoff = observed_at.min(now);
+        let due = self.pending[..n].iter().take_while(|e| **e <= cutoff).count();
+        self.capture_due(due, now, observed_at, value, |expiry| observed_at > expiry.saturating_add(tolerance));
+    }
+
+    /// Retires the trend. Every expiry still waiting is settled now: at the final index from the
+    /// retirement on (no report will come), missed before it (no observation came in time).
+    fn retire(&mut self, at: i64, now: i64) {
+        self.set_status(STATUS_RETIRED, at);
+        let (index, n) = (self.index, self.pending_count as usize);
+        self.capture_due(n, now, at, index, |expiry| expiry < at);
+    }
+
+    /// A series of `expiry` settled: one series fewer holds its entry (or its pending expiry,
+    /// when it voided before any capture).
+    pub fn release(&mut self, expiry: i64) {
+        if let Some(s) = self.settled.iter_mut().find(|s| s.state != SETTLED_EMPTY && s.expiry == expiry) {
+            // An entry written before the count frees with its first series.
+            s.refs = if s.held == 1 { s.refs.saturating_sub(1) } else { 0 };
+            s.held = 1;
+            return;
+        }
+        let n = self.pending_count as usize;
+        if let Some(at) = self.pending[..n].iter().position(|e| *e == expiry) {
+            self.pending.copy_within(at + 1..n, at);
+            self.pending_count -= 1;
+        }
+    }
+
+    fn evaluate_lifecycle(&mut self, floor: u64, p: &Params, at: i64, now: i64) {
         let below = self.index < floor;
         if !below {
             self.below_floor_since = 0;
@@ -375,7 +452,7 @@ impl Slot {
         match self.status {
             STATUS_ACTIVE if below && at - self.below_floor_since >= p.cooling_window => self.set_status(STATUS_COOLING, at),
             STATUS_COOLING if !below => self.set_status(STATUS_ACTIVE, at),
-            STATUS_COOLING if at - self.status_since >= p.retire_window => self.set_status(STATUS_RETIRED, at),
+            STATUS_COOLING if at - self.status_since >= p.retire_window => self.retire(at, now),
             _ => {}
         }
     }
@@ -393,13 +470,11 @@ impl Slot {
     }
 
     /// The settlement of `expiry`: (finalized, value). A retired trend settles every expiry at or
-    /// after its retirement at its final index.
+    /// after its retirement at its final index (for expiries registered before retirements held
+    /// their entries).
     pub fn settlement_of(&self, expiry: i64) -> (bool, u64) {
-        for k in 0..self.settled_len as usize {
-            let s = &self.settled[(self.settled_head as usize + k) % SETTLED_LEN];
-            if s.expiry == expiry && s.state == SETTLED_FINAL {
-                return (true, s.value);
-            }
+        if let Some(s) = self.settled.iter().find(|s| s.expiry == expiry && s.state == SETTLED_FINAL) {
+            return (true, s.value);
         }
         if self.status == STATUS_RETIRED && self.status_since <= expiry {
             return (true, self.index);
@@ -487,7 +562,7 @@ impl Registry {
         emit!(IndexUpdated { number: t.number, slot: u.slot, index: applied, raw: u.index, peak: t.peak, observed_at, clamped: applied != u.index });
         t.push_history(observed_at, applied, run);
         t.capture_settlements(observed_at, now, applied, p.settlement_tolerance);
-        t.evaluate_lifecycle(p.attention_floor as u64, p, observed_at);
+        t.evaluate_lifecycle(p.attention_floor as u64, p, observed_at, now);
         Ok(0)
     }
 
@@ -506,6 +581,8 @@ impl Registry {
         let s = self.slots.get_mut(l.slot as usize).ok_or(TredioError::UnknownTrend)?;
         let free = s.status == STATUS_EMPTY || (s.status == STATUS_RETIRED && now.saturating_sub(s.status_since) >= SLOT_REUSE_AFTER);
         require!(free, TredioError::SlotTaken);
+        // A settlement a series of the retired trend may still read keeps the slot until it settles.
+        require!(s.status == STATUS_EMPTY || !s.settled.iter().any(|e| e.is_live(now)), TredioError::UnsettledSeries);
         // Field by field: a whole Slot is too large to build on the program's stack.
         s.created_at = l.observed_at;
         s.updated_at = l.observed_at;
@@ -539,7 +616,7 @@ impl Registry {
         let stale = now.saturating_sub(t.updated_at) >= p.stale_retire_window;
         let cooled = t.status == STATUS_COOLING && now.saturating_sub(t.status_since) >= p.retire_window;
         require!(stale || cooled, TredioError::NothingToPoke);
-        t.set_status(STATUS_RETIRED, now);
+        t.retire(now, now);
         Ok(())
     }
 }
@@ -673,5 +750,183 @@ mod tests {
     fn layout_is_stable() {
         assert_eq!(std::mem::size_of::<Slot>(), 2888 + 96 * 8);
         assert_eq!(std::mem::size_of::<Registry>() % 8, 0);
+        // A settled entry keeps its 24 bytes: a capture written before the count reads as state 1
+        // or 2 (its old u64's low byte), held 0, refs 0.
+        assert_eq!(std::mem::size_of::<Settled>(), 24);
+        let mut old = [0u8; 24];
+        old[16..24].copy_from_slice(&SETTLED_FINAL_V0.to_le_bytes());
+        let s: Settled = bytemuck::cast(old);
+        assert_eq!((s.state, s.held, s.refs), (SETTLED_FINAL, 0, 0));
+    }
+
+    /// The state an entry written before the count stored as a u64.
+    const SETTLED_FINAL_V0: u64 = 1;
+
+    fn slot() -> Box<Slot> {
+        let mut s: Box<Slot> = Box::new(bytemuck::Zeroable::zeroed());
+        s.number = 1;
+        s.status = STATUS_ACTIVE;
+        s.index = 40 * INDEX_SCALE;
+        s
+    }
+
+    const TOLERANCE: i64 = 900;
+
+    #[test]
+    fn a_capture_is_held_until_its_series_settles() {
+        let mut s = slot();
+        let day = 86_400;
+        s.register_expiry(day, 0).unwrap();
+        s.capture_settlements(day + 10, day + 10, 45 * INDEX_SCALE, TOLERANCE);
+        // Hundreds of short series open, capture and settle; the day's capture stays.
+        let mut t = day + 10;
+        for _ in 0..500 {
+            s.register_expiry(t + 600, t).unwrap();
+            t += 601;
+            s.capture_settlements(t, t, 41 * INDEX_SCALE, TOLERANCE);
+            s.release(t - 1);
+        }
+        assert_eq!(s.settlement_of(day), (true, 45 * INDEX_SCALE));
+        s.release(day);
+        assert_eq!(s.live_settlements(t), 0, "nothing is held once every series settled");
+    }
+
+    #[test]
+    fn a_trend_holds_at_most_its_store_of_unsettled_series() {
+        let mut s = slot();
+        for k in 0..SETTLED_LEN as i64 {
+            s.register_expiry(1_000 + k, 0).unwrap();
+        }
+        assert!(s.register_expiry(5_000, 0).is_err(), "a 33rd unsettled series would push a capture out");
+        s.capture_settlements(1_500, 1_500, 41 * INDEX_SCALE, TOLERANCE);
+        assert!(s.register_expiry(5_000, 1_500).is_err(), "captured but unsettled series still count");
+        s.release(1_000);
+        s.register_expiry(5_000, 1_500).unwrap();
+        assert_eq!(s.settlement_of(1_031), (true, 41 * INDEX_SCALE));
+    }
+
+    #[test]
+    fn series_sharing_an_expiry_each_hold_it() {
+        let mut s = slot();
+        s.register_expiry(1_000, 0).unwrap();
+        s.register_expiry(1_000, 0).unwrap();
+        s.capture_settlements(1_010, 1_010, 42 * INDEX_SCALE, TOLERANCE);
+        assert_eq!(s.settled.iter().filter(|e| e.state != SETTLED_EMPTY).count(), 1);
+        s.release(1_000);
+        assert!(s.settled.iter().any(|e| e.expiry == 1_000 && e.is_live(1_010)), "the second series still holds it");
+        s.release(1_000);
+        assert_eq!(s.live_settlements(1_010), 0);
+    }
+
+    #[test]
+    fn retiring_settles_every_waiting_expiry() {
+        let mut s = slot();
+        s.register_expiry(1_000, 0).unwrap();
+        s.register_expiry(9_000, 0).unwrap();
+        // No report since 500: retired at 5,000, the 1,000 expiry had no observation, the 9,000 one settles at the final index.
+        s.retire(5_000, 5_000);
+        assert_eq!(s.pending_count, 0);
+        assert_eq!(s.settlement_of(1_000), (false, 0));
+        assert_eq!(s.settlement_of(9_000), (true, 40 * INDEX_SCALE));
+        assert_eq!(s.live_settlements(5_000), 2, "both wait for their series");
+    }
+
+    #[test]
+    fn entries_from_before_the_count_are_kept_for_their_hold() {
+        let mut s = slot();
+        // A full ring of captures written before the count, the newest expiring at 32,000.
+        for k in 0..SETTLED_LEN {
+            s.settled[k] = Settled { expiry: 1_000 * (k as i64 + 1), value: 7, state: SETTLED_FINAL, held: 0, _pad: [0; 2], refs: 0 };
+        }
+        assert!(s.register_expiry(40_000, 40_000).is_err(), "all 32 may still be read");
+        let later = 1_000 + LEGACY_HOLD;
+        s.register_expiry(later + 600, later).unwrap();
+        s.capture_settlements(later + 610, later + 610, 9, TOLERANCE);
+        assert_eq!(s.settlement_of(1_000), (false, 0), "the oldest, past its hold, made room");
+        assert_eq!(s.settlement_of(2_000), (true, 7));
+        assert_eq!(s.settlement_of(later + 600), (true, 9));
+        // Settling one of them frees it at once.
+        s.release(2_000);
+        assert!(!s.settled.iter().any(|e| e.expiry == 2_000 && e.is_live(later)));
+    }
+
+    /// Random opens, reports, settlements and retirements: every series that settles reads exactly
+    /// the first observation after its expiry (or voids without one), whenever it settles.
+    #[test]
+    fn random_sequences_settle_every_series_at_its_capture() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        const VOID_GRACE: i64 = 2 * 86_400;
+        let mut settled_total = 0;
+        for _ in 0..200 {
+            let mut s = slot();
+            let mut now = 0i64;
+            let mut last_obs = 0i64;
+            // Each series: its expiry, and once settled, what it settled at (None for void).
+            let mut series: Vec<(i64, Option<Option<u64>>)> = vec![];
+            // The model: each expiry's settlement once known (Some(None) when missed).
+            let mut truth: Vec<(i64, Option<Option<u64>>)> = vec![];
+            for _ in 0..300 {
+                let pick = rnd(20);
+                let retired = s.status == STATUS_RETIRED;
+                if pick < 6 && !retired {
+                    let window = [600, 900, 3_600, 86_400][rnd(4) as usize];
+                    if s.register_expiry(now + window, now).is_ok() {
+                        series.push((now + window, None));
+                        if !truth.iter().any(|(e, _)| *e == now + window) {
+                            truth.push((now + window, None));
+                        }
+                    } else {
+                        assert!(s.live_settlements(now) >= SETTLED_LEN, "refused only when full");
+                    }
+                } else if pick < 13 && !retired {
+                    now += 1 + rnd(1_200) as i64;
+                    let value = (1 + rnd(100)) * INDEX_SCALE;
+                    for (e, v) in truth.iter_mut() {
+                        if v.is_none() && *e <= now && *e > last_obs {
+                            *v = Some((now <= *e + TOLERANCE).then_some(value));
+                        }
+                    }
+                    s.index = value;
+                    s.capture_settlements(now, now, value, TOLERANCE);
+                    last_obs = now;
+                } else if pick == 13 && !retired && rnd(10) == 0 {
+                    for (e, v) in truth.iter_mut() {
+                        if v.is_none() {
+                            *v = Some((*e >= now).then_some(s.index));
+                        }
+                    }
+                    s.retire(now, now);
+                } else {
+                    if retired || pick == 19 {
+                        now += rnd(86_400) as i64;
+                    }
+                    // Settle a random expired series, as `settle_series` does (void only after the grace).
+                    let open: Vec<usize> = (0..series.len()).filter(|&k| series[k].1.is_none() && series[k].0 <= now).collect();
+                    if open.is_empty() {
+                        continue;
+                    }
+                    let k = open[rnd(open.len() as u64) as usize];
+                    let (finalized, value) = s.settlement_of(series[k].0);
+                    if !finalized && now < series[k].0 + VOID_GRACE {
+                        continue;
+                    }
+                    series[k].1 = Some(finalized.then_some(value));
+                    s.release(series[k].0);
+                }
+            }
+            for (e, got) in &series {
+                let Some(got) = got else { continue };
+                settled_total += 1;
+                let want = truth.iter().find(|(x, _)| x == e).and_then(|(_, v)| *v).flatten();
+                assert_eq!(*got, want, "expiry {e} settled at its first observation, or void without one");
+            }
+        }
+        assert!(settled_total > 1_000, "{settled_total} series settled");
     }
 }

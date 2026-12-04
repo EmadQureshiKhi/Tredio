@@ -13,7 +13,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::token::{Mint, Token};
 
 use crate::error::TredioError;
-use crate::registry::{Registry, STATUS_ACTIVE};
+use crate::registry::{Registry, STATUS_ACTIVE, STATUS_EMPTY};
 use crate::state::{action, pause, Config, TradingAccount};
 
 pub const WINDOW_24H: i64 = 86_400;
@@ -170,7 +170,7 @@ pub fn open_series(ctx: Context<OpenSeries>, slot: u8, trend_number: u32, window
     require!(t.status == STATUS_ACTIVE, TredioError::TrendNotActive);
     require!(t.is_fresh(staleness, now), TredioError::IndexStale);
     let expiry = now.checked_add(window).ok_or(TredioError::Overflow)?;
-    t.register_expiry(expiry)?;
+    t.register_expiry(expiry, now)?;
     let opening_index = t.index;
 
     let id = config.next_series;
@@ -350,7 +350,8 @@ pub fn redeem_winnings(ctx: Context<Redeem>, up: u64, down: u64) -> Result<()> {
 pub struct Settle<'info> {
     #[account(seeds = [b"config"], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
-    #[account(address = config.registry)]
+    /// Written: the series releases its hold on the captured settlement.
+    #[account(mut, address = config.registry)]
     pub registry: AccountLoader<'info, Registry>,
     #[account(mut, seeds = [b"series", series.id.to_le_bytes().as_ref()], bump = series.bump)]
     pub series: Box<Account<'info, Series>>,
@@ -358,23 +359,25 @@ pub struct Settle<'info> {
 
 /// Anyone settles an expired series from the registry's captured value: Up when the settlement is
 /// strictly above the opening index, Down otherwise; void after the grace period without a value.
+/// The registry holds that value until every series of the expiry has settled, however late.
 pub fn settle_series(ctx: Context<Settle>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let s = &mut ctx.accounts.series;
     require!(s.outcome == OPEN, TredioError::AlreadySettled);
     require!(now >= s.expiry, TredioError::NotExpired);
-    let r = ctx.accounts.registry.load()?;
+    let mut r = ctx.accounts.registry.load_mut()?;
     // A slot taken over by a later trend no longer answers for this series.
-    let (finalized, value) = match r.slots.get(s.slot as usize) {
-        Some(t) if t.number == s.trend_number => t.settlement_of(s.expiry),
-        _ => (false, 0),
-    };
+    let mut t = r.slots.get_mut(s.slot as usize).filter(|t| t.number == s.trend_number && t.status != STATUS_EMPTY);
+    let (finalized, value) = t.as_ref().map_or((false, 0), |t| t.settlement_of(s.expiry));
     if finalized {
         s.outcome = if value > s.opening_index { UP } else { DOWN };
         s.settlement_index = value;
     } else {
         require!(now >= s.expiry.checked_add(VOID_GRACE).ok_or(TredioError::Overflow)?, TredioError::NotSettleable);
         s.outcome = VOID;
+    }
+    if let Some(t) = t.as_mut() {
+        t.release(s.expiry);
     }
     emit!(SeriesSettled { series: s.id, outcome: s.outcome, opening_index: s.opening_index, settlement_index: s.settlement_index });
     Ok(())
