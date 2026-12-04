@@ -117,6 +117,17 @@ if (runsFile) {
 if (key.source === "file" && (!runsFile || state.runsProblem)) {
   signedRuns.lost(STARTED_AT);
   log({ problem: state.runsProblem ?? "no STATE_DIR" }, "no record of signed run ids: refusing the run ids this key may have signed before");
+  // The floor comes from the chain's last run id now, at start (a later read would only raise it, so a
+  // standby first asked hours later would refuse for nothing); retried until the chain answers.
+  const settle = (delayMs: number): void => {
+    readRegistry(rpc, registry, ids, Math.floor(Date.now() / 1000))
+      .then((chain) => {
+        signedRuns.prune(chain.lastRunId);
+        log({ refusesRunIdsUpTo: signedRuns.floor?.toString() ?? null }, "signed run ids: floor set");
+      })
+      .catch(() => setTimeout(() => settle(Math.min(delayMs * 2, 60_000)), delayMs));
+  };
+  if (import.meta.main) settle(2_000);
 }
 let savedChanges = -1;
 function saveCounts(): void {

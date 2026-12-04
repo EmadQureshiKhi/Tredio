@@ -48,7 +48,8 @@ export const MAX_SIGNED_RUNS = 10_000;
  *
  * When the record was lost (no file, or one that cannot be read, for a key that outlives restarts),
  * every run id it may have signed is at most `max(the chain's last run id, the time of loss) +
- * MAX_RUN_ID_LEAD` (proposal.ts refuses ids further ahead), so ids up to that floor are refused.
+ * MAX_RUN_ID_LEAD` (proposal.ts refuses ids further ahead), so ids up to that floor are refused. The
+ * signer reads the chain for it at start (signer-server.ts); until then it signs no report.
  */
 export class SignedRuns {
   private readonly runs = new Map<string, { hash: string; at: number }>();

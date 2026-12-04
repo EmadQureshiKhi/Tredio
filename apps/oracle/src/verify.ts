@@ -509,7 +509,12 @@ export class Verifier {
     }
     c.failures[kind] = (c.failures[kind] ?? 0) + 1;
     this.stats.unavailable++;
-    const attempts = (prior?.outcome.kind === "unavailable" ? prior.attempts : 0) + 1;
+    const prev = prior?.outcome.kind === "unavailable" ? prior.attempts : 0;
+    if (e instanceof HttpRefusal && e.status === 429) {
+      // Refused before it was served (LunarCrush does not charge it): no attempt spent, asked again once the lane's rest ends.
+      return this.put(key, { ...base, until: Math.min(life, Math.max(now + 1_000, this.lanes[source].restUntil)), attempts: prev });
+    }
+    const attempts = prev + 1;
     const permanent = e instanceof CountFailure && e.o.permanent === true;
     const spent = source === "lunarcrush" && attempts >= LUNARCRUSH_MAX_ATTEMPTS;
     let until = permanent || spent ? life : Math.min(life, now + retryAfterMs(source, reason, attempts));
@@ -909,9 +914,10 @@ export class Verifier {
     let mine = measure(own, item.crypto, item.observedAt, method);
     const off = (points: number | null) => points === null || Math.abs(points - item.points) > INDEX_TOLERANCE_POINTS + 1e-9;
     if (off(mine.points)) {
-      // A count that would refuse the item, taken a while ago, is counted once more: the source may have
-      // revised the window since (LunarCrush classifies posts for hours). The item is decided on the new
-      // count; a recount not back by the deadline leaves the refusal on the old one (never "unverified").
+      // A count that would refuse the item, taken a while ago, is counted once more, so one count that is
+      // off (2026-12-04: 833 where the collector had 1,800 and every key later 2,086, cause unknown) cannot
+      // refuse a trend until its next reading. The item is decided on the new count; a recount not back
+      // by the deadline leaves the refusal on the old one (never "unverified").
       const again = jobs.filter((j) => verdict.counted[j.source] !== undefined && verdict.counted[j.source] !== (item.readings[j.source] as Reading).value && this.mayRecount(j.source as CountedSource, j.ref));
       if (again.length > 0) {
         const recounts = again.map((j) => ({ source: j.source, job: this.recount(j.source as CountedSource, j.ref) }));

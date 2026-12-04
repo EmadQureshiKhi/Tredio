@@ -199,12 +199,15 @@ export class Oracle {
   private async ask(proposal: Proposal, bytes: Uint8Array, signers: string[], threshold: number): Promise<{ sigs: SignerSignature[]; refusedItems: Set<number>; asked: string[] }> {
     const trusted = new Set(signers);
     // The shared token for the signers that hold it, and the submitter's signature over the exact body
-    // for those that check the coordinator's key instead (the enclave signer holds no secret).
+    // for those that check the coordinator's key instead (the enclave signer holds no secret). Signed
+    // for each request, so a standby asked seconds later gets a fresh timestamp.
     const payload = JSON.stringify(proposal);
-    const ts = Math.floor(Date.now() / 1000);
-    const [coordinatorSig] = await this.submitter.signMessages([{ content: coordinatorMessage(ts, payload), signatures: {} } as never]);
-    const sig = Buffer.from(Object.values(coordinatorSig as Record<string, Uint8Array>)[0]!).toString("base64");
-    const headers = { "content-type": "application/json", authorization: `Bearer ${this.o.signerToken}`, [COORDINATOR_HEADERS.signature]: sig, [COORDINATOR_HEADERS.timestamp]: String(ts) };
+    const headersNow = async (): Promise<Record<string, string>> => {
+      const ts = Math.floor(Date.now() / 1000);
+      const [coordinatorSig] = await this.submitter.signMessages([{ content: coordinatorMessage(ts, payload), signatures: {} } as never]);
+      const sig = Buffer.from(Object.values(coordinatorSig as Record<string, Uint8Array>)[0]!).toString("base64");
+      return { "content-type": "application/json", authorization: `Bearer ${this.o.signerToken}`, [COORDINATOR_HEADERS.signature]: sig, [COORDINATOR_HEADERS.timestamp]: String(ts) };
+    };
     const { primary, standby } = this.order(signers, threshold);
     const waiting = [...standby];
     const stop = new AbortController();
@@ -236,23 +239,26 @@ export class Oracle {
       };
       // Not back in time: another signer is asked beside it (whichever signs first counts).
       const hedge = setTimeout(standIn, this.o.hedgeMs ?? 8_000);
-      void this.askOne(url, headers, payload, bytes, trusted, stop.signal).then((a) => {
-        clearTimeout(hedge);
-        open--;
-        if (over) return;
-        answers.push(a);
-        this.signerState.set(url, { ok: a.ok, reason: a.ok ? null : a.reason, at: Math.floor(Date.now() / 1000), role });
-        if (a.ok) {
-          const k = Buffer.from(a.sig.publicKey).toString("hex");
-          if (!seen.has(k)) {
-            seen.add(k);
-            out.push(a.sig);
+      void headersNow()
+        .then((headers) => this.askOne(url, headers, payload, bytes, trusted, stop.signal))
+        .catch((e: Error): SignerAnswer => ({ url, ok: false, reason: e.message.slice(0, 120) }))
+        .then((a) => {
+          clearTimeout(hedge);
+          open--;
+          if (over) return;
+          answers.push(a);
+          this.signerState.set(url, { ok: a.ok, reason: a.ok ? null : a.reason, at: Math.floor(Date.now() / 1000), role });
+          if (a.ok) {
+            const k = Buffer.from(a.sig.publicKey).toString("hex");
+            if (!seen.has(k)) {
+              seen.add(k);
+              out.push(a.sig);
+            }
+          } else if (!onlyCounting(a)) {
+            standIn();
           }
-        } else if (!onlyCounting(a)) {
-          standIn();
-        }
-        end();
-      });
+          end();
+        });
     };
     for (const url of primary) start(url, "primary");
     end();

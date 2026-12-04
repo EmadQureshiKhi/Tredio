@@ -19,13 +19,16 @@ function makeCert(name: string, days = 2): { cert: string; key: string } {
   return { cert: readFileSync(certFile, "utf8"), key: readFileSync(keyFile, "utf8") };
 }
 
+/** The certificate tests need the openssl command line (every CI runner and developer machine here has it). */
+const hasOpenssl = Bun.which("openssl") !== null;
 beforeAll(() => {
+  if (!hasOpenssl) return;
   ({ cert, key } = makeCert("a"));
   otherKey = makeCert("b").key;
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe("the enclave's TLS certificate from Secret Manager", () => {
+describe.skipIf(!hasOpenssl)("the enclave's TLS certificate from Secret Manager", () => {
   test("one PEM text: the chain and the key in either order, the key matching the first certificate, covering the host", () => {
     for (const text of [`${cert}${key}`, `${key}\n${cert}`]) {
       const t = parseTlsBundle(text, "signer-6.test.example");

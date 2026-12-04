@@ -130,7 +130,8 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.
 6. **One recount on disagreement:** when its own count of a window would refuse the item and that count is more than 10 minutes old, the signer counts the window once more (at most once per window in 30 minutes) and decides on the new count.
-   LunarCrush keeps classifying posts for hours, so an early count can sit below the collector's later one: on 2026-12-04 two signers had counted one window at 833 where the collector had 1,800 and every key later gave 2,086, and they refused that trend for six hours, until the collector's next reading.
+   On 2026-12-04 two signers had counted one window at 833 where the collector had 1,800 and every key later gave 2,086, and they kept refusing that trend for six hours, until the collector's next reading, because a value was kept for good once counted.
+   Why they got 833 is not known (LunarCrush's later revisions of closed hours are far smaller); every LunarCrush count is now logged with its hours so the next case can be traced, and the recount bounds how long one such count can refuse.
    A recount not back by the deadline leaves the refusal on the old count; it is never treated as an unchecked source.
 
 A signer names every item it refuses (`update 3: ...; update 7: ...`), and the coordinator drops those and asks again for the rest.

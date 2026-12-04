@@ -78,7 +78,8 @@ describe("which signers the coordinator asks", () => {
     await oracle.refreshSigners(true);
     const sigs = await oracle.collect(proposal, bytes, f.signers, 4);
     expect(sigs).toHaveLength(4);
-    expect(f.asked).toEqual(["https://enclave", "https://h1", "https://h2", "https://h3"]);
+    // Asked at once (each request signed on its own, so they may arrive in any order).
+    expect([...f.asked].sort()).toEqual(["https://enclave", "https://h1", "https://h2", "https://h3"]);
     expect(oracle.signerState.get("https://h1")?.role).toBe("primary");
   });
 

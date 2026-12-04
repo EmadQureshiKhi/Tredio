@@ -550,6 +550,16 @@ describe("what a signer's counts cost", () => {
     }
     expect(lunar(a.calls)).toBe(LUNARCRUSH_MAX_ATTEMPTS);
     expect(v.sources.lunarcrush.failures).toEqual({ "server-error": LUNARCRUSH_MAX_ATTEMPTS });
+    // A 429 is refused before it is served: it spends no attempt, and the window is asked again once the lane's rest ends.
+    let clock2 = NOW * 1000;
+    const limited = lunarcrushSeries([1_871], { status: 429 });
+    const lv = new Verifier({ fetchImpl: limited.impl, spacingMs: quick, lunarcrushKey: "k1", now: () => clock2 });
+    for (let step = 0; step < 12; step++) {
+      await lv.check(item(withLunar(1_871)), METHOD, clock2 + 5_000, NOW);
+      clock2 += 61 * 60_000;
+    }
+    expect(lunar(limited.calls)).toBe(12);
+    expect(lv.sources.lunarcrush.failures).toEqual({ "rate-limited": 12 });
   });
 
   test("a host keeps its counts across a restart: the saved state names keys by fingerprint only, and a corrupt one restores nothing", async () => {
