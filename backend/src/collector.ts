@@ -1,4 +1,4 @@
-import { ATTENTION_SOURCES, boundTerms, gdeltQuery, LUNARCRUSH_LAG_SEC, lunarcrushTopicOf, METHOD, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
+import { ATTENTION_SOURCES, type BoundTerms, boundTerms, gdeltQuery, LUNARCRUSH_LAG_SEC, lunarcrushTopicOf, METHOD, readRef, refBinding, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { assetClassOf, baseOf, CRYPTO, defaultKeywords, defaultName, tickerOf } from "./identifiers";
 import type { Log } from "./log";
@@ -105,6 +105,33 @@ export interface Tracked {
   lunarcrushTopic: string | null;
   ticker: string | null;
   live: boolean;
+  /** The terms its listing binds (or, for a candidate, the listing it will make): what the signers check each reading against. */
+  terms: BoundTerms;
+}
+
+/**
+ * The readings a signer would take for a trend: each names terms the trend's listing binds. A reading
+ * measured with terms the trend no longer binds, or one that names none (Nansen aside, which no
+ * signer counts again), is left out, so it can neither make a candidate look ready nor ride in a
+ * listing or report every signer would refuse. (On 2026-12-04 a Wikipedia reading of an article
+ * crypto:eth's terms no longer named kept its listing refused every round.) A review the collector
+ * could not read leaves the readings to the signers, who leave them unverified.
+ */
+export function boundReadings(readings: Partial<Record<SourceName, Reading>> | undefined, terms: BoundTerms): Partial<Record<SourceName, Reading>> {
+  const out: Partial<Record<SourceName, Reading>> = {};
+  for (const [source, r] of Object.entries(readings ?? {}) as Array<[SourceName, Reading | undefined]>) {
+    if (!r) continue;
+    if (source === "nansen") {
+      out[source] = r;
+      continue;
+    }
+    const raw = r.ref ?? null;
+    // Wikipedia records its article, project and day; the others record their window and terms.
+    const ref = source === "wikipedia" ? (raw && typeof raw.article === "string" ? { article: raw.article, project: typeof raw.project === "string" ? raw.project : undefined } : null) : readRef(raw);
+    if (!ref || refBinding(source, ref, terms) === "unbound") continue;
+    out[source] = r;
+  }
+  return out;
 }
 
 export interface CollectorReport {
@@ -170,7 +197,14 @@ export class Collector {
   private async bound(identifier: string, asset: string | null, requestHash: string | null, responseHash: string | null, given: { keywords: string[]; article: string | null }) {
     const terms = boundTerms({ identifier, asset, reviewRequestHash: requestHash, reviewResponseHash: responseHash }, await this.reviewOf(requestHash, responseHash));
     const m = termsToMeasure(terms, given);
-    return { keywords: m.keywords ?? [], article: m.article, lunarcrushTopic: lunarcrushTopicOf(terms) };
+    return { keywords: m.keywords ?? [], article: m.article, lunarcrushTopic: lunarcrushTopicOf(terms), terms };
+  }
+
+  /** The latest readings of `identifiers` (base identifiers) a signer would take (boundReadings); an identifier it does not track keeps all of its own. */
+  async latestBound(identifiers: readonly string[], tracked?: readonly Tracked[]): Promise<Map<string, Partial<Record<SourceName, Reading>>>> {
+    const [latest, list] = await Promise.all([this.store.latest([...new Set(identifiers)]), tracked ?? this.tracked()]);
+    const terms = new Map(list.map((t) => [t.identifier, t.terms]));
+    return new Map([...latest].map(([id, r]) => [id, terms.has(id) ? boundReadings(r, terms.get(id)!) : r]));
   }
 
   /** Why a source has no reading for a trend (base identifier), in words for its page: only LunarCrush's lasting refusals. */
@@ -197,6 +231,7 @@ export class Collector {
         lunarcrushTopic: terms.lunarcrushTopic,
         ticker: m?.ticker ?? tickerOf(base),
         live: true,
+        terms: terms.terms,
       });
     }
     for (const c of approved) {
@@ -211,6 +246,7 @@ export class Collector {
         lunarcrushTopic: terms.lunarcrushTopic,
         ticker: c.ticker,
         live: false,
+        terms: terms.terms,
       });
     }
     return [...out.values()];
@@ -296,7 +332,7 @@ export class Collector {
     if (last?.status === "cancelled" && last.finishedAt && nowSec - Math.floor(last.finishedAt.getTime() / 1000) < rules.cooldownSec) return null;
     const [approved, pins] = await Promise.all([this.store.candidates("approved", 500), this.store.pins()]);
     if (approved.length === 0) return null;
-    const latest = await this.store.latest([...new Set([...approved.map((c) => c.identifier), ...live.map((t) => baseOf(t.identifier))])]);
+    const latest = await this.latestBound([...approved.map((c) => c.identifier), ...live.map((t) => baseOf(t.identifier))]);
     const ready = rankQueue(approved, latest, { nowSec, confirmNetflowUsd: rules.confirmNetflowUsd, tradable: new Set(), pinned: pins });
     const pick = pickRotation(trends, ready, latest, pins, rules, nowSec);
     if (!pick) return null;

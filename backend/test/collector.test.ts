@@ -3,6 +3,7 @@ import { KeyRing } from "../src/budget";
 import type { ChainReader, ChainTrend } from "../src/chain";
 import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
 import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC } from "../src/collector";
+import { rankQueue } from "../src/queue";
 import { applySchema, type Sql } from "../src/db";
 import { Bluesky } from "../src/sources/bluesky";
 import { Gdelt } from "../src/sources/gdelt";
@@ -49,6 +50,10 @@ const trend = (identifier: string, over: Partial<ChainTrend> = {}): ChainTrend =
 const STALE_RETIRE_SEC = 7200;
 const fakeChain = (trends: ChainTrend[]) =>
   ({ trends: async () => trends, lastRunId: async () => 0n, staleRetireWindow: async () => STALE_RETIRE_SEC }) as unknown as ChainReader;
+/** Refs as the collector records them, for a topic measured by its slug's words. */
+const lunarRef = (slug: string) => ({ topic: slug, from: Math.floor(Date.now() / 1000) - 90_000, to: Math.floor(Date.now() / 1000) - 3_600 });
+const blueskyRef = (slug: string) => ({ keywords: [slug], from: Math.floor(Date.now() / 1000) - 87_000, to: Math.floor(Date.now() / 1000) - 600 });
+
 const candidate = (identifier: string, over: Partial<NewCandidate> = {}): NewCandidate => ({
   identifier,
   displayName: identifier,
@@ -329,6 +334,31 @@ describe("Collector", () => {
     expect(f.calls).toHaveLength(2);
   });
 
+  test("a reading measured with terms the trend no longer binds is left out of the queue and the oracle's readings (crypto:eth, 2026-12-04)", async () => {
+    // No review: the identifier binds "$ETH" and articles that spell "eth", so a Wikipedia reading of "Ethereum" is unbound.
+    await store.insertCandidate(candidate("crypto:eth", { assetClass: 0, ticker: "ETH", keywords: ["$ETH"], article: null }));
+    const at = new Date(NOW - 600_000);
+    const day = new Date(NOW).toISOString().slice(0, 10);
+    await store.addMeasurement("crypto:eth", "lunarcrush", "creators", 14_574, 86_400, at, { topic: "$eth", from: NOW / 1000 - 90_000, to: NOW / 1000 - 3_600 });
+    await store.addMeasurement("crypto:eth", "wikipedia", "pageviews", 721, 86_400, at, { article: "Ethereum", project: "en.wikipedia", day });
+    await store.addMeasurement("crypto:eth", "bluesky", "posts", 626, 86_400, at, null);
+    await store.addMeasurement("crypto:eth", "nansen", "netflow", 110_000, 86_400, at, { ticker: "ETH", from: NOW / 1000 - 86_400, to: NOW / 1000 });
+    const c = new Collector(store, fakeChain([]), sources().deps, cfg, quietLog);
+    const bound = (await c.latestBound(["crypto:eth"])).get("crypto:eth")!;
+    // The unbound Wikipedia reading and the Bluesky reading that names no terms are out; LunarCrush and Nansen stay.
+    expect(Object.keys(bound).sort()).toEqual(["lunarcrush", "nansen"]);
+    // So the candidate has one attention source, not the two it seemed to have: it is not offered for listing.
+    const all = (await store.latest(["crypto:eth"])).get("crypto:eth")!;
+    expect(Object.keys(all).sort()).toEqual(["bluesky", "lunarcrush", "nansen", "wikipedia"]);
+    const approved = await store.candidates("approved", 10);
+    const opts = { nowSec: NOW / 1000, confirmNetflowUsd: 1, tradable: new Set<string>() };
+    expect(rankQueue(approved, new Map([["crypto:eth", all]]), opts).map((x) => x.identifier)).toEqual(["crypto:eth"]);
+    expect(rankQueue(approved, new Map([["crypto:eth", bound]]), opts)).toEqual([]);
+    // A reading that names the terms the trend binds counts again.
+    await store.addMeasurement("crypto:eth", "bluesky", "posts", 640, 86_400, new Date(NOW - 300_000), { keywords: ["$ETH"], from: NOW / 1000 - 86_700, to: NOW / 1000 - 300 });
+    expect(Object.keys((await c.latestBound(["crypto:eth"])).get("crypto:eth")!).sort()).toEqual(["bluesky", "lunarcrush", "nansen"]);
+  });
+
   test("measures Bluesky and Hacker News mentions over a day, paced, and skips keywords they cannot search", async () => {
     await store.insertCandidate(candidate("topic:starlink", { keywords: ["Starlink", "$SPCX"] }));
     await store.insertCandidate(candidate("crypto:sol", { assetClass: 0, keywords: ["$SOL"], article: null }));
@@ -435,10 +465,10 @@ describe("retired trends", () => {
     const faded = await live("topic:faded");
     await live("topic:strong");
     const { candidate: next } = await store.insertCandidate(candidate("topic:next"));
-    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(NOW - 600_000));
-    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(NOW - 600_000));
-    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(NOW - 600_000));
-    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(NOW - 600_000));
+    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(NOW - 600_000), lunarRef("next"));
+    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(NOW - 600_000), blueskyRef("next"));
+    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(NOW - 600_000), lunarRef("faded"));
+    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(NOW - 600_000), lunarRef("strong"));
     const board = [trend("topic:faded.2", { index: 12, peakIndex: 50, createdAt: T - 48 * 3600 }), trend("topic:strong", { index: 70, peakIndex: 80, createdAt: T - 72 * 3600 })];
 
     // Pinned, it stays; unpinned, it rotates out for the stronger candidate.
@@ -481,10 +511,10 @@ describe("retired trends", () => {
     await live("topic:faded");
     await live("topic:strong");
     await store.insertCandidate(candidate("topic:next"));
-    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(Date.now() - 600_000));
-    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(Date.now() - 600_000));
-    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(Date.now() - 600_000));
-    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(Date.now() - 600_000));
+    await store.addMeasurement("topic:next", "lunarcrush", "creators", 4_000, 86_400, new Date(Date.now() - 600_000), lunarRef("next"));
+    await store.addMeasurement("topic:next", "bluesky", "posts", 300, 86_400, new Date(Date.now() - 600_000), blueskyRef("next"));
+    await store.addMeasurement("topic:faded", "lunarcrush", "creators", 100, 86_400, new Date(Date.now() - 600_000), lunarRef("faded"));
+    await store.addMeasurement("topic:strong", "lunarcrush", "creators", 9_000, 86_400, new Date(Date.now() - 600_000), lunarRef("strong"));
     const r = await store.startRotation({ identifier: "topic:faded.2", base: "topic:faded", trendId: "trend-1", replacement: "topic:next", reason: "test" });
     const s0 = Math.floor(r!.startedAt.getTime() / 1000);
     const at = (updatedAt: number) => [trend("topic:faded.2", { index: 12, peakIndex: 50, createdAt: s0 - 48 * 3600, updatedAt }), trend("topic:strong", { index: 70, peakIndex: 80, createdAt: s0 - 72 * 3600 })];

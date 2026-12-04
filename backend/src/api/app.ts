@@ -516,14 +516,16 @@ export function createApp(d: AppDeps): Hono {
       const nowSec = Math.floor(now() / 1000);
       const rows = await d.store.candidates("approved", 200);
       const ids = rows.map((r) => r.identifier);
-      const [latest, history, watchers, trends] = await Promise.all([
+      const [latest, bound, history, watchers, trends] = await Promise.all([
         d.store.latest(ids),
+        d.collector.latestBound(ids),
         d.store.historyMany(ids, SPARK_SOURCES, nowSec - SPARK_HOURS * 3600),
         d.store.watchCounts(rows.map((r) => r.id)),
         d.chain.trends().catch(() => []),
       ]);
       const tradable = new Set<string>();
-      const { queue, picks } = rankWithPicks(rows, latest, { nowSec, confirmNetflowUsd: d.cfg.CRYPTO_CONFIRM_NETFLOW_USD, tradable, pinned: await d.store.pins() }, watchers);
+      // The queue ranks by the readings the signers would take; the radar shows every reading.
+      const { queue, picks } = rankWithPicks(rows, bound, { nowSec, confirmNetflowUsd: d.cfg.CRYPTO_CONFIRM_NETFLOW_USD, tradable, pinned: await d.store.pins() }, watchers);
       const position = new Map(queue.map((q, i) => [q.id, i + 1]));
       // A trend rotating out still holds its slot until it retires; its successor already has one.
       const outgoing = (await d.store.activeRotation())?.identifier;
@@ -620,7 +622,8 @@ export function createApp(d: AppDeps): Hono {
   // candidates that can become trends.
   oracle.get("/candidates", async (c) => {
     const approved = await d.store.candidates("approved", 200);
-    const latest = await d.store.latest(approved.map((a) => a.identifier));
+    // Only readings the signers would take decide who is ready (Collector.latestBound).
+    const latest = await d.collector.latestBound(approved.map((a) => a.identifier));
     const tradable = new Set<string>();
     const [pins, watchers] = await Promise.all([d.store.pins(), d.store.watchCounts(approved.map((a) => a.id))]);
     const { queue: ranked, picks } = rankWithPicks(approved, latest, { nowSec: Math.floor(now() / 1000), confirmNetflowUsd: d.cfg.CRYPTO_CONFIRM_NETFLOW_USD, tradable, pinned: pins }, watchers);
@@ -648,7 +651,7 @@ export function createApp(d: AppDeps): Hono {
     const asked = (c.req.query("ids") ?? "").split(",").map((s) => baseOf(s.trim().toLowerCase())).filter(Boolean);
     const wanted = asked.length > 0 ? new Set(asked) : null;
     const rows = tracked.filter((t) => !wanted || wanted.has(t.identifier));
-    const latest = await d.store.latest(rows.map((t) => t.identifier));
+    const latest = await d.collector.latestBound(rows.map((t) => t.identifier), tracked);
     return c.json({
       observedAt: Math.floor(now() / 1000),
       trends: Object.fromEntries(
@@ -805,7 +808,7 @@ export function createApp(d: AppDeps): Hono {
     const median = sorted.length === 0 ? null : sorted.length % 2 ? sorted[m]! : (sorted[m - 1]! + sorted[m]!) / 2;
     // The fourth rule: fewer mentions than the strongest candidate ready to list (as the collector ranks them).
     const approved = await d.store.candidates("approved", 500);
-    const latest = await d.store.latest([...new Set([...approved.map((x) => x.identifier), ...live.map((t) => baseOf(t.identifier))])]);
+    const latest = await d.collector.latestBound([...approved.map((x) => x.identifier), ...live.map((t) => baseOf(t.identifier))]);
     const ready = rankQueue(approved, latest, { nowSec, confirmNetflowUsd: d.cfg.CRYPTO_CONFIRM_NETFLOW_USD, tradable: new Set<string>(), pinned: pins });
     const picks = communityPicks(
       ready.filter((r) => !pins.has(r.identifier)),
