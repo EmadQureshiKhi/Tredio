@@ -31,6 +31,17 @@ You trade that score with attention perps and with Up/Down series on Tredio's ow
 Tredio runs on Solana devnet with test USDC.
 Every balance there is a test asset with no monetary value.
 
+## Why trade attention
+
+- **People already bet on what the internet will talk about**, in replies, group chats and polls, with nothing to settle on.
+  Tredio gives that a number signed by six independent machines and a market that settles on it.
+- **A narrative moves before its price does, or without one at all.**
+  A movie, a game launch, a court hearing or a person has no token to buy; a trend's index does, and a trend matched to a [Phoenix](https://phoenix.trade) market shows its price on the same axis, so you can see whether attention moved first.
+- **Settlement nobody has to argue about.**
+  An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact.
+- **It is hard to fake.**
+  The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), news coverage, Wikipedia readers and Bluesky, no source carries more than half of it, and each update moves at most 20%; a hundred posts from one Bluesky account move a quiet trend about two points.
+
 <br>
 
 ## What you can trade
@@ -58,7 +69,7 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 
 1. **Radar.** The backend reads LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
    Each source's reading stays in the index for a window that fits what it counts (a GDELT count of a day's articles for 12 hours), from one table every part of the system reads.
-2. **Oracle.** Six signers each recompute every index, count every reading again from the public sources over the same window with the terms the trend's listing binds, and read the chain before signing: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check.
+2. **Oracle.** Six signers each recompute every index, count every reading again at its source over the same window with the terms the trend's listing binds, and read the chain before signing: five on their own machines in five regions (each with a key of the collector's LunarCrush account), and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check (it holds no key, so it leaves LunarCrush unverified, which the half cap on any one source allows).
    Signers answer only requests the coordinator signed over the exact body, so no signer holds a secret that opens another.
    The coordinator submits a report once four have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
 3. **Registry.** The program counts distinct members of its signer set whose signatures cover exactly the report it received, clamps each move, and keeps a 96-point history for every live trend.
