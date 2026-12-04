@@ -6,12 +6,13 @@
  *   pnpm claims --write    also write claims.json (the machine-readable list) from JUDGES.md
  *   pnpm claims --offline  skip the transactions
  *
- * SOLANA_CLUSTER picks the cluster (devnet); HELIUS_API_KEYS and SOLANA_RPC_URLS add providers.
+ * SOLANA_CLUSTER picks the cluster (devnet). Reads go through Tredio's read-only relay, then Solana's public endpoint;
+ * `--direct` reads only the public endpoint, and HELIUS_API_KEYS or SOLANA_RPC_URLS use those providers (scripts/lib/read-rpc.ts).
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Signature } from "@solana/kit";
-import { createRpc, keysFrom } from "@tredio/sdk";
+import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
@@ -75,7 +76,7 @@ async function main() {
     console.log(`wrote claims.json: ${claims.length} claims`);
   }
   const sources = testSources();
-  const rpc = args.has("--offline") ? null : createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS) });
+  const rpc = args.has("--offline") ? null : readRpc(CLUSTER);
   const deployment = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { programs: Record<string, string> };
   const ours = new Set(Object.values(deployment.programs));
   let failed = 0;

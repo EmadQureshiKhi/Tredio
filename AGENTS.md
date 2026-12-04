@@ -10,11 +10,11 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
   `programs/tests` holds the LiteSVM suite, the fuzzer and the model's differential tests; `programs/idl` the IDLs; `programs/scripts/deploy.sh` the devnet release.
 - `proofs/`: the Lean 4 model of the money rules.
 - `apps/`: Bun services, each with `/health`, `/live`, a `Dockerfile` and a `.env.example`: relayer (4100, the sponsor and the x402 facilitator), keeper (4200), market-maker (4300), autopilot (4400), topup (4500, the fleet refill), oracle (4600, the coordinator; signer servers 4611 to 4615 under `pnpm dev`), indexer (4700), activity (4900, the demo traders the team runs, labelled on chain).
-- `backend/`: the Hono API on Postgres (4000): radar, AI review, sign-in, Autopilot, social, paid signals, deposits, status, x402, the enclave check, and Phoenix market context for trend pages (`src/markets/phoenix.ts`, read only).
+- `backend/`: the Hono API on Postgres (4000): radar, AI review, sign-in, Autopilot, social, paid signals, deposits, status, x402, the enclave check, Phoenix market context for trend pages (`src/markets/phoenix.ts`, read only), and a read-only RPC relay for the public checks (`POST /v1/rpc`, `src/api/rpc-relay.ts`).
 - `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
 - `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
 - `skills/tredio/SKILL.md`: the agent skill for using Tredio.
-- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`; `lib/read-rpc.ts` picks where the read-only checks read.
 - `deploy/`: Docker Compose for the hosted services and the signer hosts.
 - `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
 - `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
@@ -24,6 +24,7 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 ```bash
 pnpm install
 pnpm judge                     # every keyless read-only check with timings (chain, enclave, audit, tests, typecheck, lint); leaves the tree as it was
+pnpm judge --direct            # the same, reading only Solana's public endpoint (no Tredio relay; minutes slower)
 pnpm claims                    # every claim in JUDGES.md: its files, tests and devnet transactions checked (claims.json is the same list as data)
 pnpm test                      # every TypeScript package's tests
 pnpm typecheck
@@ -44,7 +45,9 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Reproducible builds: `solana-verify build --library-name <name> --cargo-build-sbf-args=--tools-version=v1.57 "$PWD/programs"` in Docker (pass an absolute path); `programs/scripts/deploy.sh devnet` builds, deploys, compares hashes and publishes the IDL, and `REUSE_BUILD=tredio=<sha>,tredio_faucet=<sha>` skips the hour-long builds.
 - After changing a program's interface, rebuild its IDL into `programs/idl`, then regenerate the SDK's client from it (`cd packages/sdk && pnpm generate`).
 - Live browser specs: `frontend/e2e/*.live.spec.ts` and `admin/e2e` run against a local stack on devnet and send devnet transactions.
-- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)): TypeScript on Postgres, the programs with the pinned toolchain, `pnpm security` and the Lean model; [audit.yml](.github/workflows/audit.yml) runs `pnpm audit:index` hourly.
+- CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)): TypeScript on Postgres, the programs with the pinned toolchain, `pnpm security` and the Lean model; [audit.yml](.github/workflows/audit.yml) runs `pnpm audit:index --direct` hourly.
+- Where the read-only checks (`judge`, `verify`, `audit:index`, `claims`, `verify:enclave`) read: `HELIUS_API_KEYS` / `SOLANA_RPC_URLS` when set; otherwise Tredio's read-only relay (`https://api.tredio.bid/v1/rpc`, or `TREDIO_RPC_RELAY`), with Solana's public endpoint for whatever the relay declines or while it is down; `--direct` reads only the public endpoint.
+  The relay forwards an allowlist of reads (`RELAY_METHODS` in `backend/src/api/rpc-relay.ts`) through the API's own keys, never sends, and is capped per address and per day (`RPC_RELAY_UNITS_PER_DAY`); a script that starts calling a new RPC method needs it added there, or those reads fall back to the slower public endpoint.
 
 ## How the pieces trust each other
 
@@ -55,6 +58,8 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - What the sponsor pays per account is that account's allowance (`packages/sdk/src/standing.ts`): it starts small and grows with days traded and volume; the sponsor reads on chain which account a transaction acts for (that account's wallet or a live session must sign; an opening or a passkey request is booked to its account only once its simulation passes), asks the API (`API_URL`) for that account's standing, and counts all of an account's keys together (`apps/relayer/src/sponsor.ts` `actingFor`).
   The same standing gates the rankings (traders and callers rank only with a record) and how many trend links an account may propose a day.
 - API sign-in is a signed message by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet.
+  The token records which key signed and its action bits, and every signed-in route declares its scope (`signedIn(scope)` in `backend/src/api/user-auth.ts`, the mapping in `packages/sdk/src/session.ts` `apiScopes`): only the wallet or a session holding every action bit (the app's own) changes settings or acts in the account's name; a narrower session reads, and backtests with the perp bit; each request re-reads the key on chain (30 s cache), so a revoked, expired or narrowed session limits its tokens.
+  A new signed-in route must pick a scope; add it to `backend/test/scopes.test.ts` `ROUTES`.
 
 ## Conventions
 
@@ -65,7 +70,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Signers count every reading again over its recorded window (`apps/oracle/src/verify.ts`) and refuse terms the trend's listing does not bind: never measure a trend with keywords other than the collector's bound ones.
 - Signer hosts and the enclave authenticate the coordinator by its signature (`COORDINATOR_KEY`); `SIGNER_TOKEN` is only for a local stack.
 - Accounts the team runs (house, bots, test accounts) carry an on-chain label; label new ones with `bun scripts/label-demo.ts set`, and live test runs label theirs when `E2E_LABEL_KEYPAIR` is set.
-- RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, the public endpoint last.
+- RPC goes through the SDK's pool: Helius keys from `HELIUS_API_KEYS` first, rested on a 429, then Tredio's relay when one is given (`relayUrl`), the public endpoint last.
 - Program errors come back as Anchor error names; the app and the SDK map them to messages, so decode the error rather than matching log text.
 - Every service exposes `/health` (detailed) and `/live` (process up).
 - Moderation hides calls and posts (`hidden_at`) and never deletes them; every public read filters `hidden_at IS NULL`.

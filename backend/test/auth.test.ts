@@ -60,11 +60,12 @@ const signIn = (signer: ReturnType<typeof key>, issuedAt = NOW, account: string 
 describe("sign-in", () => {
   const accounts = { [ACCOUNT]: view([{ key: SESSION.address, expires: NOW + 3600, dailyCap: 1n, allowed: 4 }, { key: EXECUTOR.address, expires: NOW + 86_400, dailyCap: 1n, allowed: 16 }]) };
 
-  test("the wallet that owns the account signs in for twelve hours; a session key until its expiry", async () => {
+  test("the wallet that owns the account signs in for twelve hours; a session key, however narrow, until its expiry, with its action bits", async () => {
     const keys = keysFor(accounts);
-    expect(await keys.verify(signIn(WALLET), NOW)).toEqual({ account: ACCOUNT, signer: WALLET.address, expiresAt: NOW + 12 * 3600 });
-    expect(await keys.verify(signIn(SESSION), NOW)).toEqual({ account: ACCOUNT, signer: SESSION.address, expiresAt: NOW + 3600 });
+    expect(await keys.verify(signIn(WALLET), NOW)).toEqual({ account: ACCOUNT, signer: WALLET.address, kind: "wallet", allowed: 0xff, expiresAt: NOW + 12 * 3600 });
+    expect(await keys.verify(signIn(SESSION), NOW)).toEqual({ account: ACCOUNT, signer: SESSION.address, kind: "session", allowed: 4, expiresAt: NOW + 3600 });
     expect(await keys.stillActive(ACCOUNT, SESSION.address)).toBe(true);
+    expect(await keys.grant(ACCOUNT, SESSION.address)).toEqual({ kind: "session", allowed: 4, activeUntil: NOW + 3600 });
   });
 
   test("a key the account does not hold, the executor's key, a stale or forged signature, and a missing account are refused", async () => {

@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { approvalMessage, type Cluster, OWNER_ACTIONS, type OwnerApprovalAction, type OwnerApprovalRequest, type OwnerChallenge, ownerApprovalDigest, verifyPasskeyAssertion } from "@tredio/sdk";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import type { Sql } from "../db";
 import { type AccountReader, verifyMessageSignature } from "./solana-auth";
 import { rateLimit } from "./rate-limit";
-import { ChainUnavailableError } from "./user-auth";
+import { ChainUnavailableError, type SignedIn, type UserVars } from "./user-auth";
 
 /**
  * Owner approvals: following a leader, enabling an Autopilot rule and linking a caller identity
@@ -125,13 +125,17 @@ export class OwnerApprovals {
   }
 }
 
-type Vars = { Variables: { user: string; token: string } };
+type Vars = UserVars;
 
-/** POST /owner-approvals: a nonce for the signed-in account's owner to approve one action. */
-export function ownerApprovalRoutes(approvals: OwnerApprovals, signedIn: MiddlewareHandler<Vars>, now: () => number = Date.now) {
+/**
+ * POST /owner-approvals: a nonce for the signed-in account's owner to approve one action. Only a
+ * key with the account scope asks for one: an account holds a few unspent nonces at once, so a
+ * narrower session could otherwise keep the owner from approving anything.
+ */
+export function ownerApprovalRoutes(approvals: OwnerApprovals, signedIn: SignedIn, now: () => number = Date.now) {
   const app = new Hono<Vars>();
   const perAccount = rateLimit<Vars>(30, 600_000, (c) => `approvals:${c.get("user")}`, now);
-  app.post("/owner-approvals", signedIn, perAccount, async (c) => {
+  app.post("/owner-approvals", signedIn("account"), perAccount, async (c) => {
     const body = z.object({ action: z.enum(OWNER_ACTIONS) }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: `action: one of ${OWNER_ACTIONS.join(", ")}` }, 400);
     const challenge = await approvals.issue(c.get("user"), body.data.action);

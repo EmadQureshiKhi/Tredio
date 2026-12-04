@@ -53,6 +53,11 @@ const schema = z.object({
   HELIUS_API_KEYS: z.string().default("").transform(list),
   /** Extra RPC endpoints (comma-separated), tried after the Helius keys and before the public endpoint. */
   SOLANA_RPC_URLS: z.string().default("").transform(list),
+  /**
+   * The read-only RPC relay (POST /v1/rpc, api/rpc-relay.ts) forwards through the keys above: units
+   * it may use a day over every client (getProgramAccounts counts 10, other reads 1); 0 turns it off.
+   */
+  RPC_RELAY_UNITS_PER_DAY: z.coerce.number().int().min(0).default(50_000),
   /** A deployment file's JSON, to point at programs other than `deployments/<cluster>.json`. */
   DEPLOYMENT_JSON: optional(z.string()),
 

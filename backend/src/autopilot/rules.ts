@@ -1,4 +1,5 @@
 import type { Candle, Point, Rule as EngineRule } from "@tredio/autopilot";
+import { SESSION_ACTIONS, sessionActionNames } from "@tredio/sdk";
 import { z } from "zod";
 import { isSolanaAddress } from "../api/solana-auth";
 
@@ -18,9 +19,9 @@ export const MAX_LEVERAGE = 3;
  * bits): perp orders for rules and copies, and placing, cancelling and redeeming on the book for
  * copies of Up and Down positions. A grant with any other bit is refused.
  */
-export const ACTION_BITS = { mintSets: 0, redeem: 1, placeOrder: 2, cancelOrder: 3, perpOrder: 4, seatTransfer: 5, coinTrade: 6, claim: 7 } as const;
+export const ACTION_BITS = SESSION_ACTIONS;
 export const AUTOPILOT_ACTIONS = (1 << ACTION_BITS.perpOrder) | (1 << ACTION_BITS.placeOrder) | (1 << ACTION_BITS.cancelOrder) | (1 << ACTION_BITS.redeem);
-export const actionNames = (allowed: number) => Object.entries(ACTION_BITS).filter(([, bit]) => (allowed & (1 << bit)) !== 0).map(([name]) => name);
+export const actionNames: (allowed: number) => string[] = sessionActionNames;
 
 const identifier = z.string().regex(/^[a-z0-9:._-]{1,64}$/, "a trend identifier, for example topic:openai");
 

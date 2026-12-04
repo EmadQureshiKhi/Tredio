@@ -1,4 +1,5 @@
 import { type Address, createSignerFromKeyPair, getAddressDecoder, type KeyPairSigner } from "@solana/kit";
+import { ALL_SESSION_ACTIONS } from "@tredio/sdk/browser";
 import { base64Encode, utf8 } from "@/lib/solana/encoding";
 
 /**
@@ -18,7 +19,11 @@ export const ACTIONS = {
   COIN_TRADE: 6,
   CLAIM: 7,
 } as const;
-export const ALL_ACTIONS = 0xff;
+/**
+ * Every action bit. The API gives a session holding all of them the account's full scope (rules,
+ * follows, alerts, links and the rest); a narrower session only reads there (@tredio/sdk `apiScopes`).
+ */
+export const ALL_ACTIONS = ALL_SESSION_ACTIONS;
 /** A week of trading without prompts (the program allows up to 30 days). */
 export const SESSION_DAYS = 7;
 /** Gross USDC the session may move out of the account per UTC day. */

@@ -6,14 +6,17 @@
  *   pnpm judge            devnet chain checks, the enclave's attestation, a one-hour index audit,
  *                         then every TypeScript package's tests, typecheck and lint
  *   pnpm judge --quick    the three network checks only (no tests, typecheck or lint)
+ *   pnpm judge --direct   the network checks read only Solana's public endpoint (slower)
  *
- * Network: the chain checks, the enclave check and the audit read Solana devnet through its public
- * endpoint (HELIUS_API_KEYS and SOLANA_RPC_URLS, comma-separated, only add providers ahead of it and
- * make these minutes into seconds); the chain and enclave checks also ask the enclave signer for a
- * fresh attestation and fetch Google's published signing keys. Tests, typecheck and lint need no
- * network once `pnpm install` has run. Database tests run only when TEST_DATABASE_URL is set and are
- * skipped with a notice otherwise (CI is unset for that step, so a sandbox that sets it still runs
- * the rest).
+ * Network: the chain checks, the enclave check and the audit read Solana devnet through Tredio's
+ * read-only relay (the API's POST /v1/rpc, which reads through the API's own keys and carries the
+ * bytes; every signature and hash is still checked here), with Solana's public endpoint for anything
+ * the relay declines or while it is down (scripts/lib/read-rpc.ts). `--direct` skips the relay, so
+ * nothing depends on a Tredio server; HELIUS_API_KEYS and SOLANA_RPC_URLS (comma-separated) use
+ * those providers instead. The chain and enclave checks also ask the enclave signer for a fresh
+ * attestation and fetch Google's published signing keys. Tests, typecheck and lint need no network
+ * once `pnpm install` has run. Database tests run only when TEST_DATABASE_URL is set and are skipped
+ * with a notice otherwise (CI is unset for that step, so a sandbox that sets it still runs the rest).
  *
  * The tree: `git status --porcelain --ignored` and the fingerprints of the compilers' caches are
  * recorded before the first check and compared after the last; any difference fails the run and is
@@ -26,9 +29,13 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rpcRoute } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const QUICK = process.argv.includes("--quick");
+/** The network checks read only Solana's public endpoint; each check gets the same flag. */
+const DIRECT = process.argv.includes("--direct") ? ["--direct"] : [];
+const RPC = rpcRoute("devnet");
 const STEP_TIMEOUT_MS = 20 * 60_000;
 const LOGS = mkdtempSync(join(tmpdir(), "tredio-judge-"));
 
@@ -46,7 +53,9 @@ interface Step {
   detail(out: string): string;
 }
 
-const DEVNET = "Solana devnet RPC";
+const DEVNET = RPC.relay ? "Solana devnet through Tredio's read-only relay, else its public endpoint" : RPC.heliusKeys.length || RPC.extraUrls.length ? "Solana devnet RPC" : "Solana devnet's public endpoint";
+/** The network checks print no line of their own about RPC: the run says it once. */
+const NETWORK_ENV = { TREDIO_RPC_QUIET: "1" };
 const rows = (out: string) => {
   const ok = out.match(/^\s+ok\s/gm)?.length ?? 0;
   const failed = out.match(/^\s+FAIL\s/gm)?.length ?? 0;
@@ -127,23 +136,26 @@ function hermeticTypecheck(): () => void {
 const steps: Step[] = [
   {
     name: "Devnet chain checks",
-    cmd: ["bun", "scripts/verify.ts", "--chain-only"],
+    cmd: ["bun", "scripts/verify.ts", "--chain-only", ...DIRECT],
     network: `${DEVNET}, the enclave signer, Google's attestation keys`,
     stream: true,
+    env: NETWORK_ENV,
     detail: rows,
   },
   {
     name: "Enclave attestation",
-    cmd: ["bun", "scripts/verify-enclave.ts"],
+    cmd: ["bun", "scripts/verify-enclave.ts", ...DIRECT],
     network: `the enclave signer, Google's attestation keys, ${DEVNET}`,
     stream: true,
+    env: NETWORK_ENV,
     detail: rows,
   },
   {
     name: "Index audit (last hour)",
-    cmd: ["bun", "scripts/audit-index.ts", "--hours", "1"],
+    cmd: ["bun", "scripts/audit-index.ts", "--hours", "1", ...DIRECT],
     network: DEVNET,
     stream: true,
+    env: NETWORK_ENV,
     detail: (out) => out.match(/\d+ reports \(\d+ index updates\) and \d+ listings/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
   },
 ];
@@ -262,7 +274,7 @@ async function run(step: Step, n: number): Promise<Result> {
 
 const t0 = performance.now();
 console.log(`Tredio judge: read-only checks against devnet, no keys${QUICK ? " (quick: network checks only)" : ""}`);
-console.log(`RPC: ${process.env.HELIUS_API_KEYS || process.env.SOLANA_RPC_URLS ? "the providers in HELIUS_API_KEYS / SOLANA_RPC_URLS, then" : "only"} Solana's public devnet endpoint${process.env.HELIUS_API_KEYS || process.env.SOLANA_RPC_URLS ? "" : " (a few minutes; HELIUS_API_KEYS speeds it up)"}`);
+console.log(RPC.note);
 const statusBefore = gitStatus();
 const cachesBefore = cacheFingerprints();
 console.log(statusBefore ? `Working tree: recorded (${statusBefore.length} git status entries, ignored files included)` : "Working tree: not a git checkout, so it cannot be compared");

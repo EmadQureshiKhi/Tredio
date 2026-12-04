@@ -14,13 +14,15 @@
  * - run ids only increase, and each report's observation time is not after the block it landed in
  *   (beyond the registry's allowed skew);
  * - every checkpoint the registry keeps for a live trend comes from one of the reports found.
- * SOLANA_CLUSTER picks the cluster (devnet); HELIUS_API_KEYS and SOLANA_RPC_URLS add providers.
+ * SOLANA_CLUSTER picks the cluster (devnet). Reads go through Tredio's read-only relay, then Solana's public endpoint;
+ * `--direct` reads only the public endpoint, and HELIUS_API_KEYS or SOLANA_RPC_URLS use those providers (scripts/lib/read-rpc.ts).
  * Exits 1 when a check fails.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Signature } from "@solana/kit";
-import { type CheckedTx, checkTransaction, createRpc, Identifiers, keysFrom, meetsThreshold, readRegistry, type SignerSetChange, signaturesOf, signerChangeIn, tredio } from "@tredio/sdk";
+import { type CheckedTx, checkTransaction, Identifiers, meetsThreshold, readRegistry, type SignerSetChange, signaturesOf, signerChangeIn, tredio } from "@tredio/sdk";
+import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const CLUSTER = (process.env.SOLANA_CLUSTER ?? "devnet") as "devnet" | "mainnet";
@@ -35,7 +37,7 @@ const out = arg("--out");
 const FUTURE_SKEW = 60;
 
 // The public endpoint answers bursts with 429: wait it out (up to three minutes a call) rather than drop a transaction.
-const rpc = createRpc({ cluster: CLUSTER, heliusKeys: keysFrom(process.env.HELIUS_API_KEYS), extraUrls: keysFrom(process.env.SOLANA_RPC_URLS), maxWaitMs: 180_000 });
+const rpc = readRpc(CLUSTER, { maxWaitMs: 180_000 });
 const now = Math.floor(Date.now() / 1000);
 const since = now - hours * 3600;
 const registry = D.accounts.registry;

@@ -106,6 +106,12 @@ An external review of the repository in December (an automated judging agent run
 | R7 | Low | With the keeper stalled, a perp open could fill long after its deadline at an older price. | An open executed more than five minutes past its deadline refunds. | `an_open_executed_long_after_its_deadline_refunds_instead_of_filling_at_an_old_price` |
 | R8 | Low | A retired trend's slot could be listed again while one of its perp positions was still open. | The listing must show that trend's perp market holds no open interest. | `f5_a_retired_slot_waits_for_its_series` |
 
+A later review of the services raised the following; each is fixed and has a test that failed before the fix.
+
+| # | Severity | Finding | Fix | Test |
+| --- | --- | --- | --- | --- |
+| V7 | Medium | Any active session key could sign in to the API and use every signed-in route, so a session granted for a narrow purpose (an agent's perp-only key, say) could write Autopilot rules, request the Autopilot grant, change follows, alerts and notifications, propose links in the account's name, ask for owner-approval nonces (holding the owner's few open ones) and receive paid signals' viewing keys. Public calls, posts and profiles were never reachable this way: the caller identity signs those, not the token. | The token records whether the wallet or a session signed and the session's action bits, and every signed-in route declares a scope: only the wallet or a session holding every action bit (the app's own) changes settings or acts in the account's name; a narrower session reads, and backtests with the perp bit. Each request reads the key on chain again (30-second cache), so a revoked, expired or narrowed session limits its tokens, and nothing widens one. | `backend/test/scopes.test.ts`: `V7: a session key granted only perp orders signs in, and may not write Autopilot rules or alerts in the account's name`, and a test per signer kind over every signed-in route |
+
 Accepted by design:
 
 - A trader can liquidate their own position from a second account once its equity is under 1% of notional, skipping the 0.1% close fee; it pays at most the remaining equity, so it drains nothing.
@@ -164,6 +170,10 @@ Triage:
   So a coordinator or collector cannot report a value the signers can check; within that half it could still shade readings no signer could count at that moment, which the threshold and the hourly audit bound.
   The five hosts refuse readings that name nothing; the enclave runs the image of `0725189`, from before that rule, and takes it with its next image (a report needs four signatures, so the hosts' refusal decides).
 - **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet; every signed sign-in, admin request, profile, call and post is accepted once (a ledger in Postgres, by the signature's bytes).
+  A token carries only the scopes its key's action bits cover (V7 above): the wallet and the app's own session (every bit) hold every scope, a narrower session reads and backtests, and the key is read on chain again at most 30 seconds after each answer.
+  Passkey owners have no API sign-in of their own; they act through their device's session, and following, enabling a rule and linking an identity also need the owner's approval.
+- **The RPC relay** (`POST /v1/rpc`) lets the public checks read without a key: it forwards an allowlist of read methods through the API's own RPC keys (never a send or a simulation, getProgramAccounts only over Tredio's programs), passes each answer's bytes through, and is capped per address, per day and in size; no answer or log names an upstream address, which carries a key.
+  The checks verify every signature, build hash and signer set themselves against this repository, so a relay could leave out or hold back state but not fake it; `--direct` reads only Solana's public endpoint, and the hourly audit always does.
 - Secrets live only in gitignored `.env` files; every service ships an `.env.example`.
 
 ## Scope and next steps

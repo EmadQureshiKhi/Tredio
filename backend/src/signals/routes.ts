@@ -1,7 +1,8 @@
 import { channelMessage, epochOf, openSignal, sealSignal, type Signal, signalCommitment, signalMessage, viewingKey } from "@tredio/autopilot";
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import { isSolanaAddress, verifyMessageSignature } from "../api/solana-auth";
+import type { SignedIn, UserVars } from "../api/user-auth";
 import type { SignatureLedger } from "../api/used-signatures";
 import { identityOfLeader, signalInputSchema, signalLeader } from "../autopilot/rules";
 import type { Sql } from "../db";
@@ -50,7 +51,8 @@ export interface SignalsDeps {
   memo: Pick<MemoSender, "send"> | null;
   /** Reads a purchase transaction back. */
   readTx: (signature: string) => Promise<TxFacts | null>;
-  signedIn: MiddlewareHandler<{ Variables: { user: string; token: string } }>;
+  /** The sign-in check, given each route's scope (user-auth.ts). */
+  signedIn: SignedIn;
   /** Where each accepted channel signature is spent, so a signed channel cannot be sent again to put back an older price. */
   used: SignatureLedger;
   /** The attention perp's mark (the trend's index now), stamped on each signal as the price copies are held to. */
@@ -94,7 +96,7 @@ export function epochsBetween(fromSec: number, toSec: number): number[] {
 export function signalsRoutes(d: SignalsDeps) {
   const now = d.now ?? Date.now;
   const nowSec = () => Math.floor(now() / 1000);
-  const app = new Hono<{ Variables: { user: string; token: string } }>();
+  const app = new Hono<UserVars>();
   const issues = (e: z.ZodError) => e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
   const off = { error: "signals are not configured on this server" } as const;
   const on = () => d.secret !== null && d.memo !== null;
@@ -203,8 +205,9 @@ export function signalsRoutes(d: SignalsDeps) {
     return c.json({ now: t, signals: await Promise.all(rows.map((r) => feedItem(r, t))) });
   });
 
-  // Viewing keys for the signed-in account: the weeks its access covers, or the leader's own.
-  app.get("/signals/:leader/keys", d.signedIn, async (c) => {
+  // Viewing keys for the signed-in account: the weeks its access covers, or the leader's own. They
+  // open paid signals, so only a key with the account scope receives them.
+  app.get("/signals/:leader/keys", d.signedIn("account"), async (c) => {
     if (!on()) return c.json(off, 503);
     const leader = c.req.param("leader");
     if (!identity.safeParse(leader).success) return c.json({ error: "leader: an identity" }, 400);
@@ -227,7 +230,7 @@ export function signalsRoutes(d: SignalsDeps) {
     return c.json({ leader, expiresAt, keys: await Promise.all(epochs.map(async (epoch) => ({ epoch, key: await viewingKey(secret, leader, epoch) }))) });
   });
 
-  app.get("/signals/:leader/access", d.signedIn, async (c) => {
+  app.get("/signals/:leader/access", d.signedIn("read"), async (c) => {
     if (!on()) return c.json(off, 503);
     const leader = c.req.param("leader");
     const rows = await d.sql<{ expires_at: string }[]>`SELECT max(expires_at)::text AS expires_at FROM signal_access WHERE buyer = ${c.get("user")} AND leader = ${leader}`;
@@ -236,7 +239,7 @@ export function signalsRoutes(d: SignalsDeps) {
   });
 
   // Early access: a deposit of the price into the leader's account, in a transaction whose memo names the leader and the buyer.
-  app.post("/signals/:leader/access", d.signedIn, async (c) => {
+  app.post("/signals/:leader/access", d.signedIn("account"), async (c) => {
     if (!on()) return c.json(off, 503);
     const leader = c.req.param("leader");
     if (!identity.safeParse(leader).success) return c.json({ error: "leader: an identity" }, 400);

@@ -2,7 +2,8 @@ name: index-audit
 
 # The public audit of the attention index, every hour: every report and listing the registry received
 # in the last two hours is fetched from the chain and each Ed25519 signature is checked over the exact
-# bytes, against the registry's own signer set and threshold. It needs no key; HELIUS_API_KEYS (a
+# bytes, against the registry's own signer set and threshold. It needs no key and reads Solana directly
+# (--direct: never through Tredio's relay, so the public audit depends on no Tredio server); HELIUS_API_KEYS (a
 # repository secret, comma-separated) only adds RPC capacity. The summary is kept as a run artifact.
 on:
   schedule:
@@ -40,7 +41,7 @@ jobs:
         env:
           SOLANA_CLUSTER: devnet
           HELIUS_API_KEYS: ${{ secrets.HELIUS_API_KEYS }}
-        run: pnpm audit:index --hours "${{ github.event.inputs.hours || '2' }}" --out audit.json
+        run: pnpm audit:index --direct --hours "${{ github.event.inputs.hours || '2' }}" --out audit.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

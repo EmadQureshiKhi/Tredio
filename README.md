@@ -138,7 +138,8 @@ pnpm verify:enclave  # Google's attestation of the enclave signer, from a fresh 
 The audit replays every change of the signer set from the admin's transactions, so each report is judged by the set in force when it landed.
 The enclave's image is public: `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image its attestation names (the digest is in `deployments/devnet.json`).
 
-Both read devnet with no key; `HELIUS_API_KEYS` only adds RPC capacity.
+They read devnet with no key, through Tredio's read-only RPC relay (the API's `POST /v1/rpc`, which carries bytes; every signature and hash is checked locally), with Solana's public endpoint as the fallback.
+Add `--direct` to read only Solana's public endpoint, so nothing depends on a Tredio server (slower: roughly 3 to 4 minutes for `pnpm judge --quick` instead of about 30 seconds); `HELIUS_API_KEYS` or `SOLANA_RPC_URLS` use your own providers instead.
 `pnpm audit:index` also runs every hour in [.github/workflows/audit.yml](.github/workflows/audit.yml).
 To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](SECURITY.md#the-deployed-code-is-this-source).
 
