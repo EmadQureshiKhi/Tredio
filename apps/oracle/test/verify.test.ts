@@ -7,8 +7,8 @@ import {
   boundTerms,
   cappedShares,
   fadeFactor,
-  METHOD,
-  measure,
+  METHOD as METHOD_WITH_TRANSITION,
+  measure as measureAt,
   type Reading,
   type Readings,
   type RegistryView,
@@ -18,10 +18,14 @@ import {
   spellsSlug,
   termsToMeasure,
   toIndexUnits,
-  unitsToPoints,
+  unitsToPoints, type Method
 } from "@tredio/sdk";
 import { refusedItemsOf } from "../src/oracle";
 import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "../src/verify";
+
+/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
+const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
 
 const NOW = 1_796_325_000;
 const DAY = 86_400;
@@ -90,7 +94,8 @@ describe("the method: a reading fades out over the last quarter of its window", 
     }
     expect(pointsAt(gdeltMax - 1)).toBeCloseTo(without, 1);
     expect(pointsAt(gdeltMax + 1)).toBe(without);
-    expect(pointsAt(0) - without).toBeGreaterThan(3);
+    // GDELT at full attention carries about two points beside these two (its weight is 0.15).
+    expect(pointsAt(0) - without).toBeGreaterThan(1.5);
   });
 
   test("with exactly two sources the cap holds both at a half until one expires; the trend then holds", () => {

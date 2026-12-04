@@ -91,12 +91,15 @@ export class ChainReader {
   private readonly listings = new Map<number, Listing>();
   lastKnown: LastKnown | null = null;
 
+  /** Milliseconds; injectable so cache timing can be tested without a real clock. */
+  private readonly now: () => number;
   constructor(
     readonly deployment: Deployment,
-    opts: { heliusKeys?: string[]; extraUrls?: string[]; rpc?: Rpc<SolanaRpcApi>; log?: (msg: string, fields: Record<string, unknown>) => void } = {},
+    opts: { heliusKeys?: string[]; extraUrls?: string[]; rpc?: Rpc<SolanaRpcApi>; log?: (msg: string, fields: Record<string, unknown>) => void; now?: () => number } = {},
     private readonly ttlMs = 15_000,
     private readonly maxStaleMs = 5 * 60_000,
   ) {
+    this.now = opts.now ?? Date.now;
     if (opts.rpc) {
       this.rpc = opts.rpc;
       this.endpoints = [];
@@ -117,7 +120,7 @@ export class ChainReader {
 
   /** The RPC endpoints' use, by label only (a key's last four characters, never the key). */
   rpcReport(): RpcEndpointStat[] {
-    const now = Date.now();
+    const now = this.now();
     return this.endpoints.map((e) => ({ label: e.label, calls: e.calls, resting: e.restUntil > now }));
   }
 
@@ -199,7 +202,7 @@ export class ChainReader {
   }
 
   private async snapshot(): Promise<NonNullable<ChainReader["cache"]>> {
-    const age = this.cache ? Date.now() - this.cache.at : Infinity;
+    const age = this.cache ? this.now() - this.cache.at : Infinity;
     if (this.cache && age < this.ttlMs) return this.cache;
     this.inflight ??= this.load().finally(() => {
       this.inflight = null;
@@ -311,7 +314,7 @@ export class ChainReader {
         maxMoveBps: Number(p.maxMoveBps),
       },
     };
-    this.cache = { at: Date.now(), trends, checkpoints, state };
+    this.cache = { at: this.now(), trends, checkpoints, state };
     return this.cache;
   }
 }

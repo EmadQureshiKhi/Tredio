@@ -144,12 +144,14 @@ describe("ChainReader", () => {
 
   test("keeps the snapshot when a refresh fails and waits once it is too old", async () => {
     const { rpc, state } = fakeRpc();
-    const r = new ChainReader(deployment, { rpc }, 10, 40);
+    // A clock of its own: under a loaded test run a real 20 ms sleep can take longer than the 40 ms limit.
+    let t = 1_000_000;
+    const r = new ChainReader(deployment, { rpc, now: () => t }, 10, 40);
     await r.trends();
-    await sleep(20);
+    t += 20;
     state.fail = true;
     expect((await r.trends())[0]!.index).toBe(50);
-    await sleep(40);
+    t += 40;
     await expect(r.trends()).rejects.toThrow("429");
     state.fail = false;
     expect((await r.trends())[0]!.index).toBe(50);

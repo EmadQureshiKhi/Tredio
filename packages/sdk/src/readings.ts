@@ -227,7 +227,8 @@ export class LunarcrushNoReading extends Error {
  * Distinct creators per hour summed over the window's 24 buckets. LunarCrush answers a topic it
  * does not know under another name (`jensen huang` comes back as the `$huang` coin) or with no
  * buckets at all; both are no reading (LunarcrushNoReading), never a count of zero. A topic it
- * knows has a bucket for every hour, zeros included, so a missing bucket means an incomplete answer.
+ * knows has a bucket for every hour, so a missing bucket means an incomplete answer; a bucket in
+ * which nobody posted leaves `contributors_created` out, and counts zero.
  */
 export function parseLunarcrushSeries(json: unknown, topic: string, fromSec: number, toSec: number): number {
   const j = json as { config?: { topic?: unknown }; data?: unknown } | null;
@@ -240,7 +241,7 @@ export function parseLunarcrushSeries(json: unknown, topic: string, fromSec: num
   for (const row of j.data as Array<Record<string, unknown>>) {
     const time = row?.time;
     if (typeof time !== "number" || !Number.isInteger(time) || time < fromSec || time >= toSec) continue;
-    const n = row.contributors_created;
+    const n = row.contributors_created ?? 0;
     if (typeof n !== "number" || !Number.isFinite(n) || n < 0) throw new Error("lunarcrush: malformed time-series bucket");
     if (time % LUNARCRUSH_BUCKET_SEC !== 0 || seen.has(time)) throw new Error("lunarcrush: malformed time-series bucket");
     seen.add(time);

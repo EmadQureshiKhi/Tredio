@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { address } from "@solana/kit";
-import { listingBytes, METHOD, measure, normalizeCount, reportBytes, toIndexUnits } from "@tredio/sdk";
+import { listingBytes, METHOD as METHOD_WITH_TRANSITION, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
 import { type CheckContext, checkListing, checkReport, parseListing, parseReport } from "../src/proposal";
 import { refusedItemsOf, updatesPerReport } from "../src/oracle";
 import type { Status } from "../src/types";
+
+/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
+const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
 
 const NOW = 1_793_900_000;
 const reading = (value: number, ageSec = 60) => ({ value, windowSec: 86_400, observedAt: NOW - ageSec });

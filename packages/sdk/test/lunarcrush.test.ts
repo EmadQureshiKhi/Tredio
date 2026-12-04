@@ -6,13 +6,17 @@ import {
   lunarcrushSeriesUrl,
   lunarcrushTopic,
   lunarcrushTopicOf,
-  measure,
-  METHOD,
+  measure as measureAt,
+  METHOD as METHOD_WITH_TRANSITION,
   parseLunarcrushSeries,
   readRef,
   refBinding,
-  windowProblem,
+  windowProblem, type Method, type Readings
 } from "../src";
+
+/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
+const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
 
 const HOUR = 3_600;
 const to = 1_796_342_400; // an hour boundary
@@ -112,3 +116,31 @@ describe("the method with LunarCrush", () => {
     expect(moved).toBeLessThan(movedBefore / 2);
   });
 });
+
+describe("the move to LunarCrush is phased in", () => {
+  const T = METHOD_WITH_TRANSITION.transition!;
+  const r = (value: number, at: number) => ({ value, windowSec: 86_400, observedAt: at });
+  const readingsAt = (at: number) => ({ lunarcrush: r(142, at - 3_600), wikipedia: r(38_114, at - 7_200), bluesky: r(66, at - 600), gdelt: r(1, at - 600) });
+  const at = (f: number) => Math.round(T.fromSec + f * (T.toSec - T.fromSec));
+
+  test("the previous method until it starts, the new one once it ends, and a straight line in between", () => {
+    const before = (x: number) => measureAt(readingsAt(x), false, x, METHOD_WITH_TRANSITION.transition!.previous).points!;
+    const after = (x: number) => measureAt(readingsAt(x), false, x, METHOD).points!;
+    expect(measureAt(readingsAt(at(0)), false, at(0)).points).toBe(before(at(0)));
+    expect(measureAt(readingsAt(at(1)), false, at(1)).points).toBe(after(at(1)));
+    const mid = at(0.5);
+    expect(measureAt(readingsAt(mid), false, mid).points!).toBeCloseTo((before(mid) + after(mid)) / 2, 1);
+    // No step anywhere: an hour moves the index by a twenty-fourth of the gap at most (plus rounding).
+    const gap = Math.abs(after(mid) - before(mid));
+    for (let f = 0; f < 1; f += 1 / 24) expect(Math.abs(measureAt(readingsAt(at(f + 1 / 24)), false, at(f + 1 / 24)).points! - measureAt(readingsAt(at(f)), false, at(f)).points!)).toBeLessThan(gap / 24 + 0.05);
+  });
+
+  test("the previous method never counts LunarCrush, so a reading of it alone beside one source measures nothing yet", () => {
+    const x = at(0);
+    expect(measureAt({ lunarcrush: r(5_000, x), bluesky: r(66, x) }, false, x).points).toBeNull();
+    // Halfway, a trend only the new method can measure takes the new method's index.
+    const y = at(0.5);
+    expect(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y).points).toBe(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y, METHOD).points);
+  });
+});
+

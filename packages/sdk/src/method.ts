@@ -32,18 +32,23 @@ export interface Method {
   maxShare: number;
   /** The last part of each source's age window over which a reading's weight falls linearly to zero. */
   fadeShare: number;
+  /**
+   * A method change phased in: until `fromSec` the index is the previous method's, from `toSec` this
+   * one's, and in between it moves linearly from one to the other, so a change of weights or a new
+   * source never steps an index at a known instant. Every signer and the enclave run the same
+   * blend. Null once no transition is under way.
+   */
+  transition: { fromSec: number; toSec: number; previous: Method } | null;
 }
 
 /**
- * LunarCrush carries the most weight: it counts distinct creators (one account posting a hundred
- * times counts once an hour) across six networks after its own spam filtering. Bluesky carries the
- * least of the attention sources: anyone can post there for free, and on a quiet trend a hundred
- * posts from one account would otherwise move the index by several points. Twenty thousand
- * creators a day saturate LunarCrush (the busiest topics of December 2026 reached that).
+ * The method until 2026-12-04: Bluesky at 0.35 and GDELT at 0.3 beside Wikipedia, with no LunarCrush
+ * reading (weight 0 leaves a source out). Kept for the transition to METHOD; remove it once the
+ * transition is over.
  */
-export const METHOD: Method = {
-  lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
-  bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
+export const METHOD_BEFORE_LUNARCRUSH: Method = {
+  lunarcrush: { weight: 0, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
+  bluesky: { weight: 0.35, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
   gdelt: { weight: 0.3, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
   wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: AGE.wikipedia },
   hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: AGE.hn },
@@ -51,6 +56,35 @@ export const METHOD: Method = {
   minSources: 2,
   maxShare: 0.5,
   fadeShare: 0.25,
+  transition: null,
+};
+
+/** When the move to LunarCrush starts (unix seconds), and how long it takes. */
+export const LUNARCRUSH_TRANSITION_FROM_SEC = Date.UTC(2026, 11, 4, 16, 0, 0) / 1000;
+export const LUNARCRUSH_TRANSITION_SEC = 86_400;
+
+/**
+ * LunarCrush carries the most weight: it counts distinct creators (one account posting a hundred
+ * times counts once an hour) across six networks after its own spam filtering. Bluesky carries the
+ * least of the attention sources: anyone can post there for free, and on a quiet trend a hundred
+ * posts from one account would otherwise move the index by several points. GDELT carries little:
+ * its exact-phrase counts are single digits for most topics outside the news, and its API answers
+ * shared server addresses only now and then, so at a higher weight every reading it came back with
+ * stepped an index by a quarter or more (Star Wars: Starfighter, 74.7 to 51.1 on 2026-12-04, on one
+ * article). Twenty thousand creators a day saturate LunarCrush (the busiest topics of December 2026
+ * reached that).
+ */
+export const METHOD: Method = {
+  lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
+  bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
+  gdelt: { weight: 0.15, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
+  wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: AGE.wikipedia },
+  hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: AGE.hn },
+  nansen: { weight: 0.2, scaleUsd: 500_000, maxAgeSec: AGE.nansen, minConfirmNetflowUsd: 100_000 },
+  minSources: 2,
+  maxShare: 0.5,
+  fadeShare: 0.25,
+  transition: { fromSec: LUNARCRUSH_TRANSITION_FROM_SEC, toSec: LUNARCRUSH_TRANSITION_FROM_SEC + LUNARCRUSH_TRANSITION_SEC, previous: METHOD_BEFORE_LUNARCRUSH },
 };
 
 /** One source's latest reading as the backend's /v1/oracle/measurements reports it. */
@@ -166,13 +200,36 @@ const fresh = (r: Reading | null | undefined) => (r && Number.isFinite(r.value) 
  * - Nansen's smart-money flow joins as one more component for crypto (it never counts toward the minimum).
  * - No component carries more than `maxShare` of the mean (fade first, then the cap).
  * - Hacker News is a boost: it joins only when the mean with it is higher than without it.
+ * - A source whose weight is zero is left out (it does not count toward the minimum either).
+ * - During a transition the index moves linearly from the previous method's to this one's; a trend
+ *   only one of them can measure takes that one's.
  */
 export function measure(readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD): Measurement {
+  const t = m.transition;
+  if (!t || observedAt >= t.toSec) return measureWith(readings, crypto, observedAt, m);
+  const before = measureWith(readings, crypto, observedAt, t.previous);
+  if (observedAt <= t.fromSec) return before;
+  const after = measureWith(readings, crypto, observedAt, m);
+  if (before.points === null) return after;
+  if (after.points === null) return before;
+  const f = (observedAt - t.fromSec) / (t.toSec - t.fromSec);
+  const shares: Partial<Record<SourceName, number>> = {};
+  for (const [s, v] of Object.entries(before.shares)) shares[s as SourceName] = (1 - f) * v;
+  for (const [s, v] of Object.entries(after.shares)) shares[s as SourceName] = (shares[s as SourceName] ?? 0) + f * v;
+  return {
+    points: Math.round(((1 - f) * before.points + f * after.points) * 100) / 100,
+    netflowUsd: after.netflowUsd,
+    sources: [...new Set([...before.sources, ...after.sources])],
+    shares,
+  };
+}
+
+function measureWith(readings: Readings, crypto: boolean, observedAt: number, m: Method): Measurement {
   const components: Component[] = [];
   for (const name of ATTENTION_SOURCES) {
     const s = m[name];
     const r = fresh(readings[name]);
-    const f = r ? fadeFactor(observedAt - r.observedAt, s.maxAgeSec, m.fadeShare) : 0;
+    const f = r && s.weight > 0 ? fadeFactor(observedAt - r.observedAt, s.maxAgeSec, m.fadeShare) : 0;
     if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, s.saturation), weight: s.weight * f });
   }
   const flowReading = crypto ? fresh(readings.nansen) : null;
