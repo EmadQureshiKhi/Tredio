@@ -212,6 +212,31 @@ describe("the RPC relay over the API's own pool", () => {
     expect(new UpstreamHttpError(500).message).toBe("HTTP error (500)");
   });
 
+  test("end to end with the SDK's pool: a declined request moves on without resting the relay; a limit or an off relay rests it", async () => {
+    const serve = (o: Partial<RpcRelayDeps>) => {
+      const routes = rpcRelayRoutes({ forward: async (r) => ANSWER.replace('"id":1', `"id":${JSON.parse(r.body).id}`), programs: [TREDIO], unitsPerDay: 1_000, trustedProxyHops: 0, log: quietLog, ...o });
+      return Bun.serve({ port: 0, fetch: (r, s) => routes.fetch(new Request(r.url.replace(/\/v1\/rpc$/, "/rpc"), r), s) });
+    };
+    const client = (port: number) => poolTransport({ cluster: "devnet", relayUrl: `http://127.0.0.1:${port}/v1/rpc`, publicFallback: false, maxWaitMs: 50 });
+    const call = (pool: ReturnType<typeof client>, method: string) => pool({ payload: req(method, method === "getBlock" ? [1] : []), signal: undefined } as never) as Promise<{ result?: unknown }>;
+    const open = serve({ limits: { perIpPerMinute: 2 } });
+    const pool = client(open.port!);
+    const relay = pool.endpoints.find((e) => e.kind === "relay")!;
+    // Declined (getBlock is not carried): with no endpoint after the relay, the request fails, and the relay does not rest.
+    await expect(call(pool, "getBlock")).rejects.toThrow();
+    expect(relay.restUntil).toBe(0);
+    expect((await call(pool, "getSlot")).result).toBeDefined();
+    // Over the address's minute: 429, and the relay rests as any rate-limited endpoint does.
+    await expect(call(pool, "getSlot")).rejects.toThrow();
+    expect(relay.restUntil).toBeGreaterThan(Date.now());
+    open.stop(true);
+    const off = serve({ forward: null });
+    const offPool = client(off.port!);
+    await expect(call(offPool, "getSlot")).rejects.toThrow();
+    expect(offPool.endpoints.find((e) => e.kind === "relay")!.restUntil - Date.now()).toBeGreaterThan(50_000);
+    off.stop(true);
+  });
+
   test("the API mounts it at /v1/rpc, forwarding through the chain reader's pool when it holds a key", async () => {
     const forwarded: string[] = [];
     const chain = { keyed: true, pool: { forward: async (r: { body: string }) => (forwarded.push(r.body), ANSWER) } } as unknown as ChainReader;

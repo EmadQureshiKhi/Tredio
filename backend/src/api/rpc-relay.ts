@@ -223,14 +223,13 @@ export function rpcRelayRoutes(d: RpcRelayDeps): Hono {
     if (items.length === 0) return json(c, JSON.stringify(failure(null, CODE.invalid, "an empty batch", "invalid")));
     if (items.length > L.maxBatch) return json(c, JSON.stringify(failure(null, CODE.invalid, `a batch of at most ${L.maxBatch} requests`, "invalid")));
     const checked = items.map(check);
-    const units = checked.reduce((a, x) => a + (x.ok ? x.request.units : 0), 0);
+    // Every request counts at least one unit, so one carrying only refused methods is metered too.
+    const units = Math.max(1, checked.reduce((a, x) => a + (x.ok ? x.request.units : 0), 0));
     if (units > L.perSecond * 2) return json(c, JSON.stringify(failure(null, CODE.invalid, `a batch of at most ${L.perSecond * 2} units (getProgramAccounts counts 10); send fewer at once`, "invalid")));
-    if (units > 0) {
-      const { wait, limit } = admit(clientIp(c, d.trustedProxyHops), units);
-      if (wait > 0) {
-        d.log.info({ limit, units }, "rpc relay: over a limit");
-        return json(c, JSON.stringify(failure(null, CODE.relay, `over the relay's limit (${limit}); try again in ${wait} s or read from another endpoint`, "rate", { retryAfter: wait })), 429, { "retry-after": String(wait) });
-      }
+    const { wait, limit } = admit(clientIp(c, d.trustedProxyHops), units);
+    if (wait > 0) {
+      d.log.info({ limit, units }, "rpc relay: over a limit");
+      return json(c, JSON.stringify(failure(null, CODE.relay, `over the relay's limit (${limit}); try again in ${wait} s or read from another endpoint`, "rate", { retryAfter: wait })), 429, { "retry-after": String(wait) });
     }
     let total = 0;
     const answers = await Promise.all(

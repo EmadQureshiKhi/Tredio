@@ -107,7 +107,8 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
   // Each signed-in route names its scope: reading needs `read`, backtesting `perps`, and anything
   // that changes the account's rules, grant or follows `account` (the owner or the app's own session).
   const auth = userAuth(d.sessionSecret, d.isRevoked, d.keys, now);
-  const backtestLimit = rateLimit<Vars>(MAX_BACKTESTS_PER_HOUR, 3_600_000, (c) => `account:${c.get("user")}`, now);
+  // Per key that signed in: a narrow session (an agent's) backtesting cannot use up the owner's hour.
+  const backtestLimit = rateLimit<Vars>(MAX_BACKTESTS_PER_HOUR, 3_600_000, (c) => `account:${c.get("user")}:${c.get("signer")}`, now);
   const off = { error: "Autopilot is not configured on this server" } as const;
 
   // Public: what Autopilot can trade (every live trend's attention perp) and anyone's track record.

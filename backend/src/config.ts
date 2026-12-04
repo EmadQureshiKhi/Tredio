@@ -56,7 +56,7 @@ const schema = z.object({
    * The read-only RPC relay (POST /v1/rpc, api/rpc-relay.ts) forwards through the keys above: units
    * it may use a day over every client (getProgramAccounts counts 10, other reads 1); 0 turns it off.
    */
-  RPC_RELAY_UNITS_PER_DAY: z.coerce.number().int().min(0).default(100_000),
+  RPC_RELAY_UNITS_PER_DAY: z.coerce.number().int().min(0).default(50_000),
   /** A deployment file's JSON, to point at programs other than `deployments/<cluster>.json`. */
   DEPLOYMENT_JSON: optional(z.string()),
 

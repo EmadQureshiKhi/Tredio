@@ -158,7 +158,8 @@ const SCOPE_REFUSALS: Record<ApiScope, string> = {
   account: "this session key may not change the account's settings or act in its name: sign in with the account's wallet or the app's own session",
 };
 
-export type UserVars = { Variables: { user: string; token: string; scopes: ApiScope[] } };
+/** A signed-in request's account (`user`), its token, the key that signed in (`signer`) and the scopes it holds now. */
+export type UserVars = { Variables: { user: string; token: string; signer: string; scopes: ApiScope[] } };
 /** The sign-in check for a route, given the scope the route needs (`any`: every signed-in key, as signing out needs). */
 export type SignedIn = (scope: ApiScope | "any") => MiddlewareHandler<UserVars>;
 
@@ -185,6 +186,7 @@ export function userAuth(secret: string, isRevoked: IsRevoked, keys: Pick<Accoun
     if (scope !== "any" && !scopes.includes(scope)) return c.json({ error: SCOPE_REFUSALS[scope], code: "scope", needs: scope, scopes }, 403);
     c.set("user", session.account);
     c.set("token", token);
+    c.set("signer", session.signer);
     c.set("scopes", scopes);
     await next();
   };

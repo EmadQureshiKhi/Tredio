@@ -39,5 +39,12 @@ export function readRpc(cluster: Cluster, o: { maxWaitMs?: number } = {}) {
   const route = rpcRoute(cluster);
   // `pnpm judge` says it once for all its checks.
   if (process.env.TREDIO_RPC_QUIET !== "1") console.log(route.note);
-  return createRpc({ cluster, heliusKeys: route.heliusKeys, extraUrls: route.extraUrls, relayUrl: route.relay ?? undefined, maxWaitMs: o.maxWaitMs });
+  // When the relay first fails or refuses, say so once: the run then waits on the public endpoint's limits.
+  let said = false;
+  const log = (_msg: string, f: Record<string, unknown>) => {
+    if (said || f.endpoint !== "tredio-relay") return;
+    said = true;
+    console.log(`RPC: Tredio's relay ${typeof f.status === "number" ? `answered HTTP ${f.status}` : "did not answer"}, so reads go to Solana's public endpoint while it rests (slower).`);
+  };
+  return createRpc({ cluster, heliusKeys: route.heliusKeys, extraUrls: route.extraUrls, relayUrl: route.relay ?? undefined, maxWaitMs: o.maxWaitMs, log });
 }
