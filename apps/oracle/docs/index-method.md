@@ -7,12 +7,12 @@ Changing the method means the coordinator, the five signer hosts and the enclave
 ## Measurements
 
 The backend's collector measures every tracked trend at the pace each source's budget allows and keeps the newest reading per source (`GET /v1/oracle/measurements`).
-Every reading records what it counted (`ref`): the keywords its query was built from (or the Wikipedia article, or the Nansen ticker) and its exact window, which ends at the reading's time.
+Every reading records what it counted (`ref`): the keywords its query was built from (or the LunarCrush topic, the Wikipedia article, or the Nansen ticker) and its exact window, which ends at the reading's time.
 The requests themselves are built by `packages/sdk/src/readings.ts`, so the collector and every signer send the same request for the same window.
 
 | Source | Measurement | Window | Notes |
 | - | - | - | - |
-| Elfa (X and Telegram) | Mentions of the trend's keywords | the 24 hours ending at the reading | Keyed, paced by the backend |
+| LunarCrush (X, YouTube, TikTok, Reddit, Instagram, news) | Distinct creators posting about the trend's topic, summed hour by hour | the 24 whole hours ending at least an hour before the reading | Keyed, one account's daily calls, see below |
 | GDELT | News articles matching the keywords | the 24 hours ending at the reading (`startdatetime`, `enddatetime`) | Keyless |
 | Bluesky | Posts matching any keyword | the 24 hours ending at the reading (`since`, `until`) | Keyless public AppView |
 | Hacker News | Stories and comments mentioning a keyword | the 24 hours ending at the reading (`created_at_i`) | A boost, see below |
@@ -27,6 +27,8 @@ A trend's terms are fixed by its listing on chain (`packages/sdk/src/terms.ts`),
   Its keywords are exactly the review's keywords for that identifier (normalized as the backend normalizes them), and its article is the review's article when it names one.
   A signer reads the review from the backend (`GET /v1/reviews/<hash>`), keeps it only if both bodies hash to the chain's values, and finds the one item whose identifier is the trend's.
 - A trend without a review (an admin's topic), or whose review proposed none of its items under this identifier, binds the spellings of its identifier: each keyword and the article must spell the slug, as a phrase (`Star Wars: Starfighter` and `Star_Wars:_Starfighter` for `topic:star-wars-starfighter`), and a cashtag must be the trend's own ticker.
+- A LunarCrush reading counts one topic, fixed by a rule with no choice in it (`lunarcrushTopicOf`): the trend's own cashtag for crypto and equity (`$sol`), else the first keyword its review bound, else its slug's words (`star wars starfighter`).
+  LunarCrush answers a topic it does not know under another name (`jensen huang` came back as the `$huang` coin); the reading must name the topic it asked for, so such an answer is no reading, never a zero.
 - A Nansen reading must name the trend's ticker (its on-chain asset), and a Wikipedia reading the English Wikipedia.
 - While a recorded review cannot be read, the trend's keyword readings cannot be checked and count as unverified.
 
@@ -48,7 +50,7 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 1. **Fade.** A reading's weight is its source's weight times a factor that is 1 until the last quarter of its source's window (`maxAgeSec`) and then falls linearly to 0 at `maxAgeSec`.
    A source that stops answering leaves the index gradually, not at a moment anyone can time.
-2. **At least two attention sources.** Elfa, GDELT, Wikipedia and Bluesky are the attention sources; fewer than two of them with a live reading means no measurement.
+2. **At least two attention sources.** LunarCrush, GDELT, Wikipedia and Bluesky are the attention sources; fewer than two of them with a live reading means no measurement.
    The trend is then not reported, its index holds, and the registry's own staleness rules pause trading on it and retire it if it stays that way.
    Hacker News and Nansen never count toward the two.
 3. **Nansen** joins as one more component for crypto.
@@ -61,9 +63,9 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 | Source | Weight | Clip | Saturation `K` | `maxAgeSec` | Fades from |
 | - | - | - | - | - | - |
-| Elfa | 0.6 | 10,000 | 5,000 | 43,200 | 32,400 |
-| Bluesky | 0.35 | 10,000 | 1,000 | 7,200 | 5,400 |
-| GDELT | 0.3 | 20,000 | 3,000 | 43,200 | 32,400 |
+| LunarCrush | 0.6 | 200,000 | 20,000 | 28,800 | 21,600 |
+| Bluesky | 0.2 | 10,000 | 1,000 | 7,200 | 5,400 |
+| GDELT | 0.15 | 20,000 | 3,000 | 43,200 | 32,400 |
 | Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 | 129,600 |
 | Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 | 32,400 |
 | Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 | 8,100 |
@@ -73,7 +75,33 @@ GDELT counts a full day of articles, so a 12-hour-old count still describes the 
 The collector refreshes Bluesky every 30 minutes and Hacker News every hour, so those readings normally never reach their fade.
 
 The value is rounded to 0.01 points and bounded to [0.01, 100] points, which the registry stores as `points * 1,000,000`.
-The registry also clamps each update to `max_move_bps` of the last value, so a sudden step is spread over a few reports.
+The registry also clamps each update to `max_move_bps` of the last value (20% on devnet), so a sudden step is spread over a few reports, and a perp request does not fill while the clamp is catching up.
+
+### Why these weights
+
+- **LunarCrush** carries the most: it counts distinct creators across six networks after its own spam filtering, so one account posting a hundred times counts once an hour, and buying reach means buying many established accounts on several networks.
+- **Bluesky** carries the least of the attention sources: anyone can post there for free.
+  On Star Wars: Starfighter (2026-12-04: 142 LunarCrush creators, 38,114 Wikipedia views, 66 Bluesky posts) a hundred posts from one Bluesky account moved the index 6.6 points under the previous weights with no LunarCrush reading beside them, and move it 2.0 points now (`packages/sdk/test/lunarcrush.test.ts`).
+  A trend nobody discusses anywhere else stays cheap to nudge on any one network; the half cap on one source and the per-report clamp bound that.
+- **GDELT** carries little: its exact-phrase counts are single digits for most topics outside the news, and its API answers shared server addresses only now and then.
+  At a weight of 0.3, each reading it came back with stepped an index (Star Wars: Starfighter fell from 74.7 to 51.1 on one article, GTA VI from 93 to 72 on seven).
+
+### Changing the method without a step
+
+A method change is phased in (`METHOD.transition`): until its start the index is the previous method's, after its end the new one's, and in between it moves on a straight line from one to the other, which every signer computes the same way.
+The move to LunarCrush (weights above, with LunarCrush new and Bluesky and GDELT lighter) runs for 24 hours from 2026-12-04 16:00 UTC.
+A trend only one of the two methods can measure takes that one's.
+
+### LunarCrush readings
+
+A reading is the number of distinct creators who posted about the topic in each hour, summed over the 24 whole hours that ended at least an hour before the reading (`topic/:topic/time-series/v1` with `bucket=hour`, `start` and `end`).
+LunarCrush keeps classifying posts for hours after they are made: on 2026-12-04, closed hours of Spotify Wrapped (60 to 440 creators an hour) changed by 0 to 4 creators over the following hours, so a window counted again comes back within a fraction of a percent.
+An hour in which nobody posted carries no count and adds zero; an answer missing an hour is incomplete and is no reading.
+
+One account's keys share its daily calls (LunarCrush's terms forbid spreading calls over accounts or keys to get around that limit).
+Each answer says how many calls the account has left today; the collector keeps a reserve for the signers and the radar (`LUNARCRUSH_RESERVE`), renews a live trend's reading every four hours and a candidate's every eight, and serves live trends that wait for a second source first.
+A reading costs one call at the collector and one at each signer host that counts it again, so seven live trends cost about 250 calls a day.
+A topic that needs a paid plan, or a key LunarCrush refuses, only takes LunarCrush out of that trend's blend: the trend keeps its other sources.
 
 ## What a signer checks before it signs
 
@@ -81,12 +109,12 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 
 1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along (`src/proposal.ts`).
 2. Each reading's window is the method's (24 hours ending at the reading, or one whole UTC day for Wikipedia), and its terms are the ones the trend's listing binds; otherwise the item is refused.
-   A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one; the five hosts enforce this, and the enclave takes it with its next image.
-3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, Elfa only on a host given its own `ELFA_API_KEYS`.
+   A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one.
+3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, LunarCrush on a host given `LUNARCRUSH_API_KEY` (a key of the collector's account, which stops counting when the account is down to its last `LUNARCRUSH_MIN_REMAINING` calls of the day).
    Nansen cannot be counted again (its endpoint has no window and the free plan allows two calls a day), so its readings stay unverified everywhere.
    Each source has its own polite lane (Bluesky a second apart, Hacker News half a second, Wikimedia 0.6 s with a contact User-Agent, GDELT 6 to 10 s, resting after a refusal), each reading is counted once and kept, and a proposal waits at most `VERIFY_WAIT_MS` (6 s) for the counts; a count that is not back by then, or a source that refused, only leaves that reading unverified, and the count goes on for the next proposal.
 4. **Coverage:** the readings it could not count itself at that moment may carry at most half of the index.
-   That is the method's cap on one source, so any one source a signer cannot check (Elfa for the keyless enclave, GDELT while it refuses a host, Nansen) is acceptable alone, and unchecked sources carrying more than half are not signed.
+   That is the method's cap on one source, so any one source a signer cannot check (LunarCrush for the keyless enclave, GDELT while it refuses a host, Nansen) is acceptable alone, and unchecked sources carrying more than half are not signed.
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.

@@ -517,7 +517,7 @@ def hero(palette: Palette) -> Image.Image:
 
 def pipeline() -> PanelFigure:
     signers = Panel("Six oracle signers", "apps/oracle, fed by the radar in backend/", [
-        Item("Readings from six sources", "Elfa (X and Telegram), Bluesky, GDELT news, Wikipedia pageviews, Hacker News, Nansen flows"),
+        Item("Readings from six sources", "LunarCrush (X, YouTube, TikTok, Reddit, Instagram, news), Bluesky, GDELT, Wikipedia, Hacker News, Nansen"),
         Item("Each signer recomputes", "every index from the readings and reads the chain itself before it signs"),
         Item("The coordinator submits", "once 4 of 6 signed the exact report bytes; one signs inside a hardware enclave"),
     ])
