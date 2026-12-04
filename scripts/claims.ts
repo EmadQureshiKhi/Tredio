@@ -11,7 +11,8 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Signature } from "@solana/kit";
+import type { Address, Signature } from "@solana/kit";
+import { pdas, UPGRADEABLE_LOADER } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -77,8 +78,10 @@ async function main() {
   }
   const sources = testSources();
   const rpc = args.has("--offline") ? null : readRpc(CLUSTER);
-  const deployment = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { programs: Record<string, string> };
+  const deployment = JSON.parse(readFileSync(join(ROOT, `deployments/${CLUSTER}.json`), "utf8")) as { programs: Record<string, string>; squads?: { program: string } };
   const ours = new Set(Object.values(deployment.programs));
+  // Each program's data account under the upgradeable loader (an authority change names it, not the program).
+  const programData = await Promise.all([...ours].map((id) => pdas.programData(id as Address)));
   let failed = 0;
   let filesOnly = 0;
   for (const c of claims) {
@@ -100,7 +103,11 @@ async function main() {
           const called = tx.transaction.message.instructions.map((ix) => keys[ix.programIdIndex]);
           // A signal's commitment is a memo alone, `tredio-signal:<hash>` (backend/src/signals/chain.ts), in the log.
           const commitment = called.includes(MEMO) && (tx.meta?.logMessages ?? []).some((l) => l.includes("Memo (len") && l.includes("tredio-signal:"));
-          if (!called.some((p) => p !== undefined && ours.has(p)) && !commitment) problems.push(`transaction ${sig.slice(0, 8)} calls neither Tredio program`);
+          // A change to a Tredio program itself (its upgrade authority, an upgrade through the multisig) runs the
+          // upgradeable loader, directly or from Squads, with the program among its writable accounts.
+          const loaderOrSquads = called.some((p) => p === UPGRADEABLE_LOADER || p === deployment.squads?.program);
+          const changesOurs = loaderOrSquads && [...ours, ...programData].some((id) => keys.includes(id));
+          if (!called.some((p) => p !== undefined && ours.has(p)) && !commitment && !changesOurs) problems.push(`transaction ${sig.slice(0, 8)} calls neither Tredio program nor changes one`);
         }
       }
     }

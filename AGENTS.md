@@ -14,7 +14,7 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 - `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
 - `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
 - `skills/tredio/SKILL.md`: the agent skill for using Tredio.
-- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`; `lib/read-rpc.ts` picks where the read-only checks read.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `squads.ts` (the Squads multisig that holds both programs' upgrade authority: status, create, hand-over, upgrade), `blink-e2e.ts` (a Blink end to end from a new wallet), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`; `lib/read-rpc.ts` picks where the read-only checks read.
 - `deploy/`: Docker Compose for the hosted services and the signer hosts.
 - `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
 - `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
@@ -42,6 +42,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Toolchain: Agave CLI 4.1.2 and platform tools v1.57 (`NO_DNA=1 cargo-build-sbf --tools-version v1.57`), Anchor 1.2.2, Bun, Node 22, pnpm; Lean through elan for `proofs/`.
 - Database tests (backend, Autopilot, indexer) need `TEST_DATABASE_URL`, a Postgres database they may truncate; without it `pnpm test` skips them with a notice.
 - `FUZZ_RUNS` and `FUZZ_STEPS` size the fuzzer (`cd programs/tests && FUZZ_RUNS=200 FUZZ_STEPS=80 cargo test --release --test fuzz`).
+- Program releases go through the Squads multisig: `programs/scripts/deploy.sh devnet` writes the buffer and `bun scripts/squads.ts upgrade` takes it through two member approvals (member keys `squads-member-1..3.json` in `TREDIO_KEYS`); `bun scripts/squads.ts status` shows who may upgrade each program.
 - Reproducible builds: `solana-verify build --library-name <name> --cargo-build-sbf-args=--tools-version=v1.57 "$PWD/programs"` in Docker (pass an absolute path); `programs/scripts/deploy.sh devnet` builds, deploys, compares hashes and publishes the IDL, and `REUSE_BUILD=tredio=<sha>,tredio_faucet=<sha>` skips the hour-long builds.
 - After changing a program's interface, rebuild its IDL into `programs/idl`, then regenerate the SDK's client from it (`cd packages/sdk && pnpm generate`).
 - Live browser specs: `frontend/e2e/*.live.spec.ts` and `admin/e2e` run against a local stack on devnet and send devnet transactions.
@@ -74,6 +75,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - Program errors come back as Anchor error names; the app and the SDK map them to messages, so decode the error rather than matching log text.
 - A `place` that may rest names the weakest maker seat's owner (its trading account and position, as remaining accounts; SDK `seatTakingAccounts`) whenever every seat is taken, or it cannot rest; the program takes that seat only for a rest that locks more and credits its owner everything the seat held.
 - Every service exposes `/health` (detailed) and `/live` (process up).
+- Solana Actions (Blinks) live in `backend/src/api/blinks.ts` with their own CORS (any origin), mounted before the API's CORS; the visitor's wallet signs and pays, never the sponsor; the transaction is built in `packages/sdk/src/blink.ts`, and the app's viewer is `/blink/<trend>`.
 - Moderation hides calls and posts (`hidden_at`) and never deletes them; every public read filters `hidden_at IS NULL`.
 - Keys live outside the repository (`TREDIO_KEYS`, default `~/.config/tredio-solana/<cluster>`) and are never printed; secrets live only in gitignored `.env` files, and every app ships a `.env.example`.
 - Pass `--keypair` and `--url` to every Solana CLI command rather than changing the CLI's global config.

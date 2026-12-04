@@ -177,6 +177,42 @@
       "check": "A sign-up solves a proof of work bound to the new account (about a million SHA-256 hashes, in Web Workers while the passkey prompt is up) before the API signs its ticket, and each account a network opens in an hour after its first three doubles it; `GET /v1/accounts/<account>/standing` shows the sponsor's allowance growing with days traded and volume; the trader and caller boards rank only accounts with a record."
     },
     {
+      "claim": "No single key can change the programs",
+      "files": [
+        "scripts/squads.ts",
+        "programs/scripts/deploy.sh",
+        "scripts/verify.ts"
+      ],
+      "tests": [],
+      "commands": [
+        "pnpm verify",
+        "bun scripts/squads.ts status"
+      ],
+      "transactions": [
+        "4gsSP4ymEyfkFBmHJHyyqUhbkzsvBeCSvmokVeqZEdPxDfhv9T4GsYBWoyJn1JaDd3nPkhsxKMPFZ2Y69DAenz5V",
+        "4icJKU3TYVMHKnEE48PmB3r96cEEj4yVVGJ8gVhvvmi3zT9WnEnhNW1fv9pWVMnHuMgauHHNPfMXDGL8bd8TVVjt"
+      ],
+      "check": "`pnpm verify` reads the multisig's vault, its 2-of-3 threshold and its members from chain data, and `bun scripts/squads.ts status` shows both programs under the vault; `tredio` was handed to the vault (4gsSP4ym) and then upgraded to its own reproducible build through a proposal two members approved (4icJKU3T), after the deployer alone and a single approval were both refused."
+    },
+    {
+      "claim": "Every live trend is a Blink",
+      "files": [
+        "backend/src/api/blinks.ts",
+        "packages/sdk/src/blink.ts",
+        "frontend/app/actions.json/route.ts",
+        "frontend/src/features/blink/BlinkView.tsx",
+        "backend/test/blinks.test.ts"
+      ],
+      "tests": [],
+      "commands": [
+        "bun scripts/blink-e2e.ts"
+      ],
+      "transactions": [
+        "5r2M1x7pmMPU1tpmUGKzt92GRcGZnpyxC2Y6PkhWHD8cZMZuVZ2yuELU3fh99zuy5JvwNTS45Nxi5D2158GKmfW5"
+      ],
+      "check": "A new wallet's one transaction, signed and paid by the wallet, that opened its Tredio account, drew test USDC, deposited and bought Up (5r2M1x7p); `bun scripts/blink-e2e.ts` repeats it from a new wallet, blinks.test.ts checks the action's shape and transaction, and `frontend/e2e/blink.live.spec.ts` trades through the app's Blink viewer."
+    },
+    {
       "claim": "Solflare is supported",
       "files": [
         "frontend/src/lib/account/wallets.ts"

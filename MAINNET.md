@@ -16,7 +16,7 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 | --- | --- | --- |
 | Settlement asset | Tredio's test USDC from the `tredio_faucet` program. | Circle's USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`); the faucet program is not deployed. |
 | Oracle signers | Six keys, all run by the team, each on its own machine in a different region; one in a Confidential Space enclave with an attestation anyone can check; 4 of 6 must sign. | The same, with signers run by independent operators as well as the team. |
-| Upgrade authority | One key, the deployer. | A multisig, so no single key can replace the program; the admin key that sets fees and pauses moves to the same multisig. |
+| Upgrade authority | A Squads v4 multisig, 2 of 3, whose three member keys the team holds (`scripts/squads.ts`); the admin is one key. | The same multisig structure with independent members and a time lock; the admin key that sets fees, the signer set and pauses moves to the same multisig. |
 | Sponsor | 3 SOL a day, 0.5 SOL an hour, 0.05 SOL a day per signer. | Budgets sized from devnet's measured cost per sign-up and per trade, with alerts on the fee payer's balance; the per-instruction allowlist stays as it is. |
 | Series | 24-hour and 7-day series, plus 15-minute test series (`seriesTestWindow` 900). | 24-hour and 7-day series only (`seriesTestWindow` 0). |
 | House market maker | Funded from the faucet. | Funded with real USDC by hand, with its own loss limits. |
@@ -36,8 +36,8 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 
 1. **Freeze a release commit** on the main branch, with `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm test:programs`, `pnpm security` and `pnpm verify` (against devnet) all green.
 2. **Build reproducibly**: `solana-verify build` for `tredio` at that commit, and record the executable hash.
-3. **Create the multisig** that will hold the upgrade authority and the admin role.
-4. **Deploy** `tredio` with the deployer key, compare `solana-verify get-program-hash` with the build, then transfer the upgrade authority to the multisig.
+3. **Create the multisig** that will hold the upgrade authority and the admin role, with independent members and a time lock; the devnet multisig `scripts/squads.ts` made is the rehearsal.
+4. **Deploy** `tredio` with the deployer key, compare `solana-verify get-program-hash` with the build, then transfer the upgrade authority to the multisig (on devnet `bun scripts/squads.ts hand-over` names the deployer as the IDL's extra authority first, then hands the upgrade authority to the vault).
    [programs/scripts/deploy.sh](programs/scripts/deploy.sh) refuses mainnet on purpose: these steps are run by hand and checked at each one.
 5. **Publish the IDL** through the program metadata program, as on devnet.
 6. **Initialise** the config (Circle's USDC, the treasury, the sponsor and ticket-signer keys) and the registry with the six signer keys (five hosts and the enclave) and a threshold of 4.

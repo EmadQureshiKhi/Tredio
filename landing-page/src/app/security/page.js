@@ -95,6 +95,11 @@ const sections = [
           <code>pnpm verify</code> in the repository checks both on devnet.
         </li>
         <li>Only the program&apos;s upgrade authority can initialise its configuration.</li>
+        <li>
+          No single key can change the code: both programs&apos; upgrade authority is a Squads multisig that needs two of
+          its three members to approve a release, and <code>pnpm verify</code> reads its members and threshold from the
+          chain. On devnet the team holds all three member keys; independent members come with mainnet.
+        </li>
       </ul>
     ),
   },

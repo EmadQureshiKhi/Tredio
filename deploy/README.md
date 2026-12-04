@@ -87,6 +87,7 @@ pnpm verify:enclave
 ```
 
 A restart gives the enclave a new key: run `bun scripts/set-signers.ts --enclave` again, which adds the new key only after its attestation verifies.
+The enclave keeps no disk, so its Caddy asks Let's Encrypt for a certificate on every boot, and Let's Encrypt issues at most five for one hostname in a week: a sixth restart in a week waits (Caddy retries every five minutes) until the oldest of the five is a week old, and the enclave is unreachable meanwhile (Cloudflare answers 525). Plan image changes with that in mind.
 Until then the other five signers still reach the threshold of 4.
 
 ## The sites

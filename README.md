@@ -57,6 +57,10 @@ Leaders can sell early access to their trade signals, followers can copy a trade
 A trend that matches a market on [Phoenix](https://phoenix.trade), the perpetuals exchange on Solana, shows that market's price, funding and open interest beside its attention index, both on one percent axis, so you can see whether attention moved ahead of the price, with it or against it.
 Tredio only reads Phoenix's public market data; an attention perp here is a position on attention alone, which can sit beside a position on the price itself.
 
+Every live trend is also a **Blink**, a Solana Action: `app.tredio.bid/blink/<trend>` (or Copy Blink link in a trend's Share menu) shows its index and question with Up, Down and 2x perp buttons.
+One transaction your own wallet signs and pays for opens your Tredio account if you have none, draws test USDC from the faucet, deposits and trades, so a trend can be traded from wherever its link is shared.
+Any Blink client can open the same action (`solana-action:https://api.tredio.bid/v1/actions/trend/<trend>`), and the app's `actions.json` maps every trend page to it.
+
 <p align="center">
   <img src="assets/readme/site.png" alt="The Tredio website: the headline Trade the World's Attention beside a still of the markets: a 3x attention perp, a Solana Up/Down series, an oracle report signed by 4 of 6 signers, and the order book" width="960">
 </p>
@@ -93,6 +97,10 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 - **Someone else can pay.**
   A Solana transaction names its fee payer separately from its signers, so the sponsor pays fees and rent while the person's session key authorises the trade.
   An address lookup table keeps the passkey sign-up, with its compute budget, at 1,143 of 1,232 bytes.
+- **Trading where people talk.**
+  Solana Actions turn a trend link into a Blink: the API builds and simulates one transaction that the visitor's wallet signs and pays for, which opens an account, funds it and trades.
+- **No single key can change the code.**
+  Both programs' upgrade authority is a Squads v4 multisig vault that needs 2 of 3 members, so a release is a proposal two members approve; on devnet the deployer alone and a single approval were both refused, and `pnpm verify` reads the vault, the threshold and the members from chain data.
 - **Tokens people can take with them.**
   Outcome tokens and trend coins can leave a trading account as SPL tokens in the owner's wallet, and come back.
 - **Builds and interfaces anyone can check.**
@@ -107,7 +115,8 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 | Oracle signers | Together, at the threshold, record reports and listings. | Record anything with fewer signatures than the threshold, or move an index further than the clamp allows. |
 | The keeper, or anyone | Crank settled work: settle, fill perp requests at the next report, liquidate, cancel expired orders, close empty accounts. | Choose a price: fills use the report the program already holds. |
 | The sponsor | Pay fees and rent for allowlisted Tredio instructions. | Sign for an account, or pay for admin, oracle or keeper instructions. |
-| The admin (the upgrade authority on devnet) | Initialise the program, set fees, labels and the signer set, pause areas, withdraw protocol fees to the treasury. | Move USDC out of a trading account through any instruction. As upgrade authority it could deploy different code, so [MAINNET.md](MAINNET.md) puts that authority behind a multisig. |
+| The upgrade authority: a Squads multisig, 2 of 3 | Deploy a new build, once two members approve its proposal. | Upgrade with one key: on devnet the deployer alone and a single approval were both refused. |
+| The admin (one key on devnet) | Set fees, labels and the signer set, pause areas, withdraw protocol fees to the treasury. | Move USDC out of a trading account through any instruction, or change the program's code; the role moves to the multisig next ([MAINNET.md](MAINNET.md)). |
 
 ## On devnet
 
@@ -118,8 +127,10 @@ Tredio only reads Phoenix's public market data; an attention perp here is a posi
 | Attention index registry | [`DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc`](https://explorer.solana.com/address/DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc?cluster=devnet) |
 | USDC vault | [`7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e`](https://explorer.solana.com/address/7WYovdfeTKFxBJfXrXVP9xCaKLecYG9XbY4X3hnY6r3e?cluster=devnet) |
 | Test USDC mint | [`3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF`](https://explorer.solana.com/address/3foYreJC49R3oCE1bUjcPjUDKkk1K9FFNzfB5x4N6egF?cluster=devnet) |
+| Upgrade authority: Squads multisig, 2 of 3 | [`2ssMbchbwsjvPaa12y4b6ZMBYe8MRb1Be33YWqf7q83H`](https://explorer.solana.com/address/2ssMbchbwsjvPaa12y4b6ZMBYe8MRb1Be33YWqf7q83H?cluster=devnet), its vault [`8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi`](https://explorer.solana.com/address/8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi?cluster=devnet) |
 
 Every address, the signer set and the build hashes are in [deployments/devnet.json](deployments/devnet.json).
+On devnet the team holds all three of the multisig's member keys: the structure is the one mainnet uses, and the members' independence comes with mainnet.
 The oracle's six signer keys are all run by the Tredio team; the enclave's key exists only inside the enclave.
 The house market maker, the team's demo traders and every test account carry on-chain labels, so the app tags them as house or demo wherever they appear; `bun scripts/label-demo.ts list` shows every trading account and its label.
 Devnet activity so far comes mostly from these labelled demo accounts, which trade every market end to end so the protocol can be seen working at any hour; outside testers and the public launch campaign follow as mainnet approaches.
@@ -133,7 +144,10 @@ pnpm claims          # every claim in JUDGES.md checked: its files, tests and de
 pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
 pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
 pnpm verify:enclave  # Google's attestation of the enclave signer, from a fresh nonce: hardware, image digest, its key in the signer set
+bun scripts/squads.ts status   # the multisig, its members and threshold, and who may upgrade each program
 ```
+
+`bun scripts/blink-e2e.ts` runs a Blink end to end on devnet from a new wallet (it needs a devnet keypair with a little SOL as `FUNDER_KEYPAIR`).
 
 The audit replays every change of the signer set from the admin's transactions, so each report is judged by the set in force when it landed.
 The enclave's image is public: `docker pull us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@<digest>` fetches the exact image its attestation names (the digest is in `deployments/devnet.json`).
@@ -146,6 +160,7 @@ To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](
 ## Security
 
 The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 15 theorems rest only on Lean's standard axioms.
+Both programs' upgrade authority is a 2-of-3 Squads multisig.
 An independent audit of the `tredio` program comes before mainnet ([ROADMAP.md](ROADMAP.md)).
 [SECURITY.md](SECURITY.md) lists what each check covers, what it and an external review found, how each finding was fixed, and how to report an issue.
 
@@ -179,6 +194,7 @@ pnpm security           # the programs' static checks
 - [packages/mcp](packages/mcp/README.md): an MCP server that reads trends, markets and accounts straight from the program, verifies the oracle's signatures itself, buys full index history over x402, and trades from a session key only within a spending policy the user writes.
 - [skills/tredio/SKILL.md](skills/tredio/SKILL.md): a skill that teaches an agent to read, verify and trade Tredio safely.
 - x402: the API's paid routes settle a USDC transfer on Solana through Tredio's sponsor, so an agent needs USDC and no SOL.
+- Solana Actions: `GET /v1/actions/trend/<trend>` describes a trend's trades and `POST` returns the transaction for any wallet to sign, so an agent or a wallet can trade Tredio from a URL ([backend/src/api/blinks.ts](backend/src/api/blinks.ts)).
 - [llms.txt](llms.txt) maps this repository; [tredio.bid/llms.txt](https://tredio.bid/llms.txt) describes the hosted product.
 
 ## Built with

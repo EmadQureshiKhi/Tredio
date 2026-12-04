@@ -13,7 +13,8 @@ Tredio holds people's USDC in one program-owned vault, so the program is written
 | The sponsor (fee payer) | Pay fees and rent. | It signs only as fee payer; the program authorises every account change by the owner's or a session's signature, never by the payer, and an owner's signed request names every account it sends value to, so whoever relays it cannot redirect it. Its allowlist only limits what it pays for. |
 | Session keys | Trade within their grant. | The program checks each action against the session's action bits, its end time and its daily USDC cap (which counts what a session spends and what its sales could give away), and anchors session orders to within 0.10 USDC of the index's implied value; a session cannot grant or extend sessions, or withdraw. |
 | The keeper and anyone else | Crank settled work. | Every crank uses state the program already holds (the report on chain, an expired timestamp); none takes a price or an amount from the caller. |
-| The admin key | Configure the program. | It cannot move USDC out of a trading account through any instruction. It sets the perps pool's ceiling on each side's open interest only within 1,000 to 100,000,000 USDC, and a change applies only to opens filled afterwards. It is also the upgrade authority on devnet, which could replace the code; [MAINNET.md](MAINNET.md) moves that authority behind a multisig. |
+| The admin key | Configure the program. | It cannot move USDC out of a trading account through any instruction. It sets the perps pool's ceiling on each side's open interest only within 1,000 to 100,000,000 USDC, and a change applies only to opens filled afterwards. It is not the upgrade authority: a multisig is (next row). |
+| The upgrade authority | Ship new program code. | A Squads v4 multisig: a release is a proposal two of its three members approve before it runs ([below](#who-can-change-the-code)); on devnet the team holds all three member keys. |
 | The app and the backend | Show the truth. | Nothing they say moves money: balances, positions and the index are read from chain, and `pnpm verify` and `pnpm audit:index` check the program's state directly. |
 
 ## What the programs enforce
@@ -55,6 +56,18 @@ solana-verify get-program-hash HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN --ur
 | `tredio_faucet` | `4713b25aa7fa1ee11ebfff0b1440df93d27a2f94ea67905a5798147d27d682cb` |
 
 Each program embeds a `security.txt` naming security@tredio.bid, [tredio.bid/security](https://tredio.bid/security) and [tredio.bid/source](https://tredio.bid/source).
+
+## Who can change the code
+
+Both programs' upgrade authority is the vault of a Squads v4 multisig ([`2ssMbchbwsjvPaa12y4b6ZMBYe8MRb1Be33YWqf7q83H`](https://explorer.solana.com/address/2ssMbchbwsjvPaa12y4b6ZMBYe8MRb1Be33YWqf7q83H?cluster=devnet), vault [`8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi`](https://explorer.solana.com/address/8sxeMtUtjbrYbxo9uz8ejrnwoU1RsVDJFwEUrpUtrJsi?cluster=devnet)) with three members and a threshold of two.
+It has no config authority, so adding a member or changing the threshold is itself a proposal the members approve.
+A release ([programs/scripts/deploy.sh](programs/scripts/deploy.sh), [scripts/squads.ts](scripts/squads.ts)) goes like this: the deployer writes the reproducible build to a buffer; the script checks the buffer's hash and that the deployer alone cannot upgrade, then hands the buffer to the vault; one member proposes and approves; the script shows that one approval cannot execute; a second member approves, the proposal executes, and the deployed hash is read back.
+On devnet on 2026-12-04 both programs went through it with their own reproducible builds, and each time the deployer alone was refused (`IncorrectAuthority`) and a single approval was refused (`InvalidProposalStatus`): `tredio` was handed to the vault in [`4gsSP4ym`](https://explorer.solana.com/tx/4gsSP4ymEyfkFBmHJHyyqUhbkzsvBeCSvmokVeqZEdPxDfhv9T4GsYBWoyJn1JaDd3nPkhsxKMPFZ2Y69DAenz5V?cluster=devnet) and upgraded through a proposal in [`4icJKU3T`](https://explorer.solana.com/tx/4icJKU3TYVMHKnEE48PmB3r96cEEj4yVVGJ8gVhvvmi3zT9WnEnhNW1fv9pWVMnHuMgauHHNPfMXDGL8bd8TVVjt?cluster=devnet).
+`pnpm verify` derives the vault from the multisig and reads its threshold, its members and its config authority from chain data.
+Growing a program's account needs no authority (Solana's `ExtendProgram`; devnet refuses the checked form, which would), so the deployer pays for that before a proposal; the faucet's release exercised it.
+The on-chain IDLs name the deployer as an extra authority (the program metadata program's `set-authority`), so publishing an IDL needs no proposal; an IDL never changes what a program does.
+On devnet the team holds all three member keys: the structure is the one mainnet uses, and the members' independence comes with mainnet.
+The admin role (the signer set, parameters, labels, pauses, fee withdrawals) is still one key on devnet: it rotates the enclave's key in after every enclave image, and it moves to the multisig next ([MAINNET.md](MAINNET.md)).
 
 ## Tests
 
@@ -177,6 +190,10 @@ Triage:
   Every signer holds LunarCrush keys and counts its readings too (on 2026-12-04 a host counted a collector's LunarCrush reading again and got the same 136 creators): the five hosts in their settings, and the enclave from Secret Manager, which releases the keys only to the enclave image's digest through a workload identity provider that trusts production Confidential Space attestations, so nothing secret sits in its published environment.
   So a coordinator or collector cannot report a value the signers can check; within that half it could still shade readings no signer could count at that moment, which the threshold and the hourly audit bound.
   All six signers refuse readings that name nothing: the enclave runs the image built from `d7c0717` (`sha256:9f14de8c...`), which carries the rule.
+- **Blinks** ([backend/src/api/blinks.ts](backend/src/api/blinks.ts)) hand out unsigned transactions for the visitor's own wallet to sign and pay for.
+  The sponsor signs nothing there: it pays only for transactions it has seen signed, so a URL can never spend an account's allowance.
+  Each transaction only opens the wallet's own account, draws faucet USDC to the wallet, deposits it into the wallet's own account and trades there with a price cap, and it is simulated before it is handed out; the routes are rate-limited per address and answer any origin with the Actions headers.
+  The app's Blink viewer renders only Tredio's own actions, so it cannot dress up anyone else's transaction.
 - **API sign-in** is a message signature by the account's wallet or an active session key, read on chain; admin sign-in needs an allowlisted wallet; every signed sign-in, admin request, profile, call and post is accepted once (a ledger in Postgres, by the signature's bytes).
   A token carries only the scopes its key's action bits cover (V7 above): the wallet and the app's own session (every bit) hold every scope, a narrower session reads and backtests, and the key is read on chain again at most 30 seconds after each answer.
   Passkey owners have no API sign-in of their own; they act through their device's session, and following, enabling a rule and linking an identity also need the owner's approval.
@@ -192,7 +209,7 @@ Triage:
 - **How far the index can be moved or foreseen.** Bluesky and GDELT, the sources anyone can feed or that come and go, now weigh 0.2 and 0.15, LunarCrush (distinct creators, after its spam filtering) 0.6, and every update moves at most 20% of the last value (it was 50%); a hundred posts from one Bluesky account move a quiet trend about 2 points instead of 6.6, and a source coming back steps the index over a few reports instead of one (GDELT's return on 2026-12-04 took Star Wars: Starfighter from 74.7 to 51.1 in one report under the old weights).
   A method change is phased in over a day, so it never steps an index either.
   Tredio's API publishes a trend's readings only once a report that could use them is on chain (`backend/test/published-readings.test.ts`), and LunarCrush, about half of most indexes, needs a key, so the next index cannot be read off Tredio or the raw sources ahead of its report; a perp fills at the report after its request, and someone with their own LunarCrush access could still estimate the next report; while the clamp is catching up a move, perp opens in that move's direction wait (its next reports' direction is known), and each side's open interest is capped by the pool scaled by the trend's attention (twice the pool's cash at 100 points, falling with the index to 0.4 times at 20 points and below), so what anyone who foresees a report can hold shrinks with the trend's attention.
-- **Keys.** The upgrade authority and the admin role are one key on devnet and move behind a multisig for mainnet ([MAINNET.md](MAINNET.md)).
+- **Keys.** The upgrade authority is a 2-of-3 Squads multisig on devnet, whose member keys the team holds today; the admin role is one key and moves to the multisig next, and mainnet's members are independent ([MAINNET.md](MAINNET.md)).
 - **The model's reach.** The Lean model covers the money rules of series, the book, perps settlement and the clamp; coins and sessions are covered by the integration tests and the fuzzer.
 - **The fuzzer's inputs.** It drives the public instructions with well-formed accounts; substituted and malformed accounts are covered by `attacks.rs` and the integration tests.
 
