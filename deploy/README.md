@@ -67,6 +67,10 @@ gcloud secrets add-iam-policy-binding tredio-lunarcrush-keys --role=roles/secret
 No signer holds a secret that opens another: reading one host's settings gives nobody a way to ask the others.
 The registry trusts the keys in `deployments/devnet.json` (`oracle.signers`: the five hosts in `oracle.hosts` and the enclave's) with a threshold of 4; replacing a signer is `set_signers` by the admin.
 
+Each host keeps its counts and the run ids it signed on the `signer-state` volume (`STATE_DIR=/var/lib/tredio-signer`), so a restart or a rebuild does not count every live reading again; `docker compose down -v` removes it.
+The coordinator asks four signers first (the enclave and signers 1 to 3 by default, `SIGNER_PRIMARY_URLS` in `oracle.env` to change them) and the others only in place of one that refuses, fails or is slow (`SIGNER_HEDGE_MS`, 8 s).
+Each signer's `/health` counts, per source, the requests it sent, the values it found, its failures by reason and its cache hits, and each LunarCrush key by a fingerprint (the first 8 hex characters of its SHA-256).
+
 ## The enclave signer
 
 The sixth signer runs in Google Cloud Confidential Space ([enclave/](enclave)): a hardened image on an AMD SEV Confidential VM that runs one container and lets no one log in.
@@ -87,8 +91,19 @@ pnpm verify:enclave
 ```
 
 A restart gives the enclave a new key: run `bun scripts/set-signers.ts --enclave` again, which adds the new key only after its attestation verifies.
-The enclave keeps no disk, so its Caddy asks Let's Encrypt for a certificate on every boot, and Let's Encrypt issues at most five for one hostname in a week: a sixth restart in a week waits (Caddy retries every five minutes) until the oldest of the five is a week old, and the enclave is unreachable meanwhile (Cloudflare answers 525). Plan image changes with that in mind.
-Until then the other five signers still reach the threshold of 4.
+The enclave reads its LunarCrush keys at start and again every hour, so a key added to `tredio-lunarcrush-keys` is used without a reboot.
+
+The enclave keeps no disk, so a Caddy that asks Let's Encrypt asks again at every boot, and Let's Encrypt issues at most five certificates for one hostname in a week.
+Instead the image names a second secret, `tredio-enclave-tls` (`TLS_SECRET`): one PEM text with the certificate chain (server certificate first) and its private key, here a Cloudflare Origin CA certificate for `signer-6.tredio.bid` (Cloudflare's SSL mode for the zone must be Full or Full (strict)).
+At start `apps/oracle/src/enclave-tls.ts` reads it through the image's attestation like the LunarCrush keys, checks that the key belongs to the certificate, that it covers `SIGNER_DOMAIN` and has not expired, writes both to `/dev/shm/tredio-tls` (memory, mode 600) and only then starts Caddy with `Caddyfile.origin`.
+While the secret cannot be read it retries (30 s, doubling up to 10 minutes) and logs why; it never falls back to Let's Encrypt, and the enclave is unreachable meanwhile (Cloudflare answers 525), while the five hosts still reach the threshold of 4.
+
+```bash
+cat origin-cert.pem origin-key.pem | gcloud secrets versions add tredio-enclave-tls --data-file=-
+```
+
+Every new image needs its digest granted on both secrets (`tredio-lunarcrush-keys` and `tredio-enclave-tls`, as above) before it boots, and the old digest revoked from both.
+An image built without `TLS_SECRET` falls back to Let's Encrypt (`Caddyfile`).
 
 ## The sites
 

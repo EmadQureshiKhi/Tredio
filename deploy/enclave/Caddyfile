@@ -1,5 +1,7 @@
-# TLS for the enclave signer (behind Cloudflare's proxy, like the other signers). The certificate is
-# obtained at start and lives only in the enclave's memory-backed disk.
+# TLS for the enclave signer (behind Cloudflare's proxy, like the other signers) when the image sets no
+# TLS_SECRET: the certificate is obtained from Let's Encrypt at start and lives only in the enclave's
+# memory-backed disk, so every boot asks again (five a week per hostname). With TLS_SECRET (the
+# default image), start.sh uses Caddyfile.origin instead.
 {$SIGNER_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:4610

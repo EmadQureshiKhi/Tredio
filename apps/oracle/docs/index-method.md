@@ -105,7 +105,9 @@ Tredio uses several accounts' keys, with LunarCrush's permission for the hackath
 Each answer says how many calls its key has left (`x-rate-limit-day-remaining`); the collector keeps a reserve over all keys (`LUNARCRUSH_RESERVE`, 150) and takes at most eight readings a tick, and the signers stop counting at 60 calls left, so every reading the collector takes, the signers can still count again.
 A key whose plan does not cover an endpoint (LunarCrush answers 402 to it but not to another key) sits out a day; a topic every key is refused sits out, and the trend keeps its other sources.
 The collector renews a live trend's reading every six hours and a candidate's every twelve, and serves live trends that wait for a second source first.
-A reading costs one call at the collector and one at each signer that counts it again (the five hosts and the enclave), so nine live trends cost about 250 to 300 calls a day.
+A reading costs one call at the collector and one at each signer that counts it again: the coordinator asks four signers first (the enclave and three hosts) and the other two only in place of one that refuses, fails or is slow, so a reading normally costs five calls (seven before 2026-12-04, when every signer was asked and a host's counts did not outlive a restart).
+A host keeps its counts on disk across restarts, a window is fetched once per signer (apart from one deliberate recount on disagreement, below), and a window that keeps failing costs a signer at most three calls.
+Each LunarCrush count is logged by every signer with the time, the key's fingerprint, the value and the hour-by-hour counts, so a signer that counts a window differently from the collector can be told apart afterwards.
 On the free plan the calls are a one-time allowance of about a thousand per account, not a daily one (the remaining count fell with every call and did not return): three usable keys held about 2,750 calls on 2026-12-04, about nine days at that pace, after which LunarCrush's readings fade out of every index over four hours (each update clamped to 20%).
 Renewing live trends every twelve hours instead (`LUNARCRUSH_REFRESH_SEC`; the 16-hour window allows it) roughly halves the cost; LunarCrush's Light plan (2,000 calls a day) keeps it going for good.
 
@@ -127,8 +129,37 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.
+6. **One recount on disagreement:** when its own count of a window would refuse the item and that count is more than 10 minutes old, the signer counts the window once more (at most once per window in 30 minutes) and decides on the new count.
+   On 2026-12-04 two signers had counted one window at 833 where the collector had 1,800 and every key later gave 2,086, and they kept refusing that trend for six hours, until the collector's next reading, because a value was kept for good once counted.
+   Why they got 833 is not known (LunarCrush's later revisions of closed hours are far smaller); every LunarCrush count is now logged with its hours so the next case can be traced, and the recount bounds how long one such count can refuse.
+   A recount not back by the deadline leaves the refusal on the old count; it is never treated as an unchecked source.
 
 A signer names every item it refuses (`update 3: ...; update 7: ...`), and the coordinator drops those and asks again for the rest.
+A signer also says which refused items it refused only because its own counts were still under way.
+
+### What a count costs a signer
+
+Each value is kept for as long as its reading can count (its window's end plus the source's `maxAgeSec`), in memory and, on a host, on disk (`STATE_DIR`, saved every 30 s and at shutdown), so a restart does not count every live reading again; the enclave has no disk and keeps memory only.
+A failed count is asked again on a backoff that doubles per failure: two minutes up to an hour for the free sources (ten minutes for a GDELT answer with nothing in it), fifteen minutes up to six hours for a LunarCrush outage, and six hours for a LunarCrush answer with no reading for the window.
+A failure that cost no request (a lane resting after a 429, LunarCrush paused to leave the collector its calls) waits exactly until the rest or the pause ends, an answer that cannot change for its window (a topic answered under another name, a topic every key's plan refuses, a reading with no terms) is not asked again for that window, and a LunarCrush window costs a signer at most three requests.
+Every signer's `/health` counts, per source, the requests it sent, the values it found, its failures by reason, the answers it gave without a request, its cache hits and its recounts, and each LunarCrush key by the first 8 hex characters of its SHA-256 (never the key).
+
+## Which signers sign
+
+The coordinator sends each proposal to a primary set first: as many signers as the registry's threshold, the enclave and then the hosts in `SIGNER_URLS` order (or `SIGNER_PRIMARY_URLS`), the same set every time, so each reading is counted by the same signers.
+The others are asked one at a time, each the moment a primary refuses, fails or has not answered within `SIGNER_HEDGE_MS` (8 s), and the report goes out as soon as a threshold of distinct keys signed.
+A primary that refused an item only while its own counts were under way is not stood in for: the item is dropped and offered again at the next run, by when that signer has counted it.
+A signer whose key is not in the registry's set (read from each signer's `/health`) is asked last.
+Every signer counts and checks everything it signs itself; none relies on another's count.
+The signatures that go on chain are the first threshold to arrive, normally the primaries', so signers 4 and 5 appear in the public audit only when they stood in for one.
+
+## Run ids
+
+A report's run id must be above the registry's last one (the program refuses any other), and a signer refuses one more than 64 ahead of the chain's or its own clock.
+The coordinator starts each run at the larger of the chain's last run id plus one and the observation time, and gives every set of bytes it asks for its own run id: a retry without the items a signer refused, and the batch after one that did not land, each take the next id.
+Each signer records every run id it signs with the SHA-256 of the exact bytes (a host on disk, written before the signature leaves; the enclave in memory, since its key is new at every boot) and refuses other bytes under a run id it already signed; asking again for the same bytes gets the same signature.
+It does not refuse lower run ids: the registry takes only increasing ids anyway, so refusing them would protect nothing and would stop a signer after a step back in the coordinator's clock.
+A host whose record is lost (a new volume, a damaged file) refuses every run id it could have signed before (up to the larger of the chain's last run id and the time it started, plus 64), about a minute of refusals.
 
 ## What a run reports
 

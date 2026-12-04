@@ -23,14 +23,21 @@
 //   attestation service carrying this signer's address and the caller's nonce.
 // - LUNARCRUSH_SECRET and LUNARCRUSH_WIF_PROVIDER (baked into the image) name the Secret Manager
 //   version holding the LunarCrush keys and the workload identity provider that releases it only to
-//   this image's digest (enclave-secret.ts).
+//   this image's digest (enclave-secret.ts), read again every hour so a key added there is used
+//   without a reboot. WIF_PROVIDER is the provider's general name (LUNARCRUSH_WIF_PROVIDER still works).
+//
+// What a host keeps across restarts (STATE_DIR, a Docker volume; unset in the enclave, which keeps
+// memory only): its counts (counts.json, saved every 30 s and at shutdown) and the run ids it signed
+// with a hash of the exact bytes (signed-runs.json, written before each signature leaves). It never
+// signs different bytes under a run id it already signed (signer-state.ts).
 import { existsSync, readFileSync } from "node:fs";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf } from "@tredio/sdk";
 import { Hono } from "hono";
-import { checkListing, checkReport, type CheckContext, type Proposal } from "./proposal";
-import { enclaveSecret } from "./enclave-secret";
+import { checkListing, checkReport, type CheckContext, MAX_RUN_ID_LEAD, parseReport, type Proposal } from "./proposal";
+import { enclaveSecret, keepReading } from "./enclave-secret";
+import { hashOf, readJson, SignedRuns, writeAtomic } from "./signer-state";
 import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "./verify";
 
 const env = process.env;
@@ -85,46 +92,108 @@ const verifier = new Verifier({
   lunarcrushKey: env.LUNARCRUSH_API_KEY?.trim() || undefined,
   lunarcrushMinRemaining: env.LUNARCRUSH_MIN_REMAINING ? Number(env.LUNARCRUSH_MIN_REMAINING) : undefined,
   reviewsUrl,
+  log,
 });
 
+// What a host keeps across restarts. The enclave sets no STATE_DIR: it has no disk, and its key is
+// new at every boot, so it has signed nothing it must remember.
+const stateDir = env.STATE_DIR?.trim() || null;
+const countsFile = stateDir ? `${stateDir}/counts.json` : null;
+const runsFile = stateDir ? `${stateDir}/signed-runs.json` : null;
+const state = { dir: stateDir, restoredCounts: 0, countsProblem: null as string | null, runsProblem: null as string | null, savedAt: null as number | null, saveError: null as string | null };
+const signedRuns = new SignedRuns(MAX_RUN_ID_LEAD, runsFile ? (json) => writeAtomic(runsFile, json) : null);
+if (countsFile) {
+  const saved = readJson(countsFile);
+  state.restoredCounts = saved.problem ? 0 : verifier.restore(saved.value);
+  state.countsProblem = saved.problem ?? (state.restoredCounts === 0 ? "nothing to restore" : null);
+  log({ file: countsFile, restored: state.restoredCounts, problem: state.countsProblem }, "counts restored");
+}
+if (runsFile) {
+  const saved = readJson(runsFile);
+  if (saved.problem || !signedRuns.restore(saved.value)) state.runsProblem = saved.problem ?? "not a record of signed run ids";
+}
+// A key that outlives restarts without its record (no STATE_DIR, a new volume, a damaged file) may
+// have signed run ids it no longer knows: it refuses ids it could have signed until the chain passes them.
+if (key.source === "file" && (!runsFile || state.runsProblem)) {
+  signedRuns.lost(STARTED_AT);
+  log({ problem: state.runsProblem ?? "no STATE_DIR" }, "no record of signed run ids: refusing the run ids this key may have signed before");
+  // The floor comes from the chain's last run id now, at start (a later read would only raise it, so a
+  // standby first asked hours later would refuse for nothing); retried until the chain answers.
+  const settle = (delayMs: number): void => {
+    readRegistry(rpc, registry, ids, Math.floor(Date.now() / 1000))
+      .then((chain) => {
+        signedRuns.prune(chain.lastRunId);
+        log({ refusesRunIdsUpTo: signedRuns.floor?.toString() ?? null }, "signed run ids: floor set");
+      })
+      .catch(() => setTimeout(() => settle(Math.min(delayMs * 2, 60_000)), delayMs));
+  };
+  if (import.meta.main) settle(2_000);
+}
+let savedChanges = -1;
+function saveCounts(): void {
+  if (!countsFile || verifier.changes === savedChanges) return;
+  try {
+    const changes = verifier.changes;
+    writeAtomic(countsFile, JSON.stringify(verifier.snapshot()));
+    savedChanges = changes;
+    state.savedAt = Math.floor(Date.now() / 1000);
+    state.saveError = null;
+  } catch (e) {
+    state.saveError = (e as Error).message.slice(0, 200);
+    log({ error: state.saveError }, "counts not saved");
+  }
+}
+if (countsFile && import.meta.main) setInterval(saveCounts, 30_000);
+
 // The enclave cannot be given a secret in its (published) environment: it reads its LunarCrush keys
-// from Secret Manager through its own attestation (enclave-secret.ts), retrying until it is granted.
-const secretKeys = { source: verifier.hasLunarcrush ? ("env" as const) : null as "env" | "secret" | null, lastError: null as string | null };
-if (env.LUNARCRUSH_SECRET && env.LUNARCRUSH_WIF_PROVIDER && attestation) {
-  const load = async (delayMs: number): Promise<void> => {
-    try {
-      const value = await enclaveSecret({ provider: env.LUNARCRUSH_WIF_PROVIDER!, secret: env.LUNARCRUSH_SECRET! });
+// from Secret Manager through its own attestation (enclave-secret.ts), retrying until it is granted,
+// and again every hour, so a key added to the secret is used without a reboot.
+const secretKeys = { source: verifier.hasLunarcrush ? ("env" as const) : null as "env" | "secret" | null, lastError: null as string | null, readAt: null as number | null };
+const wifProvider = env.WIF_PROVIDER || env.LUNARCRUSH_WIF_PROVIDER;
+if (env.LUNARCRUSH_SECRET && wifProvider && attestation) {
+  keepReading({
+    read: () => enclaveSecret({ provider: wifProvider, secret: env.LUNARCRUSH_SECRET! }),
+    onValue: (value) => {
+      const before = verifier.lunarcrushKeyStats.length;
       const n = verifier.addLunarcrushKeys(keysFrom(value));
       secretKeys.source = "secret";
       secretKeys.lastError = null;
-      log({ keys: n }, "LunarCrush keys read from Secret Manager through this image's attestation");
-    } catch (e) {
-      secretKeys.lastError = (e as Error).message.slice(0, 200);
-      log({ error: secretKeys.lastError, retryInSec: Math.round(delayMs / 1000) }, "LunarCrush keys not read yet");
-      setTimeout(() => void load(Math.min(delayMs * 2, 1_800_000)), delayMs);
-    }
-  };
-  void load(60_000);
+      secretKeys.readAt = Math.floor(Date.now() / 1000);
+      if (n !== before) log({ keys: n, added: n - before }, "LunarCrush keys read from Secret Manager through this image's attestation");
+    },
+    onError: (e, retryInMs) => {
+      secretKeys.lastError = e.message.slice(0, 200);
+      log({ error: secretKeys.lastError, retryInSec: Math.round(retryInMs / 1000) }, "LunarCrush keys not read");
+    },
+  });
 }
 
 const stats = { signed: 0, refused: 0, lastReason: null as string | null, lastSignedAt: null as number | null, attestations: 0 };
 
-export async function decideOn(p: Proposal, now = Math.floor(Date.now() / 1000)): Promise<string | null> {
+/** Why this signer refuses `p` (null: it may sign), and the items refused only while its own counts finish. */
+export async function decideOn(p: Proposal, now = Math.floor(Date.now() / 1000)): Promise<{ reason: string | null; counting: number[] }> {
   const deadline = Date.now() + verifyWaitMs;
   const chain = await readRegistry(rpc, registry, ids, now);
-  if (!chain.signers.includes(me.address)) return "this signer is not in the registry's signer set";
+  if (!chain.signers.includes(me.address)) return { reason: "this signer is not in the registry's signer set", counting: [] };
   const c: CheckContext = { registry, chain, now, method: METHOD, maxSkewSec, minConfirmNetflowUsd: METHOD.nansen.minConfirmNetflowUsd };
   const reason = p.kind === "report" ? checkReport(p, c) : p.kind === "listing" ? checkListing(p, c) : "unknown proposal";
-  if (reason) return reason;
+  if (reason) return { reason, counting: [] };
+  if (p.kind === "report") {
+    // Before any count: other bytes under a run id this signer already signed are refused outright.
+    signedRuns.prune(chain.lastRunId);
+    const bytes = Buffer.from(p.bytes, "base64");
+    const run = signedRuns.problem(parseReport(bytes).runId, hashOf(bytes));
+    if (run) return { reason: run, counting: [] };
+  }
   // Every reading counted again at once, each source at its own polite pace, within the wait.
-  const { reason: refused } = await verifyProposal(p, chain, verifier, (n) => ids.listing(n), METHOD, deadline);
+  const { reason: refused, counting } = await verifyProposal(p, chain, verifier, (n) => ids.listing(n), METHOD, deadline);
   if (refused && verifyMode === "log") {
     wouldRefuse.count++;
     wouldRefuse.last = refused;
     log({ kind: p.kind, reason: refused, mode: "log" }, "verification would refuse");
-    return null;
+    return { reason: null, counting: [] };
   }
-  return refused;
+  return { reason: refused, counting };
 }
 
 /** What can be told before reading the body: the token, or a coordinator signature header with a fresh timestamp. */
@@ -174,7 +243,26 @@ app.get("/health", (c) =>
     startedAt: STARTED_AT,
     ...stats,
     // What this signer counts again itself, and the rules it signs by.
-    verification: { mode: verifyMode, wouldRefuse, lunarcrush: verifier.hasLunarcrush, lunarcrushKeys: secretKeys.source, lunarcrushKeyError: secretKeys.lastError, lunarcrushRemaining: verifier.lunarcrushRemaining, reviewsUrl, toleranceIndexPoints: INDEX_TOLERANCE_POINTS, maxUnverifiedShare: MAX_UNVERIFIED_SHARE, waitMs: verifyWaitMs, ...verifier.stats },
+    verification: {
+      mode: verifyMode,
+      wouldRefuse,
+      lunarcrush: verifier.hasLunarcrush,
+      lunarcrushKeys: secretKeys.source,
+      lunarcrushKeyError: secretKeys.lastError,
+      lunarcrushKeysReadAt: secretKeys.readAt,
+      lunarcrushRemaining: verifier.lunarcrushRemaining,
+      reviewsUrl,
+      toleranceIndexPoints: INDEX_TOLERANCE_POINTS,
+      maxUnverifiedShare: MAX_UNVERIFIED_SHARE,
+      waitMs: verifyWaitMs,
+      ...verifier.stats,
+      // Per source: requests sent, values found, failures by why, answers without a request, cache hits, recounts.
+      sources: verifier.sources,
+      // Each LunarCrush key by the first 8 hex characters of its SHA-256, never the key.
+      lunarcrushKeyStats: verifier.lunarcrushKeyStats,
+      cacheEntries: verifier.cacheSize,
+    },
+    state: { ...state, signedRuns: signedRuns.size, refusesRunIdsUpTo: signedRuns.floor?.toString() ?? null },
   }),
 );
 app.get("/attestation", async (c) => {
@@ -208,14 +296,17 @@ app.post("/v1/sign", async (c) => {
     p = null;
   }
   if (!p || typeof p.bytes !== "string") return c.json({ reason: "bad proposal" }, 400);
-  const reason = await decideOn(p).catch((e: Error) => `could not check: ${e.message.slice(0, 120)}`);
+  const decided = await decideOn(p).catch((e: Error) => ({ reason: `could not check: ${e.message.slice(0, 120)}`, counting: [] as number[] }));
+  const bytes = Buffer.from(p.bytes, "base64");
+  // The run id is claimed for these exact bytes (on disk first, on a host) with nothing awaited between
+  // the check and the signature, so two requests under one run id cannot both be signed.
+  const reason = decided.reason ?? (p.kind === "report" ? signedRuns.claim(parseReport(bytes).runId, hashOf(bytes), Math.floor(Date.now() / 1000)) : null);
   if (reason) {
     stats.refused++;
     stats.lastReason = reason;
-    log({ kind: p.kind, reason }, "refused");
-    return c.json({ reason }, 422);
+    log({ kind: p.kind, reason, counting: decided.counting }, "refused");
+    return c.json({ reason, counting: decided.counting }, 422);
   }
-  const bytes = Buffer.from(p.bytes, "base64");
   const signature = ed25519.sign(bytes, seed);
   stats.signed++;
   stats.lastSignedAt = Math.floor(Date.now() / 1000);
@@ -224,5 +315,12 @@ app.post("/v1/sign", async (c) => {
 
 if (import.meta.main) {
   const server = Bun.serve({ port, fetch: app.fetch, maxRequestBodySize: MAX_BODY_BYTES });
-  log({ port: server.port, address: me.address, key: key.source, attestation, coordinator: env.COORDINATOR_KEY ?? null }, "signer listening");
+  log({ port: server.port, address: me.address, key: key.source, attestation, coordinator: env.COORDINATOR_KEY ?? null, stateDir }, "signer listening");
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      saveCounts();
+      server.stop();
+      process.exit(0);
+    });
+  }
 }
