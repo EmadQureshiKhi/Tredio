@@ -435,6 +435,29 @@ export class Store {
     return out;
   }
 
+  /**
+   * Each source's newest reading taken no later than its trend's cutoff (unix seconds): what the
+   * public sees, so a reading is published only once a report that could use it is on chain.
+   */
+  async latestAsOf(cutoffs: ReadonlyMap<string, number>): Promise<Map<string, Partial<Record<SourceName, Reading>>>> {
+    const out = new Map<string, Partial<Record<SourceName, Reading>>>();
+    if (cutoffs.size === 0) return out;
+    const ids = [...cutoffs.keys()];
+    const secs = ids.map((i) => Math.floor(cutoffs.get(i)!));
+    const rows = await this.sql<{ identifier: string; source: SourceName; value: number; window_sec: number; observed_at: Date; ref: Record<string, unknown> | null }[]>`
+      SELECT DISTINCT ON (m.identifier, m.source) m.identifier, m.source, m.value, m.window_sec, m.observed_at, m.ref
+        FROM measurements m
+        JOIN (SELECT unnest(${this.sql.array(ids)}::text[]) AS identifier, unnest(${this.sql.array(secs)}::bigint[]) AS cutoff) c ON c.identifier = m.identifier
+       WHERE m.created_at <= to_timestamp(c.cutoff)
+       ORDER BY m.identifier, m.source, m.observed_at DESC`;
+    for (const r of rows) {
+      const entry = out.get(r.identifier) ?? {};
+      entry[r.source] = { value: r.value, windowSec: r.window_sec, observedAt: Math.floor(r.observed_at.getTime() / 1000), ...(r.ref ? { ref: r.ref } : {}) };
+      out.set(r.identifier, entry);
+    }
+    return out;
+  }
+
   /** Each source's newest reading and how many readings it took in the last hour, for health. */
   async readingFreshness(nowSec: number): Promise<Array<{ source: SourceName; newestAt: number | null; lastHour: number }>> {
     return Promise.all(
@@ -452,10 +475,12 @@ export class Store {
     await this.sql`SELECT 1`;
   }
 
-  async history(identifier: string, sinceSec: number): Promise<Array<{ source: SourceName; value: number; observedAt: number }>> {
+  /** A trend's readings since `sinceSec`, taken no later than `takenBySec` when given (see latestAsOf). */
+  async history(identifier: string, sinceSec: number, takenBySec?: number): Promise<Array<{ source: SourceName; value: number; observedAt: number }>> {
+    const until = takenBySec ?? 32_503_680_000;
     const rows = await this.sql<{ source: SourceName; value: number; observed_at: Date }[]>`
       SELECT source, value, observed_at FROM measurements
-       WHERE identifier = ${identifier} AND observed_at >= to_timestamp(${sinceSec})
+       WHERE identifier = ${identifier} AND observed_at >= to_timestamp(${sinceSec}) AND created_at <= to_timestamp(${until})
        ORDER BY observed_at`;
     return rows.map((r) => ({ source: r.source, value: r.value, observedAt: Math.floor(r.observed_at.getTime() / 1000) }));
   }

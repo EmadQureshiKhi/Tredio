@@ -124,7 +124,7 @@ function app(sql: Sql) {
     radar: {},
     ai: { enabled: false, providers: [] },
     gdelt: { available: true },
-    rings: { elfa: null, nansen: null },
+    rings: { nansen: null },
     jobs: {},
     adminSessionSecret: SECRET,
     history: {},

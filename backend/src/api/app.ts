@@ -339,7 +339,9 @@ export function createApp(d: AppDeps): Hono {
     const [trends, meta, rotation] = await Promise.all([d.chain.trends(), d.store.trendMeta(), d.store.activeRotation().catch(() => null)]);
     const shown = trends.filter((t) => all || t.status === "Active" || t.status === "Cooling");
     const retiresAt = await rotationRetiresAt(rotation);
-    const [latest, summaries] = await Promise.all([d.store.latest(shown.map((t) => baseOf(t.identifier))), d.history.summaries(shown.map((t) => t.id), Math.floor(now() / 1000))]);
+    // Readings show once a report that could use them is on chain (each trend's last report), so the
+    // API never hands out the next index before the signers have signed it.
+    const [latest, summaries] = await Promise.all([d.store.latestAsOf(new Map(shown.map((t) => [baseOf(t.identifier), t.updatedAt]))), d.history.summaries(shown.map((t) => t.id), Math.floor(now() / 1000))]);
     return c.json({
       lastRunId: (await d.chain.lastRunId()).toString(),
       trends: shown.map((t) => {
@@ -363,7 +365,8 @@ export function createApp(d: AppDeps): Hono {
     const meta = await d.store.trendMeta();
     const base = baseOf(id);
     const since = Math.floor(now() / 1000) - 7 * 86_400;
-    const [latest, history, index] = await Promise.all([d.store.latest([base]), d.store.history(base, since), d.history.points(trend.id, since)]);
+    // Readings as of the trend's last report (see /v1/trends).
+    const [latest, history, index] = await Promise.all([d.store.latestAsOf(new Map([[base, trend.updatedAt]])), d.store.history(base, since, trend.updatedAt), d.history.points(trend.id, since)]);
     // A retired listing whose topic listed again (base.2 to base.9) points to the newest live one.
     const relisted =
       trend.status === "Retired"
