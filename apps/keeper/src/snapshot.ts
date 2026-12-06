@@ -1,7 +1,7 @@
 // One read of everything the keeper acts on: the registry, series and their heads, perp markets
 // and positions, curves, the markets of expired series, and empty outcome positions.
-import type { Address, Rpc, SolanaRpcApi } from "@solana/kit";
-import { type Identifiers, programAccounts, readRegistry, type RegistryView, tredio } from "@tredio/sdk";
+import type { Address, Decoder, Rpc, SolanaRpcApi } from "@solana/kit";
+import { fetchCurrent, type Identifiers, programAccounts, readRegistry, type RegistryView, tredio } from "@tredio/sdk";
 
 export interface Snapshot {
   now: number;
@@ -27,8 +27,37 @@ const ZERO = new Uint8Array(8);
 export const LIVE_MARKETS_EVERY_SEC = 600;
 let lastLiveRead = 0;
 
+/**
+ * Accounts a scan found, by kind. A provider's program scan sometimes leaves accounts out of an answer
+ * (Helius on devnet, 2026-12-06: about half of its answers missed two of 86 trading accounts, and one of
+ * 40 perp positions), so an account an earlier scan found is read again directly while a scan misses it,
+ * until it is closed: a position due for liquidation or a series due for settlement is never skipped
+ * for a pass because of the scan.
+ */
+export class Remembered {
+  private readonly seen = new Map<string, Set<Address>>();
+
+  async complete<T>(kind: string, rpc: Rpc<SolanaRpcApi>, decoder: Decoder<T>, scanned: Array<{ address: Address; data: T }>): Promise<Array<{ address: Address; data: T }>> {
+    const seen = this.seen.get(kind) ?? new Set<Address>();
+    this.seen.set(kind, seen);
+    for (const a of scanned) seen.add(a.address);
+    const have = new Set(scanned.map((a) => a.address));
+    const missing = [...seen].filter((a) => !have.has(a));
+    if (missing.length === 0) return scanned;
+    const read = await fetchCurrent(rpc, missing, decoder);
+    const extra: Array<{ address: Address; data: T }> = [];
+    missing.forEach((address, i) => {
+      const data = read[i];
+      if (data) extra.push({ address, data });
+      else seen.delete(address); // closed (or of an older layout): forgotten
+    });
+    return [...scanned, ...extra];
+  }
+}
+const remembered = new Remembered();
+
 export async function snapshot(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: Identifiers, now = Math.floor(Date.now() / 1000)): Promise<Snapshot> {
-  const [reg, series, heads, perpMarkets, positions, curves, emptyPositions] = await Promise.all([
+  const [reg, scannedSeries, heads, perpMarkets, scannedPositions, curves, emptyPositions] = await Promise.all([
     readRegistry(rpc, registry, ids, now),
     programAccounts(rpc, tredio.SERIES_DISCRIMINATOR, tredio.getSeriesDecoder()),
     programAccounts(rpc, tredio.SERIES_HEAD_DISCRIMINATOR, tredio.getSeriesHeadDecoder()),
@@ -40,6 +69,10 @@ export async function snapshot(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: I
       { offset: UP_OFFSET, bytes: ZERO },
       { offset: UP_OFFSET + 8, bytes: ZERO },
     ]),
+  ]);
+  const [series, positions] = await Promise.all([
+    remembered.complete("series", rpc, tredio.getSeriesDecoder(), scannedSeries),
+    remembered.complete("perp positions", rpc, tredio.getPerpPositionDecoder(), scannedPositions),
   ]);
   // Open markets are read now and then, not every pass: only to prune orders the index left behind.
   const liveMarkets = new Map<bigint, tredio.Market>();

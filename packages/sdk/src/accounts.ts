@@ -24,6 +24,49 @@ export async function programAccounts<T>(
 }
 
 /**
+ * Every account of a type, for checks that must not miss one. A provider's program scan sometimes
+ * leaves accounts out of an answer (Helius on devnet, 2026-12-06: about half of its answers, by either
+ * getProgramAccounts or getProgramAccountsV2, missed two of 86 trading accounts; Solana's public
+ * endpoint missed none in a dozen), so each rpc in `rpcs` scans `scans` times for addresses only, the
+ * addresses are merged, and all of them are read again with getMultipleAccounts on the first rpc, which
+ * also gives one consistent reading of their balances. Accounts that start with the discriminator but
+ * have another size than the type's (an older layout) come back in `other`, undecoded.
+ */
+export async function everyProgramAccount<T>(
+  rpcs: ReadonlyArray<Rpc<SolanaRpcApi>>,
+  discriminator: ReadonlyUint8Array,
+  decoder: Decoder<T>,
+  o: { program?: Address; scans?: number } = {},
+): Promise<{ accounts: Array<{ address: Address; data: T }>; other: Array<{ address: Address; size: number }> }> {
+  const b58 = getBase58Decoder();
+  const filters = [{ memcmp: { offset: 0n, bytes: b58.decode(discriminator) as never, encoding: "base58" as const } }];
+  const found = new Set<Address>();
+  for (const rpc of rpcs) {
+    for (let i = 0; i < (o.scans ?? 2); i++) {
+      const res = await rpc.getProgramAccounts(o.program ?? TREDIO_PROGRAM_ADDRESS, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters: filters as never }).send();
+      for (const a of res as unknown as Array<{ pubkey: Address }>) found.add(a.pubkey);
+    }
+  }
+  const size = "fixedSize" in decoder ? (decoder.fixedSize as number) : null;
+  const addresses = [...found].sort();
+  const b64 = getBase64Encoder();
+  const accounts: Array<{ address: Address; data: T }> = [];
+  const other: Array<{ address: Address; size: number }> = [];
+  for (let i = 0; i < addresses.length; i += 100) {
+    const batch = addresses.slice(i, i + 100);
+    const { value } = await rpcs[0]!.getMultipleAccounts(batch, { encoding: "base64" }).send();
+    value.forEach((a, k) => {
+      if (!a) return; // closed since the scan
+      const bytes = b64.encode(a.data[0]);
+      if (bytes.length < discriminator.length || discriminator.some((x, j) => bytes[j] !== x)) return;
+      if (size !== null && bytes.length !== size) other.push({ address: batch[k]!, size: bytes.length });
+      else accounts.push({ address: batch[k]!, data: decoder.decode(bytes) });
+    });
+  }
+  return { accounts, other };
+}
+
+/**
  * Accounts at `addresses`, in order: decoded when it exists with the decoder's size, null when it
  * does not exist or keeps an older layout (a fixed-size type whose account is another size).
  */
