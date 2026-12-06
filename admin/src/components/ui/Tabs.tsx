@@ -8,8 +8,9 @@ export interface TabItem<T extends string> {
 }
 
 /**
- * A segmented tab list (WAI-ARIA tabs: arrow keys, Home and End move between tabs). It scrolls
- * sideways when it does not fit.
+ * A segmented tab list (WAI-ARIA tabs: arrow keys, Home and End move between tabs). On a phone, six
+ * or more tabs sit in two even rows of three (one row would hide the last ones off to the side once a
+ * badge grows); from the `sm` width up they are one row.
  */
 export function Tabs<T extends string>({ items, value, onChange, label, panelId }: { items: TabItem<T>[]; value: T; onChange: (value: T) => void; label: string; panelId: string }) {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -24,9 +25,10 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId 
     refs.current[target]?.focus();
   };
 
+  const rows = items.length >= 6 ? "grid w-full grid-cols-3 sm:flex sm:w-max" : "flex w-max min-w-full";
   return (
     <div className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className="flex w-max min-w-full gap-0.5 rounded-xl border border-line bg-surface p-1 sm:min-w-0 sm:gap-1">
+      <div role="tablist" aria-label={label} onKeyDown={onKeyDown} className={`${rows} gap-0.5 rounded-xl border border-line bg-surface p-1 sm:min-w-0 sm:gap-1`}>
         {items.map((tab, i) => {
           const selected = tab.value === value;
           return (
