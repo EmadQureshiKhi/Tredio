@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder, type V0CompiledTransactionMessage } from "@solana/kit";
 import { pdas, TREDIO_FAUCET_PROGRAM_ADDRESS, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
-import { ACTION_VERSION, type BlinkChain, blinkAmount, blinkRoutes, PAUSE_PERPS } from "../src/api/blinks";
+import { ACTION_VERSION, BLINK_UNSEEN_MS, type BlinkChain, blinkAmount, blinkRoutes, PAUSE_PERPS, SolanaBlinkChain } from "../src/api/blinks";
+import { rateLimit } from "../src/api/rate-limit";
 
 const NOW = Date.parse("2026-12-04T08:00:00Z");
 const WALLET = "4Nd1mY2k1ZrxD8E9fPZ8D2SVkLW6EqFQ8mYV6Dsx9h3c";
@@ -161,5 +162,38 @@ describe("Blinks (Solana Actions)", () => {
     const failed = routes(chain({ confirmation: async () => ({ error: "IndexStale" }) }));
     const f = (await (await post(failed, "/trend/person:jensen-huang/up/done?series=119", { account: WALLET, signature: sig })).json()) as { title: string };
     expect(f.title).toBe("The trade did not go through");
+  });
+
+  test("a signature Solana does not show is answered as sent after a few seconds, and callbacks have a daily cap per caller (review, round 8)", async () => {
+    const sig = "5DB5kKvcrahz67SCWEKwkJgk2rmpPr3CUZSa9oKSmT3ZqTspermRYG84i6tn8TXeUJSgk5EBrXE6XQTsDTM9CHVz";
+    const asked: number[] = [];
+    const app = blinkRoutes({
+      chain: chain({ confirmation: async (_s, _ms, unseenMs) => (asked.push(unseenMs), "unknown") }),
+      cluster: "devnet",
+      registry,
+      usdcMint,
+      appUrl: "https://app.tredio.bid",
+      now: () => NOW,
+      doneLimit: rateLimit(2, 86_400_000, () => "one caller", () => NOW),
+    });
+    const done = () => post(app, "/trend/person:jensen-huang/up/done?series=119", { account: WALLET, signature: sig });
+    expect(((await (await done()).json()) as { title: string }).title).toBe("Sent");
+    expect(asked).toEqual([BLINK_UNSEEN_MS]);
+    expect((await done()).status).toBe(200);
+    const third = await done();
+    expect(third.status).toBe(429);
+    expect(((await third.json()) as { message: string }).message).toBe("Too many requests from here; try again later today.");
+    // Building trades is not counted against the callbacks' cap.
+    expect((await app.request("/trend/person:jensen-huang")).status).toBe(200);
+  });
+
+  test("the chain reader stops looking for a signature Solana does not show once the unseen wait is over, well before the full wait", async () => {
+    let calls = 0;
+    const rpc = { getSignatureStatuses: () => ({ send: async () => (calls++, { value: [null] }) }) } as never;
+    const reader = new SolanaBlinkChain(rpc, { trends: async () => [], name: async (i) => i, usdcMint, lookupTable: null, faucetDailyLimit: 0n, config: registry });
+    const started = Date.now();
+    expect(await reader.confirmation("x", 20_000, 1)).toBe("unknown");
+    expect(calls).toBeLessThanOrEqual(2);
+    expect(Date.now() - started).toBeLessThan(3_500);
   });
 });

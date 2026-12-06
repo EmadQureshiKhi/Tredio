@@ -38,9 +38,14 @@ export const RELAY_LIMITS = {
   maxWaitMs: 5_000,
   /** Upstream calls at once, over every client. */
   maxInFlight: 32,
-  /** Units per client address (pnpm judge's network checks use about 220; a 24-hour audit about 600 in a minute). */
+  /**
+   * Units per client address. Measured on 2026-12-06: pnpm judge's network checks use about 320 (verify
+   * 220, the hour's audit 90), a 24-hour audit about 450, up to 600 in its busiest minute. A day's 3,000
+   * covers about nine judge runs, so it takes 17 addresses, not 3, to use up the relay's day for everyone
+   * (independent review, round 8); past it the checks read Solana's public endpoint.
+   */
   perIpPerMinute: 1_200,
-  perIpPerDay: 20_000,
+  perIpPerDay: 3_000,
   /** Units overall a second (the bucket holds two seconds' worth); a day's comes from the config. */
   perSecond: 30,
 } as const;

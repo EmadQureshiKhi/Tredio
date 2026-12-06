@@ -229,6 +229,8 @@ export function standingView(account: string | null, s: Standing) {
 export const SIGN_INS_PER_WINDOW = 60;
 /** Blink requests per IP a minute: each reads the chain, and a trade request simulates a transaction. */
 export const BLINK_REQUESTS_PER_MINUTE = 40;
+/** Blink completion callbacks per IP a day: each reads a signature's status for up to 20 s (independent review, round 8). */
+export const BLINK_DONE_PER_DAY = 200;
 export const SIGN_IN_WINDOW_MS = 600_000;
 
 export function createApp(d: AppDeps): Hono {
@@ -273,7 +275,7 @@ export function createApp(d: AppDeps): Hono {
       });
     app.route(
       "/v1/actions",
-      blinkRoutes({ chain: blinkChain, cluster: d.cfg.cluster, registry: address(dep.accounts.registry), usdcMint, appUrl: d.cfg.appUrl, limit: rateLimit(BLINK_REQUESTS_PER_MINUTE, 60_000, (c) => `blink:${ipLimit(c)}`, now) }),
+      blinkRoutes({ chain: blinkChain, cluster: d.cfg.cluster, registry: address(dep.accounts.registry), usdcMint, appUrl: d.cfg.appUrl, limit: rateLimit(BLINK_REQUESTS_PER_MINUTE, 60_000, (c) => `blink:${ipLimit(c)}`, now), doneLimit: rateLimit(BLINK_DONE_PER_DAY, 86_400_000, (c) => `blink-done:${ipLimit(c)}`, now) }),
     );
   }
 

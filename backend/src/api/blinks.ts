@@ -103,8 +103,11 @@ export interface BlinkChain {
   blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: bigint }>;
   /** Simulates a wire transaction (no signature check); the program's error name and the last logs on failure. */
   simulate(wire: string): Promise<{ error: string | null; logs: string[] }>;
-  /** Waits up to `ms` for a signature to confirm: "ok", the failure, or "pending". */
-  confirmation(signature: string, ms: number): Promise<"ok" | "pending" | { error: string }>;
+  /**
+   * Waits up to `ms` for a signature to confirm: "ok", the failure, or "pending"; "unknown" when Solana
+   * shows no such transaction within `unseenMs` (a wallet's callback comes seconds after its send).
+   */
+  confirmation(signature: string, ms: number, unseenMs: number): Promise<"ok" | "pending" | "unknown" | { error: string }>;
   position(account: Address, seriesId: bigint): Promise<{ up: bigint; down: bigint } | null>;
   perpRequest(account: Address, seq: bigint): Promise<{ state: string; isLong: boolean; margin: bigint } | null>;
   lookupTable(): Promise<Parameters<typeof compressTransactionMessageUsingAddressLookupTables>[1] | null>;
@@ -122,7 +125,12 @@ export interface BlinkDeps {
   now?: () => number;
   /** Rate limits per caller (the API's per-IP limiter), ahead of anything that reads the chain. */
   limit?: MiddlewareHandler;
+  /** A caller's daily limit on completion callbacks, each of which reads a signature's status for a while. */
+  doneLimit?: MiddlewareHandler;
 }
+
+/** How long a completion callback looks for a transaction Solana does not show at all (a forged or never-sent signature). */
+export const BLINK_UNSEEN_MS = 6_000;
 
 type ActionError = { message: string };
 const err = (c: Context, message: string, status: 400 | 403 | 404 | 422 | 429 | 500 | 503 = 400) => c.json<ActionError>({ message }, status);
@@ -160,7 +168,11 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     if (c.req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     await next();
     // A refusal from the limiter, in the spec's error shape.
-    if (c.res.status === 429) c.res = new Response(JSON.stringify({ message: "Too many requests from here; try again in a minute." }), { status: 429, headers: { "content-type": "application/json", "retry-after": c.res.headers.get("retry-after") ?? "60" } });
+    if (c.res.status === 429) {
+      const wait = c.res.headers.get("retry-after") ?? "60";
+      const when = Number(wait) > 120 ? "later today" : "in a minute";
+      c.res = new Response(JSON.stringify({ message: `Too many requests from here; try again ${when}.` }), { status: 429, headers: { "content-type": "application/json", "retry-after": wait } });
+    }
     for (const [k, v] of Object.entries(headers)) c.res.headers.set(k, v);
   });
   if (d.limit) app.use("*", d.limit);
@@ -299,7 +311,7 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     return c.json({ type: "transaction", transaction: wire, message, links: { next: { type: "post", href: next } } });
   });
 
-  app.post("/trend/:identifier/:kind/done", async (c) => {
+  app.post("/trend/:identifier/:kind/done", d.doneLimit ?? ((_, next) => next()), async (c) => {
     const identifier = c.req.param("identifier").toLowerCase();
     const kind = c.req.param("kind") as BlinkKind;
     const body = (await c.req.json().catch(() => null)) as { account?: unknown; signature?: unknown } | null;
@@ -309,9 +321,10 @@ export function blinkRoutes(d: BlinkDeps): Hono {
     const trend = await d.chain.trend(identifier);
     const name = trend?.name ?? identifier;
     const done = (title: string, description: string) => c.json({ type: "completed", icon: icon(trend?.identifier ?? identifier), title, description, label: "Done" });
-    const state = await d.chain.confirmation(signature, 20_000);
-    if (state !== "ok" && state !== "pending") return done("The trade did not go through", `Solana refused the transaction (${state.error}); nothing moved. Open ${page(trend?.identifier ?? identifier)} to try in the app.`);
-    if (state === "pending") return done("Sent", `Your transaction is on its way (${signature.slice(0, 8)}...). Your Tredio account shows it once it lands: ${d.appUrl}/portfolio`);
+    // A signature Solana does not show within a few seconds is not waited on for long: anyone may post one.
+    const state = await d.chain.confirmation(signature, 20_000, BLINK_UNSEEN_MS);
+    if (typeof state === "object") return done("The trade did not go through", `Solana refused the transaction (${state.error}); nothing moved. Open ${page(trend?.identifier ?? identifier)} to try in the app.`);
+    if (state === "pending" || state === "unknown") return done("Sent", `Your transaction is on its way (${signature.slice(0, 8)}...). Your Tredio account shows it once it lands: ${d.appUrl}/portfolio`);
     const tradingAccount = await pdas.walletAccount(account);
     if (kind === "up" || kind === "down") {
       const seriesId = c.req.query("series");
@@ -411,14 +424,15 @@ export class SolanaBlinkChain implements BlinkChain {
     return { error: anchor ?? programErrorName(sim.value.err) ?? "it fails", logs: logs.slice(-8) };
   }
 
-  async confirmation(signature: string, ms: number) {
-    const until = Date.now() + ms;
+  async confirmation(signature: string, ms: number, unseenMs: number) {
+    const start = Date.now();
     for (;;) {
       const { value } = await this.rpc.getSignatureStatuses([signature as never], { searchTransactionHistory: true }).send();
       const s = value[0];
       if (s?.err) return { error: programErrorName(s.err) ?? "failed" };
       if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) return "ok" as const;
-      if (Date.now() > until) return "pending" as const;
+      if (!s && Date.now() - start > unseenMs) return "unknown" as const;
+      if (Date.now() - start > ms) return "pending" as const;
       await new Promise((r) => setTimeout(r, 1_500));
     }
   }
