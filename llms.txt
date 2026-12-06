@@ -31,7 +31,7 @@
 ## Check it
 
 - `pnpm install && pnpm verify` reads devnet and checks the deployed programs against their reproducible build hashes, the oracle's signer set and the newest report's signatures, the vault's solvency and settled series, then runs every test.
-- `pnpm judge` runs every keyless check (chain, enclave, audit, tests, typecheck, lint) with timings and leaves the tree as it was; `pnpm claims` checks every claim in JUDGES.md against its files, tests and devnet transactions ([claims.json](claims.json) lists them as data).
+- `pnpm judge` runs every keyless check (chain, enclave, audit, recompute, tests, typecheck, lint) with timings and leaves the tree as it was; `pnpm claims` checks every claim in JUDGES.md against its files, tests and devnet transactions ([claims.json](claims.json) lists them as data).
 - `pnpm verify --chain-only` runs the devnet checks alone, with no key and no build.
 - `pnpm audit:index` verifies every report and listing in a window from chain data alone; it also runs hourly in CI.
 - `pnpm verify:enclave` checks the enclave signer's attestation against Google's keys.

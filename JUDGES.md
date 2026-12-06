@@ -19,7 +19,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 
 ## Without any of the team's keys
 
-- `pnpm judge` runs every check below that needs no key, one after another, with a pass or fail line and the time each took, and leaves the working tree exactly as it was (it fails if anything changed); `pnpm judge --quick` runs the chain, enclave and audit checks alone.
+- `pnpm judge` runs every check below that needs no key, one after another, with a pass or fail line and the time each took, and leaves the working tree exactly as it was (it fails if anything changed); `pnpm judge --quick` runs the chain, enclave, audit and recompute checks alone.
 - `pnpm claims` checks every claim in the table below: each cites at least one test or devnet transaction besides its files, the files exist, each program test it names is a test in the file it links, each TypeScript test file it links holds tests, and every devnet transaction it cites was found, succeeded and ran a Tredio program; [claims.json](claims.json) is the same list as data, and a copy that differs fails the check.
   `pnpm claims --run` also runs every TypeScript test file the claims cite (bun, each from its own package) and fails when one fails; a file that needs a database says it was skipped without `TEST_DATABASE_URL`, and the named program tests run with `pnpm test:programs`.
 - `pnpm verify --chain-only` reads devnet and checks the on-chain claims: the deployed programs and their build hashes, the config and roles, the signer set and threshold, the newest report's signatures, solvency, settled series, labels and sessions.
@@ -31,6 +31,8 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 - `pnpm verify` also runs every TypeScript test, the LiteSVM tests, the program unit tests and the Lean model (when `lake` is installed).
   Database tests skip without `TEST_DATABASE_URL`, and the run says so; point it at a throwaway Postgres to run them too (the API's session scopes, x402 and published-readings tests are among them).
 - `pnpm audit:index --hours 24` checks every report and listing of the window from chain data alone, each against the signer set in force when it landed.
+- `pnpm recompute` takes the newest report from the chain, checks its signatures, and recomputes every index in it from the readings the API publishes for that report (`GET /v1/trends`) with the SDK's method; each must equal the signed value to 0.01 points.
+  The readings come from Tredio's API; the signers count each one again at its source before they sign.
 - `pnpm verify:enclave` asks the enclave signer for a fresh attestation and checks it against Google's public keys; the image it names is public to pull.
 - `pnpm test`, `pnpm typecheck`, `pnpm lint` and `pnpm security` need nothing else; `pnpm build:programs` then `pnpm test:programs` runs the program tests.
 

@@ -14,7 +14,7 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 - `frontend/` (the app, 3000), `admin/` (operator console, 3001), `landing-page/` (tredio.bid, with `/security` and `/source`): Next.js.
 - `packages/`: `sdk` (`@tredio/sdk`: the Codama client generated from the IDLs, PDAs, the RPC pool, signed bytes and precompile instructions, audit helpers; `@tredio/sdk/browser` for the browser), `autopilot` (rule engine, copy-trading, sealed signals), `mcp` (MCP server).
 - `skills/tredio/SKILL.md`: the agent skill for using Tredio.
-- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `squads.ts` (the Squads multisig that holds both programs' upgrade authority: status, create, hand-over, upgrade), `blink-e2e.ts` (a Blink end to end from a new wallet), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`; `lib/read-rpc.ts` picks where the read-only checks read.
+- `scripts/`: `dev.ts` (run the stack), `verify.ts`, `verify-enclave.ts`, `audit-index.ts`, `recompute-index.ts` (`pnpm recompute`), `security.ts`, `bootstrap-devnet.ts` (idempotent setup), `e2e-devnet.ts` (one full flow), `set-signers.ts` (rotate the enclave's key in), `squads.ts` (the Squads multisig that holds both programs' upgrade authority: status, create, hand-over, upgrade), `blink-e2e.ts` (a Blink end to end from a new wallet), `label-demo.ts` (label the team's bots and test accounts), `judge.ts` (`pnpm judge`), `claims.ts` (`pnpm claims`), `x402-demo.ts`, `signals-demo.ts`; `lib/read-rpc.ts` picks where the read-only checks read.
 - `deploy/`: Docker Compose for the hosted services and the signer hosts.
 - `deployments/devnet.json`: every program id, account, role, the signer set and the build hashes; `deployments/mainnet.json` is the plan.
 - `assets/`: the brand sources and scenes (`assets/brand`) and the README's figures (`assets/readme/make_readme_art.py`).
@@ -23,7 +23,7 @@ The product overview is in [README.md](README.md); the judges' checklist is in [
 
 ```bash
 pnpm install
-pnpm judge                     # every keyless read-only check with timings (chain, enclave, audit, tests, typecheck, lint); leaves the tree as it was
+pnpm judge                     # every keyless read-only check with timings (chain, enclave, audit, recompute, tests, typecheck, lint); leaves the tree as it was
 pnpm judge --direct            # the same, reading only Solana's public endpoint (no Tredio relay; minutes slower)
 pnpm claims                    # every claim in JUDGES.md: its files, tests and devnet transactions checked (claims.json is the same list as data)
 pnpm test                      # every TypeScript package's tests
@@ -48,7 +48,7 @@ bun scripts/e2e-devnet.ts      # one full flow on devnet, with an explorer link 
 - After changing a program's interface, rebuild its IDL into `programs/idl`, then regenerate the SDK's client from it (`cd packages/sdk && pnpm generate`).
 - Live browser specs: `frontend/e2e/*.live.spec.ts` and `admin/e2e` run against a local stack on devnet and send devnet transactions.
 - CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)): TypeScript on Postgres, the programs with the pinned toolchain, `pnpm security` and the Lean model; [audit.yml](.github/workflows/audit.yml) runs `pnpm audit:index --direct` hourly.
-- Where the read-only checks (`judge`, `verify`, `audit:index`, `claims`, `verify:enclave`) read: `HELIUS_API_KEYS` / `SOLANA_RPC_URLS` when set; otherwise Tredio's read-only relay (`https://api.tredio.bid/v1/rpc`, or `TREDIO_RPC_RELAY`), with Solana's public endpoint for whatever the relay declines or while it is down; `--direct` reads only the public endpoint.
+- Where the read-only checks (`judge`, `verify`, `audit:index`, `recompute`, `claims`, `verify:enclave`) read: `HELIUS_API_KEYS` / `SOLANA_RPC_URLS` when set; otherwise Tredio's read-only relay (`https://api.tredio.bid/v1/rpc`, or `TREDIO_RPC_RELAY`), with Solana's public endpoint for whatever the relay declines or while it is down; `--direct` reads only the public endpoint.
   The relay forwards an allowlist of reads (`RELAY_METHODS` in `backend/src/api/rpc-relay.ts`) through the API's own keys, never sends, and is capped per address and per day (`RPC_RELAY_UNITS_PER_DAY`); a script that starts calling a new RPC method needs it added there, or those reads fall back to the slower public endpoint.
 
 ## How the pieces trust each other

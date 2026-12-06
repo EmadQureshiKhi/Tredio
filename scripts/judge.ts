@@ -3,9 +3,10 @@
  * transaction. Each check prints a pass or fail line with its time, a summary table closes the run,
  * and the working tree is left exactly as it was.
  *
- *   pnpm judge            devnet chain checks, the enclave's attestation, a one-hour index audit,
- *                         then every TypeScript package's tests, typecheck and lint
- *   pnpm judge --quick    the three network checks only (no tests, typecheck or lint)
+ *   pnpm judge            devnet chain checks, the enclave's attestation, a one-hour index audit, the
+ *                         newest report recomputed from the published readings, then every
+ *                         TypeScript package's tests, typecheck and lint
+ *   pnpm judge --quick    the four network checks only (no tests, typecheck or lint)
  *   pnpm judge --direct   the network checks read only Solana's public endpoint (slower)
  *
  * Network: the chain checks, the enclave check and the audit read Solana devnet through Tredio's
@@ -157,6 +158,14 @@ const steps: Step[] = [
     stream: true,
     env: NETWORK_ENV,
     detail: (out) => out.match(/\d+ reports \(\d+ index updates\) and \d+ listings/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
+  },
+  {
+    name: "Index recompute (newest report)",
+    cmd: ["bun", "scripts/recompute-index.ts", ...DIRECT],
+    network: `${DEVNET}, Tredio's API (the published readings)`,
+    stream: true,
+    env: NETWORK_ENV,
+    detail: (out) => out.match(/all \d+ indexes of the newest report[^\n]*/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
   },
 ];
 if (!QUICK) {

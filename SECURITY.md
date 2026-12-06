@@ -210,6 +210,7 @@ Accepted by design:
 - A maker who outbids the weakest seat takes it, and its old owner may take another seat back by locking more; such a contest costs each side only fees and queue priority, never funds, and holding seats takes locking more than other makers in every one of them.
 
 A sixth review (round 6, the same brief, at `ee325bc`) scored the release 7.5 of 10 and raised the following; J1 and J2 were fixed after it by a method change (readings held from 2026-12-06 10:00 UTC, GDELT out), released to the coordinator, the five signer hosts and a new enclave image, with tests that fail on the earlier method.
+Trading was paused across the switch (09:45 UTC); the first report after it (10:00:43 UTC) recomputes from the published readings to the same index on all 24 live trends, every report since verifies, and trading resumed at 10:03 UTC through Squads proposal 15 (`4GiD4mix...`).
 
 | # | Severity | Finding | Status | Test |
 | --- | --- | --- | --- | --- |

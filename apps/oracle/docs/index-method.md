@@ -104,6 +104,7 @@ Each method keeps the one before it (`METHOD.transition.previous`, dated), so ev
 The move to LunarCrush (2026-12-04) was blended over 24 hours from 2026-12-04 06:00 UTC; a blend has a direction anyone can compute while it runs, so that one ran with perp opens paused.
 Every change since switches at one report (`fromSec` equal to `toSec`): readings held from 2026-12-06 10:00 UTC, with GDELT at weight 0 and the same weights otherwise.
 The coordinator, each signer host and the enclave take a new method before its switch time and compute the old one until then, so they can be updated one at a time and never refuse each other; perp opens, new series and book orders are paused across the switch and resumed through the multisig once the first report after it verifies.
+On 2026-12-06 they were paused at 09:45 UTC; the 10:00:43 UTC report recomputed to the same index on all 24 live trends from the readings the API publishes, and they resumed at 10:03 UTC through Squads proposal 15.
 A trend only one of two blended methods can measure takes that one's.
 
 ### LunarCrush readings
