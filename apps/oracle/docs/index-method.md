@@ -95,7 +95,8 @@ That made the index move with the clock alone, on a schedule anyone could comput
 An independent review on 2026-12-06 backtested it over the API's own history: when a GDELT reading reached nine hours old with no newer one, the index over the next three hours moved in the computed direction in 36 of 38 cases (from 2026-12-03 07:00 UTC, 36 of 36), by 8 points on average with an error under a point.
 Perps fill at the next report after the request, so a 3x position opened at the start of such a fade and closed at its end made about 30% of its margin on average, against the shared pool.
 Dropping a reading in one step at its window's end would be traded the same way: a position filled at the report before the step rides it.
-So no rule of the method may depend on the time alone: an index changes only when a source sends a new reading, whose value nobody can know before it is taken.
+So no rule of the method may depend on the time alone: an index changes only when a source sends a new reading.
+That reading can still be estimated ahead by anyone who counts the raw source themselves between the source publishing it and the collector taking it: on 2026-12-06 about two hours for LunarCrush (its windows end two hours before they are read, so that late posts settle) and up to six hours for a Wikipedia day (SECURITY.md, round 7).
 The price is that a source that stops for good keeps its last reading in the index; the team then takes it out with a method change (below), as it did with GDELT.
 
 ### Changing the method

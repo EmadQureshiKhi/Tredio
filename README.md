@@ -40,7 +40,7 @@ Every balance there is a test asset with no monetary value.
 - **Settlement nobody has to argue about.**
   An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact; with no report within 900 s of its expiry it voids and every set redeems for 1 USDC (22 of 128 so far: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
 - **It is hard to fake.**
-  The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), news coverage, Wikipedia readers and Bluesky, no source carries more than half of it, and each update moves at most 20%; a hundred posts from one Bluesky account move a quiet trend about two points.
+  The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), news coverage, Wikipedia readers and Bluesky, no source carries more than half of it, and each update moves at most 20%. Bluesky, which anyone can post to, moves a trend nobody posts about the most: on 2026-12-06 one post moved Uber (no Bluesky posts that day) 2.2 points and a hundred 14.9, against under a point on busy trends ([SECURITY.md](SECURITY.md#scope-and-next-steps)).
 
 <br>
 
