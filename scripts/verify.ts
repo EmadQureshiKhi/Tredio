@@ -292,7 +292,9 @@ info("Active session keys", `${sessions.length}; every one carries an expiry, an
 if (!process.argv.includes("--chain-only")) {
   console.log("\nTests");
   const run = (name: string, cmd: string[], cwd = ROOT, env: Record<string, string> = {}) => {
-    const r = spawnSync(cmd[0]!, cmd.slice(1), { cwd, encoding: "utf8", env: { ...process.env, ...env }, maxBuffer: 256 * 1024 * 1024 });
+    // `pnpm -s verify` sets a silent log level, which would hide a nested `pnpm -r` run's whole output (and its counts).
+    const { npm_config_loglevel: _silent, ...inherited } = process.env;
+    const r = spawnSync(cmd[0]!, cmd.slice(1), { cwd, encoding: "utf8", env: { ...inherited, ...env }, maxBuffer: 256 * 1024 * 1024 });
     const out = `${r.stdout}\n${r.stderr}`;
     // Cargo prints one "test result" line per test binary: add them up rather than show the last.
     const results = [...out.matchAll(/test result: \w+\. (\d+) passed; (\d+) failed/g)];

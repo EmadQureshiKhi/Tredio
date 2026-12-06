@@ -287,6 +287,8 @@ async function run(step: Step, n: number): Promise<Result> {
   try {
     const env: Record<string, string | undefined> = { ...process.env, ...step.env };
     for (const [k, v] of Object.entries(step.env ?? {})) if (v === undefined) delete env[k];
+    // `pnpm -s judge` sets a silent log level, which would hide a nested `pnpm -r` run's whole output.
+    delete env.npm_config_loglevel;
     let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
     try {
       proc = Bun.spawn(step.cmd, { cwd: ROOT, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
