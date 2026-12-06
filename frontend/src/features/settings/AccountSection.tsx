@@ -133,7 +133,7 @@ function AllowanceRow() {
   // account: asked again every 10 seconds until then, every minute after.
   const usage = useQuery({ queryKey: ["sponsor-usage", s.sessionKey], queryFn: () => sponsorUsage(s.sessionKey), refetchInterval: (q) => (q.state.data?.standing && !q.state.data.account ? 10_000 : 60_000), staleTime: 5_000 });
   const a = ALLOWANCE;
-  const hint = `Tredio pays your fees and rent. A new account starts with ${a.start.perDay} transactions a day; each day you trade adds ${a.perActiveDay.perDay}, and every 100 USDC traded adds ${a.per100Usdc.perDay}, up to ${a.max.perDay.toLocaleString("en-US")} a day.`;
+  const hint = `Tredio pays your fees and rent. A new account starts with ${a.start.perDay} transactions a day; each day you trade adds ${a.perActiveDay.perDay}, and every 100 USDC traded adds ${a.per100Usdc.perDay} (${a.volumeMax.perDay} at most), up to ${a.max.perDay.toLocaleString("en-US")} a day.`;
   const u = usage.data;
   return (
     <SettingRow label="Free transactions" hint={hint}>

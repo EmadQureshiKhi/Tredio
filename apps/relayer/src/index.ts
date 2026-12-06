@@ -9,7 +9,7 @@ import { loadConfig } from "./config";
 import { policyFor, TREDIO_SPONSORED } from "./policy";
 import { chainAccounts } from "./accounts";
 import { perAddress } from "./limits";
-import { parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
+import { GROUP_SHARES, parseSignerLimits, redact, Sponsor, SponsorError } from "./sponsor";
 import { ApiTokenAccounts } from "./token-accounts";
 import { SOLANA_DEVNET, SOLANA_MAINNET, x402Routes } from "./x402";
 
@@ -118,6 +118,7 @@ app.get("/health", async (c) => {
     allowances
       ? { label: "Per account", value: `${ALLOWANCE.start.perDay} to ${ALLOWANCE.max.perDay.toLocaleString("en-US")} transactions a day and ${ALLOWANCE.start.solPerDay} to ${ALLOWANCE.max.solPerDay} SOL, growing with days traded and volume` }
       : { label: "Per signer", value: `${limits.perSignerPerHour.toLocaleString("en-US")} transactions an hour, ${limits.perSignerPerDay.toLocaleString("en-US")} a day, ${solText(limits.lamportsPerSignerPerDay)} a day` },
+    ...(["self-opened", "x402"] as const).map((g) => ({ label: g === "x402" ? "x402 settlements today" : "Self-opened accounts today", value: `${solText(sponsor.groupSpend()[g].lastDay)} of ${solText(limits.lamportsPerDay * GROUP_SHARES[g])} (their share)` })),
     { label: "Sponsored", value: `${sponsor.sponsored} (${sponsor.refused} refused) since start` },
     ...(signerLimits.size ? [{ label: "Own limits", value: `${signerLimits.size} ${signerLimits.size === 1 ? "key" : "keys"}` }] : []),
   ];

@@ -16,7 +16,7 @@ import {
 import { allowanceOf, NO_STANDING, tredio, UNKNOWN_KEY_ALLOWANCE } from "@tredio/sdk";
 import { type AllowanceSource, ApiAllowances } from "../src/allowance";
 import { policyFor } from "../src/policy";
-import { Sponsor, SponsorError } from "../src/sponsor";
+import { SELF_OPENED_SHARE, Sponsor, SponsorError } from "../src/sponsor";
 
 const PROGRAM = "HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN" as Address;
 const ACCOUNT = "Acct1111111111111111111111111111111111111111";
@@ -114,5 +114,50 @@ describe("account allowances", () => {
     await s.sponsor(await signed(stranger));
     expect(await s.usage(k1.address)).toMatchObject({ account: ACCOUNT, lastDay: 2, limits: { perDay: 2 } });
     expect(await s.usage(stranger.address)).toMatchObject({ account: null, lastDay: 1 });
+  });
+
+  test("accounts opened without a sign-up share a fifth of the sponsor's budget, so a swarm of them cannot use up what passkey accounts depend on (review, round 8)", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const [farmed, other] = await Promise.all([generateKeyPairSigner(), generateKeyPairSigner()]);
+    const selfOpened = { ...NO_STANDING, selfOpened: true, activeDays: 3 };
+    const ticketed = { ...NO_STANDING, activeDays: 3 };
+    // Each farmed key stands for its own account; all of them were opened on their own rent.
+    const source: AllowanceSource = {
+      of: async (signer) => {
+        const standing = signer === other.address ? ticketed : selfOpened;
+        return { bucket: `acct:${signer}`, account: signer, standing, allowance: allowanceOf(standing), source: "api" };
+      },
+      ofAccount: async () => {
+        throw new Error("not used without an account reader");
+      },
+    };
+    // Every transaction costs 50,000 lamports of rent and fees; the day's budget is 1,000,000, so the share is 200,000.
+    const rpc = {
+      getBalance: () => ({ send: async () => ({ value: 10_000_000_000n }) }),
+      simulateTransaction: () => ({ send: async () => ({ value: { err: null, logs: [], accounts: [{ lamports: 9_999_950_000 }] } }) }),
+      sendTransaction: () => ({ send: async () => "sig" }),
+    } as never;
+    const tight = { ...limits, lamportsPerHour: 1_000_000, lamportsPerDay: 1_000_000 };
+    const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits: tight, allowances: source });
+    const signed = async (who: Awaited<ReturnType<typeof generateKeyPairSigner>>) => {
+      const msg = pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayer(sponsorKey.address, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+        (m) => appendTransactionMessageInstructions([{ programAddress: PROGRAM, accounts: [{ address: who.address, role: AccountRole.READONLY_SIGNER }], data: Uint8Array.from([...tredio.PLACE_DISCRIMINATOR, 1]) }], m),
+      );
+      return getBase64EncodedWireTransaction(await partiallySignTransaction([who.keyPair], compileTransaction(msg)));
+    };
+    let farmedOk = 0;
+    for (let i = 0; i < 10; i++) {
+      const farm = i === 0 ? farmed : await generateKeyPairSigner();
+      const r = await s.sponsor(await signed(farm)).then(() => true, (e: SponsorError) => (expect(e.status).toBe(429), expect(e.message).toContain("share a fifth"), false));
+      if (r) farmedOk++;
+    }
+    // 60,000 a transaction (50,000 moved and two signatures): the fourth passes the share's 200,000, and then none.
+    expect(farmedOk).toBe(4);
+    expect(s.groupSpend()["self-opened"].lastDay).toBeGreaterThanOrEqual(tight.lamportsPerDay * SELF_OPENED_SHARE);
+    // An account that solved the sign-up puzzle is still sponsored from the rest of the budget.
+    expect((await s.sponsor(await signed(other))).signature).toBe("sig");
   });
 });

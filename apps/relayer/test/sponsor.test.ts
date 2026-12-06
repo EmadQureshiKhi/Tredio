@@ -27,7 +27,7 @@ import { faucet, tredio, withRemainingAccounts } from "@tredio/sdk";
 import faucetIdl from "../../../programs/idl/tredio_faucet.json";
 import tredioIdl from "../../../programs/idl/tredio.json";
 import { type Idl, policyFor, slotsOf } from "../src/policy";
-import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, ED25519, MAX_REREAD_ACCOUNTS, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
+import { ATA, type AccountReader, type AccountView, check, COMPUTE_BUDGET, createdIn, ED25519, MAX_REREAD_ACCOUNTS, MEMO, parseSignerLimits, RENT_HOLD_LAMPORTS, redact, Sponsor, SponsorError, Window } from "../src/sponsor";
 import { allowedRequirements, paymentCost, X402_MAX_COMPUTE_UNITS, x402Routes } from "../src/x402";
 import { MemoryTokenAccounts, type TokenAccountClaim, tokenAccountClaimMessage } from "../src/token-accounts";
 
@@ -261,13 +261,12 @@ describe("where the sponsor's own address may stand", () => {
   const closePosition: Make = (k) => tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: k.sponsor });
   const signsMemo = (who: "user" | "sponsor"): Make => (k) => ({ programAddress: MEMO, accounts: [{ address: k[who], role: AccountRole.READONLY_SIGNER }], data: new TextEncoder().encode("tredio-signals:leader:buyer") });
 
-  test("the IDL's rent payers: opening an account, a perp request, a faucet draw, minting sets, a position's rent coming back, a withdrawal's token account", async () => {
+  test("the IDL's rent payers: opening an account, a perp request, a faucet draw, minting sets, a withdrawal's token account", async () => {
     const cases: Array<[Make[], string[]]> = [
       [[(k) => tredio.getOpenWalletAccountInstructionAsync({ wallet: noop(k.user), payer: noop(k.sponsor), ticketExpires: 1_800_000_000n })], ["openWalletAccount"]],
       [[requestOpen("user")], ["requestOpen"]],
       [[drip("user"), deposit("user")], ["drip", "deposit"]],
       [[(k) => tredio.getMintSetsInstructionAsync({ registry: CONFIG, series: CONFIG, account: ACCOUNT, position: POSITION, signer: noop(k.user), payer: noop(k.sponsor), amount: 1_000_000n })], ["mintSets"]],
-      [[plusSigner(closePosition, "user")], ["closePosition"]],
       [[tokenAccount(), async (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), destination: await userAta(k.user), action: { __kind: "Withdraw", amount: 1_000_000n, destination: await userAta(k.user) } })], [ATA, "ownerCall"]],
     ];
     for (const [ixs, names] of cases) {
@@ -285,7 +284,7 @@ describe("where the sponsor's own address may stand", () => {
       [[deposit("user"), signsMemo("sponsor")], "cannot be a memo's signer"],
       [[async (k) => getCreateAssociatedTokenIdempotentInstructionAsync({ payer: noop(k.sponsor), owner: k.sponsor, mint: USDC }), (k) => tredio.getOwnerCallInstructionAsync({ account: ACCOUNT, signer: noop(k.user), action: { __kind: "RevokeSession", session: k.user } })], "cannot be a token account's owner"],
       // Past the IDL's accounts, the app adds only the person's key; never the sponsor's.
-      [[plusSigner(closePosition, "sponsor"), deposit("user")], "cannot be an extra account of close_position"],
+      [[plusSigner(requestOpen("user"), "sponsor")], "cannot be an extra account of request_open"],
       [[(k) => ({ programAddress: ED25519, accounts: [{ address: k.sponsor, role: AccountRole.READONLY }], data: Uint8Array.from([0, 0]) }), deposit("user")], "cannot be account 0 of the Ed25519 precompile"],
       [[(k) => ({ ...getSetComputeUnitLimitInstruction({ units: 50_000 }), accounts: [{ address: k.sponsor, role: AccountRole.READONLY }] }), deposit("user")], "cannot be account 0 of the compute budget program"],
     ];
@@ -432,8 +431,9 @@ describe("budgets and failures", () => {
     expect(s.trackedKeys).toBe(0);
   });
 
-  test("a spend outside sponsored transactions (an x402 settlement) is held, booked or released against the same budgets", async () => {
-    const s = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits: { ...limits, lamportsPerHour: 20_000 } });
+  test("a spend outside sponsored transactions (an x402 settlement) is held, booked or released against the same budgets, within its own tenth of them", async () => {
+    // An hour's budget of 200,000 lamports: settlements may use 20,000 of it.
+    const s = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits: { ...limits, lamportsPerHour: 200_000 } });
     const released = s.reserve(15_000);
     expect(s.budgets().heldLamports).toBe(15_000);
     released.release();
@@ -441,11 +441,16 @@ describe("budgets and failures", () => {
     expect(s.budgets()).toEqual({ spentLastHour: 0, spentLastDay: 0, heldLamports: 0 });
     const held = s.reserve(15_000);
     const next = s.reserve(5_000);
-    expect(() => s.reserve(1)).toThrow("budget");
+    expect(() => s.reserve(1)).toThrow("share for settling payments");
     held.commit(15_000);
     next.commit(5_000);
     expect(s.budgets()).toEqual({ spentLastHour: 20_000, spentLastDay: 20_000, heldLamports: 0 });
-    expect(() => s.reserve(1)).toThrow("budget");
+    expect(s.groupSpend().x402).toEqual({ lastHour: 20_000, lastDay: 20_000 });
+    expect(() => s.reserve(1)).toThrow("share for settling payments");
+    // The whole budget still bounds them first when it is the smaller.
+    const small = new Sponsor({ rpc: fakeRpc(), sponsor: await generateKeyPairSigner(), policy, limits: { ...limits, lamportsPerHour: 1 } });
+    small.reserve(1).commit(1);
+    expect(() => small.reserve(1)).toThrow("budget");
   });
 
   test("a signer with its own limits (the Autopilot executor) goes past the default per-signer budget", async () => {
@@ -495,11 +500,19 @@ describe("budgets and failures", () => {
 
 describe("a withdrawal's token account is opened on the sponsor's rent once for each account, ever", () => {
   // A chain whose simulations pass (or fail when asked) and whose sends are counted.
-  const chain = (o: { simErr?: unknown } = {}) => {
+  const RENT = 2_039_280;
+  /**
+   * A chain whose simulations pass (or fail when asked) and whose sends are counted. `opened`: the token
+   * account the simulation shows the sponsor creating (its inner instructions), paid from its balance;
+   * without it the simulation finds the token account already there.
+   */
+  const chain = (o: { simErr?: unknown; opened?: { tokenAccount: Address; instruction: number } } = {}) => {
     const sent: string[] = [];
+    const inner = o.opened ? [{ index: o.opened.instruction, instructions: [{ programId: "11111111111111111111111111111111", program: "system", parsed: { type: "createAccount", info: { newAccount: o.opened.tokenAccount, lamports: String(RENT), space: "165" } } }] }] : [];
     const rpc = {
       getBalance: () => ({ send: async () => ({ value: 1_000_000_000n }) }),
-      simulateTransaction: () => ({ send: async () => ({ value: { err: o.simErr ?? null, logs: [], accounts: [{ lamports: 997_950_000 }] } }) }),
+      getMinimumBalanceForRentExemption: () => ({ send: async () => BigInt(RENT) }),
+      simulateTransaction: () => ({ send: async () => ({ value: { err: o.simErr ?? null, logs: [], innerInstructions: inner, accounts: [{ lamports: 1_000_000_000 - (o.opened ? RENT : 0) }] } }) }),
       sendTransaction: (wire: string) => ({ send: async () => (sent.push(wire), `sig${sent.length}`) }),
     } as never;
     return { rpc, sent };
@@ -565,6 +578,39 @@ describe("a withdrawal's token account is opened on the sponsor's rent once for 
     expect(s.budgets().heldLamports).toBe(0);
   });
 
+  test("an opening is booked at the token account's full rent whether the simulation paid it or found the account already there, which its owner may close before the transaction lands (review, round 8)", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const opening = async () => {
+      const t = await build({ sponsorKey, ixs: [tokenAccount(), ownerRequest(false)] });
+      return { t, at: (await check(t.wire, t.sponsor, policy, limits)).openings[0]! };
+    };
+    const { t: first, at } = await opening();
+    expect(at.tokenAccount).toBe(await userAta(first.user));
+    const paid = new Sponsor({ rpc: chain({ opened: at }).rpc, sponsor: sponsorKey, policy, limits: roomy, tokenAccounts: new MemoryTokenAccounts() });
+    const { lamports: whenPaid } = await paid.sponsor(first.wire);
+    const second = await opening();
+    const there = new Sponsor({ rpc: chain().rpc, sponsor: sponsorKey, policy, limits: roomy, tokenAccounts: new MemoryTokenAccounts() });
+    const { lamports: whenThere } = await there.sponsor(second.t.wire);
+    // The rent once, never twice, and never only the fees.
+    expect(whenPaid).toBeGreaterThanOrEqual(RENT);
+    expect(whenPaid).toBeLessThan(2 * RENT);
+    expect(whenThere).toBe(whenPaid);
+  });
+
+  test("the simulation's inner instructions show an opening only as the System program creating or allocating that token account under that instruction", () => {
+    const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
+    const sys = (type: string, info: Record<string, string>) => ({ programId: "11111111111111111111111111111111", parsed: { type, info } });
+    expect(createdIn([{ index: 1, instructions: [sys("createAccount", { newAccount: A })] }], 1, A)).toBe(true);
+    expect(createdIn([{ index: 1, instructions: [sys("allocate", { account: A })] }], 1, A)).toBe(true);
+    // Under another instruction, for another account, by another program, unparsed, or none at all.
+    expect(createdIn([{ index: 0, instructions: [sys("createAccount", { newAccount: A })] }], 1, A)).toBe(false);
+    expect(createdIn([{ index: 1, instructions: [sys("createAccount", { newAccount: CONFIG })] }], 1, A)).toBe(false);
+    expect(createdIn([{ index: 1, instructions: [{ programId: ATA, parsed: { type: "createAccount", info: { newAccount: A } } }] }], 1, A)).toBe(false);
+    expect(createdIn([{ index: 1, instructions: [{ programIdIndex: 3, accounts: [0, 1], data: "11" }] }], 1, A)).toBe(false);
+    expect(createdIn([], 1, A)).toBe(false);
+    expect(createdIn(undefined, 1, A)).toBe(false);
+  });
+
   test("what the sponsor signs for a claim is the API's message, byte for byte", () => {
     const c = { tokenAccount: "A" as Address, owner: "B" as Address, account: "C" as Address, cluster: "devnet", at: 1, nonce: "ff" };
     expect(tokenAccountClaimMessage(c)).toBe("Tredio sponsor opens a token account\ndevnet\nA\nB\nC\n1\nff");
@@ -588,9 +634,8 @@ describe("whose allowance a transaction counts against", () => {
   const keys = async (n: 1 | 2 | 3) => (await Promise.all(Array.from({ length: n }, () => generateKeyPairSigner()))) as [Key, Key, Key];
   const wallet = (w: Address, sessions: Array<[Address, bigint]> = []): AccountView => ({ kind: 0, wallet: w, sessions: sessions.map(([key, expires]) => ({ key, expires })) });
   const passkeyOwned = (sessions: Array<[Address, bigint]>): AccountView => ({ kind: 1, wallet: "11111111111111111111111111111111" as Address, sessions: sessions.map(([key, expires]) => ({ key, expires })) });
-  const reader = (accounts: Record<string, AccountView>, positions: Record<string, Address> = {}): AccountReader => ({
+  const reader = (accounts: Record<string, AccountView>): AccountReader => ({
     account: async (a) => accounts[a] ?? null,
-    positionAccount: async (p) => positions[p] ?? null,
   });
   /** One transaction the sponsor pays for, every key in `signers` signing, in that order. */
   async function wire(sponsor: Address, signers: Key[], ixs: Instruction[]) {
@@ -675,7 +720,6 @@ describe("whose allowance a transaction counts against", () => {
         reads++;
         return fresh && reads >= 3 ? wallet(owner.address, [[session.address, LIVE]]) : wallet(owner.address);
       },
-      positionAccount: async () => null,
     };
     const sponsorKey = await generateKeyPairSigner();
     const s = new Sponsor({ rpc, sponsor: sponsorKey, policy, limits, accounts: lagging, rereadMs: 5, now: () => NOW_MS });
@@ -691,7 +735,6 @@ describe("whose allowance a transaction counts against", () => {
         if (isFresh) fresh++;
         return null;
       },
-      positionAccount: async () => null,
     };
     const s = new Sponsor({ rpc, sponsor: await generateKeyPairSigner(), policy, limits, accounts: reader, rereadMs: 1, now: () => NOW_MS });
     const named = await Promise.all(Array.from({ length: 20 }, async () => (await generateKeyPairSigner()).address));
@@ -738,13 +781,17 @@ describe("whose allowance a transaction counts against", () => {
     for (const e of await Promise.all(pending)) expect((e as SponsorError).message).toContain("the transaction fails");
   });
 
-  test("closing a position counts against the account the position belongs to", async () => {
-    const [owner, session, stranger] = await keys(3);
+  test("closing a position is not sponsored, with its rent coming back to the sponsor or anyone else: the keeper closes empty positions (review, round 8)", async () => {
+    const [owner, session] = await keys(2);
     const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
-    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[session.address, LIVE]]) }, { [POSITION]: A }));
-    const close = (by: Key) => ({ ...tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: sponsor }), accounts: [...tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer: sponsor }).accounts, { address: by.address, role: AccountRole.READONLY_SIGNER }] });
-    expect((await s.sponsor(await wire(sponsor, [session], [close(session)]))).signature).toBe("sig");
-    await refuses(s.sponsor(await wire(sponsor, [stranger], [close(stranger)])), "acting for its own Tredio account");
+    const { s, sponsor } = await sponsorWith(reader({ [A]: wallet(owner.address, [[session.address, LIVE]]) }));
+    const close = (rentPayer: Address) => {
+      const ix = tredio.getClosePositionInstruction({ series: CONFIG, position: POSITION, rentPayer });
+      return { ...ix, accounts: [...ix.accounts, { address: session.address, role: AccountRole.READONLY_SIGNER }] };
+    };
+    // Beside the account's own deposit, so the transaction acts for an account the session may act for.
+    await refuses(s.sponsor(await wire(sponsor, [session], [await deposit(A, session), close(sponsor)])), "cannot be close_position's rent_payer");
+    await refuses(s.sponsor(await wire(sponsor, [session], [await deposit(A, session), close(owner.address)])), "is not sponsored");
   });
 });
 

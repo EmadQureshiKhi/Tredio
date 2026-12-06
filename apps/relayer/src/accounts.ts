@@ -1,5 +1,5 @@
-// Tredio accounts and positions read on chain for the sponsor (sponsor.ts `actingFor`): who may act for
-// an account (its wallet, its live sessions) and which account a position belongs to. An account seen
+// Tredio accounts read on chain for the sponsor (sponsor.ts `actingFor`): who may act for an account
+// (its wallet, its live sessions). An account seen
 // is kept 15 seconds, so a burst of trades reads it once; one not found is read again next time, so an
 // account opened a moment ago is seen at once; the sponsor reads an account fresh when a cached view
 // does not show its signer (a session granted a moment ago).
@@ -43,11 +43,5 @@ export function chainAccounts(rpc: Rpc<SolanaRpcApi>, program: string, now: () =
         },
         fresh,
       ),
-    positionAccount: (address) =>
-      cached<Address>(`p:${address}`, async () => {
-        const data = await readData(rpc, program, address);
-        if (!data || !startsWith(data, tredio.POSITION_DISCRIMINATOR) || data.length !== tredio.getPositionSize()) return null;
-        return tredio.getPositionDecoder().decode(data).account;
-      }),
   };
 }

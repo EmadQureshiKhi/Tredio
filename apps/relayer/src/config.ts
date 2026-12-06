@@ -29,8 +29,11 @@ const schema = z.object({
   /** x402 verify and settle requests one address may send a minute. */
   /** Below the minute's settlements for everyone, so one address cannot take them all. */
   X402_PER_ADDRESS_PER_MINUTE: z.coerce.number().int().positive().default(10),
-  /** The smallest x402 payment settled, in USDC units (1,000 is 0.001 USDC). */
-  X402_MIN_AMOUNT: z.coerce.bigint().positive().default(1_000n),
+  /**
+   * The smallest x402 payment settled, in USDC units (10,000 is 0.01 USDC, the API's price): settling
+   * costs the sponsor a fee, so it never settles a payment worth less than Tredio charges (review, round 8).
+   */
+  X402_MIN_AMOUNT: z.coerce.bigint().positive().default(10_000n),
   /** Signers with their own per-signer limits, `address:perHour:perDay:solPerDay` comma-separated (the Autopilot executor's session key signs for every account it trades). */
   SIGNER_LIMITS: optional(z.string()),
   /**

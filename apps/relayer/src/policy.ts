@@ -23,10 +23,14 @@ export interface Idl {
 
 /**
  * The IDL account names that hold a rent payer: the only slots of a Tredio or faucet instruction the
- * sponsor may fill. `payer` signs for the rent of what an instruction opens; `rent_payer` is where
- * that rent goes back when it closes (a position's, a market's).
+ * sponsor may fill. `payer` signs for the rent of what an instruction opens. Where rent goes back
+ * (`rent_payer`, when a position closes) is never the sponsor's slot in a transaction it pays for:
+ * the keeper closes empty positions on its own fees, and the rent still returns to whoever paid it.
+ * A refund inside a sponsored transaction would offset, in the sponsor's balance, rent it pays out
+ * beside it (a token account its owner can close and keep), so what the sponsor books would hide it
+ * (independent review, round 8).
  */
-export const RENT_PAYERS: ReadonlySet<string> = new Set(["payer", "rent_payer"]);
+export const RENT_PAYERS: ReadonlySet<string> = new Set(["payer"]);
 
 /** Each instruction's account slots as the program reads them (composites flattened in place), by discriminator in hex. */
 export function slotsOf(idl: Idl): Map<string, InstructionSlots> {
@@ -59,7 +63,6 @@ export const TREDIO_SPONSORED = {
   place: tredio.PLACE_DISCRIMINATOR,
   cancel: tredio.CANCEL_DISCRIMINATOR,
   collect: tredio.COLLECT_DISCRIMINATOR,
-  closePosition: tredio.CLOSE_POSITION_DISCRIMINATOR,
   requestOpen: tredio.REQUEST_OPEN_DISCRIMINATOR,
   requestClose: tredio.REQUEST_CLOSE_DISCRIMINATOR,
   addMargin: tredio.ADD_MARGIN_DISCRIMINATOR,

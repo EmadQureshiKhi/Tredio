@@ -113,16 +113,17 @@ export interface Checked {
   maxFee: number;
   /** Token accounts it opens on the sponsor's rent, each the destination of a withdrawal beside it (see `TokenAccountLedger`). */
   tokenAccounts: TokenAccountClaim[];
+  /** Where each of those token accounts is opened: the index of its idempotent create in the transaction. */
+  openings: Array<{ tokenAccount: Address; instruction: number }>;
 }
 
 /**
  * A Tredio account a sponsored instruction names, and how its signer's right to act for it is shown:
  * - open: the instruction opens it (the program needs an activation ticket the backend signs only for a solved sign-up);
  * - passkey: an owner request whose passkey assertion the program verifies (any key may carry it);
- * - named: its `account` slot, for which a signer must be the account's wallet or one of its live sessions (read on chain);
- * - position: a position whose account is read on chain, then as `named`.
+ * - named: its `account` slot, for which a signer must be the account's wallet or one of its live sessions (read on chain).
  */
-export type Act = { kind: "open" | "passkey" | "named"; account: Address } | { kind: "position"; position: Address };
+export type Act = { kind: "open" | "passkey" | "named"; account: Address };
 
 /** A Tredio account as the sponsor reads it on chain: who may act for it. */
 export interface AccountView {
@@ -132,12 +133,10 @@ export interface AccountView {
   sessions: ReadonlyArray<{ key: Address; expires: bigint }>;
 }
 
-/** Reads Tredio accounts and positions on chain (accounts.ts caches them briefly). */
+/** Reads Tredio accounts on chain (accounts.ts caches them briefly). */
 export interface AccountReader {
   /** `fresh` skips the cache: a session granted a moment ago is not in a view read before it. */
   account(address: Address, fresh?: boolean): Promise<AccountView | null>;
-  /** The account a position belongs to. */
-  positionAccount(address: Address): Promise<Address | null>;
 }
 
 /** The wait before the sponsor reads an account one last time for a signer it does not show yet. */
@@ -190,6 +189,21 @@ const MAX_UNITS = 1_400_000;
  * holding (53) and the surfacer's earner (57), about 0.0061 SOL; an account (413 bytes) is 0.0038.
  */
 export const RENT_HOLD_LAMPORTS = 10_000_000;
+/**
+ * Shares of the sponsor's hourly and daily SOL budgets that a group may use together, so no group can
+ * use up what passkey accounts, which have no SOL of their own, depend on (independent review, round 8):
+ * - self-opened: accounts opened on their own rent (no ticket, so no sign-up puzzle), which cost only
+ *   rent to make however many earn an allowance; their owners have SOL, and past the share the app
+ *   falls back to the wallet paying;
+ * - x402: settling payments to the treasury, which anyone holding a little USDC can ask for.
+ */
+export const GROUP_SHARES = { "self-opened": 0.2, x402: 0.1 } as const;
+export type Group = keyof typeof GROUP_SHARES;
+export const SELF_OPENED_SHARE = GROUP_SHARES["self-opened"];
+const GROUP_FULL: Record<Group, string> = {
+  "self-opened": "Accounts opened without a sign-up share a fifth of the sponsor's budget, used up for now; your wallet can pay instead.",
+  x402: "The sponsor's share for settling payments is used up for now; try again in a little while.",
+};
 /** Requests checked, simulated or sent at once; more are answered 429. */
 export const MAX_IN_FLIGHT = 32;
 
@@ -198,6 +212,26 @@ export const priorityFee = (microLamportsPerCu: bigint, units: number): number =
 
 /** The accounts of the Associated Token program's create instructions, in order. */
 const ATA_ACCOUNTS = ["funding account", "token account", "owner", "mint", "system program", "token program"];
+/** A token account's size in bytes (its rent is read from the cluster). */
+const TOKEN_ACCOUNT_SIZE = 165;
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+
+/**
+ * Whether a simulation's inner instructions show the token account opened by the instruction at
+ * `index`: the Associated Token program calls the System program to create it (or, for an address
+ * already holding lamports, to allocate it) only when it is not there yet. Anything the sponsor
+ * cannot read as that counts as not opened.
+ */
+export function createdIn(inner: unknown, index: number, tokenAccount: Address): boolean {
+  if (!Array.isArray(inner)) return false;
+  const group = inner.find((g) => (g as { index?: unknown })?.index === index) as { instructions?: unknown } | undefined;
+  if (!group || !Array.isArray(group.instructions)) return false;
+  return group.instructions.some((i) => {
+    const x = i as { programId?: unknown; parsed?: { type?: unknown; info?: { newAccount?: unknown; account?: unknown } } };
+    if (x.programId !== SYSTEM_PROGRAM || !x.parsed) return false;
+    return (x.parsed.type === "createAccount" && x.parsed.info?.newAccount === tokenAccount) || (x.parsed.type === "allocate" && x.parsed.info?.account === tokenAccount);
+  });
+}
 const PROGRAM_NAMES: Record<string, string> = { [COMPUTE_BUDGET]: "the compute budget program", [ED25519]: "the Ed25519 precompile", [SECP256R1]: "the secp256r1 precompile", [MEMO]: "a memo" };
 
 /** What each account slot of one instruction is, for the sponsor's own address and for lookup tables. */
@@ -262,7 +296,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
   const names: string[] = [];
   const acts: Act[] = [];
   /** Token accounts opened on the sponsor's rent (with the wallet each belongs to), and the destinations of withdrawals in this transaction (with the account each withdraws from). */
-  const opened: Array<{ tokenAccount: Address; owner: Address | undefined }> = [];
+  const opened: Array<{ tokenAccount: Address; owner: Address | undefined; instruction: number }> = [];
   const destinations: Array<{ destination: Address; account: Address | undefined }> = [];
   let openings = 0;
   let price = 0n;
@@ -281,7 +315,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       if (++openings > 1) throw new SponsorError("a sponsored transaction opens at most one token account");
       const opens = keys[ix.accountIndices?.[1] ?? keys.length];
       if (!opens) throw new SponsorError("a sponsored token account must be named in full");
-      opened.push({ tokenAccount: opens, owner: keys[ix.accountIndices?.[2] ?? keys.length] });
+      opened.push({ tokenAccount: opens, owner: keys[ix.accountIndices?.[2] ?? keys.length], instruction: msg.instructions.indexOf(ix) });
     }
     if (program === COMPUTE_BUDGET) {
       const d = ix.data ?? new Uint8Array();
@@ -319,7 +353,6 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
       };
       const account = at("account");
       if (account) acts.push({ kind: name === "openWalletAccount" || name === "openPasskeyAccount" ? "open" : name === "ownerCallPasskey" ? "passkey" : "named", account });
-      else if (name === "closePosition" && at("position")) acts.push({ kind: "position", position: at("position")! });
       if (name === "ownerCall" || name === "ownerCallPasskey") {
         const action = ownerAction(name, ix.data!);
         if (action?.__kind === "Withdraw") destinations.push({ destination: action.destination, account });
@@ -358,7 +391,7 @@ export async function check(wireBase64: string, sponsor: Address, policy: Policy
     others.push(s);
   }
   if (!first) throw new SponsorError("a sponsored transaction needs a signer besides the sponsor");
-  return { tx, signer: first, signers: others, acts, programs, instructions: names, maxFee, tokenAccounts };
+  return { tx, signer: first, signers: others, acts, programs, instructions: names, maxFee, tokenAccounts, openings: opened.map((o) => ({ tokenAccount: o.tokenAccount, instruction: o.instruction })) };
 }
 
 /** An owner request's action, or null when its data does not decode. */
@@ -446,6 +479,22 @@ export class Sponsor {
     this.day = new Window(86_400_000, d.now);
   }
 
+  private rent: Promise<number> | null = null;
+  /** The rent of one token account (165 bytes) on this cluster, read once. */
+  private tokenAccountRent(): Promise<number> {
+    this.rent ??= this.d.rpc
+      .getMinimumBalanceForRentExemption(BigInt(TOKEN_ACCOUNT_SIZE))
+      .send()
+      .then(
+        (v) => Number(v),
+        (e: unknown) => {
+          this.rent = null;
+          throw e;
+        },
+      );
+    return this.rent;
+  }
+
   /** Checks, simulates, signs and sends; returns the signature. */
   async sponsor(wireBase64: string): Promise<{ signature: string; lamports: number }> {
     if (this.inFlight >= (this.d.maxInFlight ?? MAX_IN_FLIGHT)) {
@@ -468,21 +517,30 @@ export class Sponsor {
       }
       if (this.used(this.day, `lamports:${own.bucket}`) >= own.lamportsPerDay) throw new SponsorError(`This account used its free SOL for today.${grows}`, 429);
       this.checkBudget();
+      const group: Group | null = own.allowed?.standing.selfOpened && own.allowed.standing.label === 0 ? "self-opened" : null;
+      if (group) this.checkGroupBudget(group);
       // A request the program has not accepted yet (an opening, a passkey request) is held under the key
       // that sent it, and booked to its account only once its simulation passes: forged requests naming
       // someone's account, however many are in flight, never use up that account's allowance.
-      hold = this.hold(own.heldAs, c.maxFee + RENT_HOLD_LAMPORTS, own.bucket);
+      hold = this.hold(own.heldAs, c.maxFee + RENT_HOLD_LAMPORTS, own.bucket, group);
       const signed = await partiallySignTransaction([this.d.sponsor.keyPair], c.tx);
       const wire = getBase64EncodedWireTransaction(signed);
-      // Simulate with every signature in place, reading the sponsor's balance before and after.
+      // Simulate with every signature in place, reading the sponsor's balance before and after. Nothing
+      // in a sponsored transaction pays the sponsor (see RENT_PAYERS), so what leaves its balance is
+      // what it pays out, never netted against a refund.
       const before = (await this.d.rpc.getBalance(this.d.sponsor.address, { commitment: "confirmed" }).send()).value;
       const sim = await this.d.rpc
-        .simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed", accounts: { addresses: [this.d.sponsor.address], encoding: "base64" } })
+        .simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed", innerInstructions: true, accounts: { addresses: [this.d.sponsor.address], encoding: "base64" } })
         .send();
       if (sim.value.err) throw new SponsorError(`the transaction fails: ${JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`, 400, [...(sim.value.logs ?? [])].slice(-12));
       const after = sim.value.accounts?.[0]?.lamports ?? before;
+      // A token account the simulation found already there cost nothing in it, but its owner can close
+      // it before the transaction lands, and then the sponsor pays its rent after all: such an opening
+      // is booked at the full rent (independent review, round 8).
+      const unseen = c.openings.filter((o) => !createdIn(sim.value.innerInstructions, o.instruction, o.tokenAccount)).length;
+      const unseenRent = unseen > 0 ? unseen * (await this.tokenAccountRent()) : 0;
       // The fee is charged on top of what the simulation shows moving.
-      const lamports = Math.max(0, Number(before - BigInt(after))) + LAMPORTS_PER_SIGNATURE * Object.keys(signed.signatures).length;
+      const lamports = Math.max(0, Number(before - BigInt(after))) + unseenRent + LAMPORTS_PER_SIGNATURE * Object.keys(signed.signatures).length;
       hold.resize(lamports);
       // A token account it opens is claimed now, once the simulation showed the transaction works (a
       // failing or forged one claims nothing), and before it goes out: a claim that exists already means
@@ -526,7 +584,8 @@ export class Sponsor {
    */
   reserve(lamports: number): Hold {
     this.checkBudget();
-    return this.hold(null, lamports);
+    this.checkGroupBudget("x402");
+    return this.hold(null, lamports, null, "x402");
   }
 
   /**
@@ -546,8 +605,7 @@ export class Sponsor {
     for (const act of c.acts) {
       // Not proven here: the program checks the activation ticket or the passkey's assertion, which the simulation runs.
       if (act.kind === "open" || act.kind === "passkey") return { account: act.account, proven: false };
-      const account = act.kind === "position" ? await reader.positionAccount(act.position) : act.account;
-      if (!account) continue;
+      const account = act.account;
       if (mayAct(await reader.account(account))) return { account, proven: true };
       if (!named.includes(account)) named.push(account);
     }
@@ -640,17 +698,31 @@ export class Sponsor {
     if (this.used(this.hour, "lamports") >= l.lamportsPerHour || this.used(this.day, "lamports") >= l.lamportsPerDay) throw new SponsorError("the sponsor reached its budget for now; try again in a little while", 503);
   }
 
+  /** A group's share of the sponsor's budgets (GROUP_SHARES). */
+  private checkGroupBudget(group: Group): void {
+    const l = this.d.limits;
+    const key = `lamports:group:${group}`;
+    const share = GROUP_SHARES[group];
+    if (this.used(this.hour, key) >= l.lamportsPerHour * share || this.used(this.day, key) >= l.lamportsPerDay * share) throw new SponsorError(GROUP_FULL[group], group === "x402" ? 503 : 429);
+  }
+
+  /** What each group has used of the sponsor's budgets in the last hour and day (lamports). */
+  groupSpend(): Record<Group, { lastHour: number; lastDay: number }> {
+    const of = (g: Group) => ({ lastHour: this.hour.sum(`lamports:group:${g}`), lastDay: this.day.sum(`lamports:group:${g}`) });
+    return { "self-opened": of("self-opened"), x402: of("x402") };
+  }
+
   /**
    * Holds `lamports` (and one transaction for `signer`) until committed or released, whichever comes
-   * first; a commit books the spend under `bookAs` (default `signer`).
+   * first; a commit books the spend under `bookAs` (default `signer`), and under `group` when given.
    */
-  private hold(signer: string | null, lamports: number, bookAs: string | null = signer): Hold {
+  private hold(signer: string | null, lamports: number, bookAs: string | null = signer, group: Group | null = null): Hold {
     const bump = (key: string, by: number) => {
       const v = (this.held.get(key) ?? 0) + by;
       if (v > 0) this.held.set(key, v);
       else this.held.delete(key);
     };
-    const lamportKeys = signer ? ["lamports", `lamports:${signer}`] : ["lamports"];
+    const lamportKeys = [...(signer ? ["lamports", `lamports:${signer}`] : ["lamports"]), ...(group ? [`lamports:group:${group}`] : [])];
     let amount = lamports;
     let open = true;
     const close = () => {
@@ -672,6 +744,10 @@ export class Sponsor {
         if (!close()) return;
         this.hour.add("lamports", n);
         this.day.add("lamports", n);
+        if (group) {
+          this.hour.add(`lamports:group:${group}`, n);
+          this.day.add(`lamports:group:${group}`, n);
+        }
         if (bookAs) {
           this.hour.add(`tx:${bookAs}`);
           this.day.add(`tx:${bookAs}`);
