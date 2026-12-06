@@ -54,8 +54,12 @@ export const ALLOWANCE = {
   max: { perDay: 2_000, solPerDay: 0.25 },
   /** Transactions an hour: a quarter of the day's, within these bounds (a new account may spend its day in one sitting). */
   hour: { min: 60, max: 240 },
-  /** Days with trades an account opened on its own rent (no ticket, no puzzle) needs before the sponsor pays for it. */
-  selfOpenedDays: 3,
+  /**
+   * Days with trades an account opened on its own rent (no ticket, no puzzle) needs before the sponsor pays
+   * for it: one, so a wallet that opened its account through a Blink is sponsored in the app once that trade
+   * lands; such accounts together use at most a fifth of the sponsor's budget (apps/relayer GROUP_SHARES).
+   */
+  selfOpenedDays: 1,
 } as const;
 
 /**
@@ -74,7 +78,7 @@ export const UNKNOWN_KEY_ALLOWANCE: Allowance = { perHour: 20, perDay: 20, solPe
 export function allowanceOf(s: Standing): Allowance {
   const a = ALLOWANCE;
   // An account opened on its own rent skipped the sign-up puzzle, so opening many costs only rent; until it
-  // has traded on a few days, the sponsor pays nothing for it (its owner has SOL: the app falls back to the wallet paying).
+  // has traded on a day, the sponsor pays nothing for it (its owner has SOL: the app falls back to the wallet paying).
   if (s.selfOpened && s.label === 0 && s.activeDays < a.selfOpenedDays) return { perHour: 0, perDay: 0, solPerDay: 0 };
   const hundreds = Math.max(0, s.volumeUsdc) / 100;
   const days = Math.max(0, s.activeDays);
