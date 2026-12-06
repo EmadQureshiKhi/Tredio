@@ -506,7 +506,7 @@ describe("a withdrawal's token account is opened on the sponsor's rent once for 
    * account the simulation shows the sponsor creating (its inner instructions), paid from its balance;
    * without it the simulation finds the token account already there.
    */
-  const chain = (o: { simErr?: unknown; opened?: { tokenAccount: Address; instruction: number } } = {}) => {
+  const chain = (o: { simErr?: unknown; opened?: { tokenAccount: Address; instruction: number }; landedCost?: number } = {}) => {
     const sent: string[] = [];
     const inner = o.opened ? [{ index: o.opened.instruction, instructions: [{ programId: "11111111111111111111111111111111", program: "system", parsed: { type: "createAccount", info: { newAccount: o.opened.tokenAccount, lamports: String(RENT), space: "165" } } }] }] : [];
     const rpc = {
@@ -514,6 +514,8 @@ describe("a withdrawal's token account is opened on the sponsor's rent once for 
       getMinimumBalanceForRentExemption: () => ({ send: async () => BigInt(RENT) }),
       simulateTransaction: () => ({ send: async () => ({ value: { err: o.simErr ?? null, logs: [], innerInstructions: inner, accounts: [{ lamports: 1_000_000_000 - (o.opened ? RENT : 0) }] } }) }),
       sendTransaction: (wire: string) => ({ send: async () => (sent.push(wire), `sig${sent.length}`) }),
+      // What the landed transaction cost the sponsor, as the chain records it (unknown until asked about).
+      getTransaction: () => ({ send: async () => (o.landedCost === undefined ? null : { meta: { preBalances: [1_000_000_000n], postBalances: [BigInt(1_000_000_000 - o.landedCost)] } }) }),
     } as never;
     return { rpc, sent };
   };
@@ -595,6 +597,30 @@ describe("a withdrawal's token account is opened on the sponsor's rent once for 
     expect(whenPaid).toBeGreaterThanOrEqual(RENT);
     expect(whenPaid).toBeLessThan(2 * RENT);
     expect(whenThere).toBe(whenPaid);
+  });
+
+  test("once a transaction lands, what it cost on chain is booked when it is more than the simulation showed, and never less (review, round 8)", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    // A withdrawal whose destination was there when simulated, closed and opened again on the sponsor's rent before it landed.
+    const raced = new Sponsor({ rpc: chain({ landedCost: RENT + 10_000 }).rpc, sponsor: sponsorKey, policy, limits: roomy, reconcileDelaysMs: [0] });
+    const t = await build({ sponsorKey, ixs: [ownerRequest(false)] });
+    const { lamports } = await raced.sponsor(t.wire);
+    expect(lamports).toBeLessThan(RENT);
+    await raced.settled();
+    expect(raced.budgets().spentLastDay).toBe(RENT + 10_000);
+    expect(raced.reconciled).toBe(RENT + 10_000 - lamports);
+    expect((await raced.usage(t.user)).lamportsLastDay).toBe(RENT + 10_000);
+    // Cheaper on chain than simulated: the booking stands.
+    const cheaper = new Sponsor({ rpc: chain({ landedCost: 1 }).rpc, sponsor: sponsorKey, policy, limits: roomy, reconcileDelaysMs: [0] });
+    const { lamports: booked } = await cheaper.sponsor((await build({ sponsorKey, ixs: [ownerRequest(false)] })).wire);
+    await cheaper.settled();
+    expect(cheaper.budgets().spentLastDay).toBe(booked);
+    // Not found within the waits: the simulation's booking stands, and the sponsor says so.
+    const logs: string[] = [];
+    const lost = new Sponsor({ rpc: chain().rpc, sponsor: sponsorKey, policy, limits: roomy, reconcileDelaysMs: [0, 0], log: (_, m) => logs.push(m) });
+    await lost.sponsor((await build({ sponsorKey, ixs: [ownerRequest(false)] })).wire);
+    await lost.settled();
+    expect(logs).toContain("not found to reconcile");
   });
 
   test("the simulation's inner instructions show an opening only as the System program creating or allocating that token account under that instruction", () => {

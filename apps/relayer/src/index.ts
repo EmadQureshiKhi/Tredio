@@ -120,6 +120,7 @@ app.get("/health", async (c) => {
       : { label: "Per signer", value: `${limits.perSignerPerHour.toLocaleString("en-US")} transactions an hour, ${limits.perSignerPerDay.toLocaleString("en-US")} a day, ${solText(limits.lamportsPerSignerPerDay)} a day` },
     ...(["self-opened", "x402"] as const).map((g) => ({ label: g === "x402" ? "x402 settlements today" : "Self-opened accounts today", value: `${solText(sponsor.groupSpend()[g].lastDay)} of ${solText(limits.lamportsPerDay * GROUP_SHARES[g])} (their share)` })),
     { label: "Sponsored", value: `${sponsor.sponsored} (${sponsor.refused} refused) since start` },
+    { label: "Booked after landing", value: `${solText(sponsor.reconciled)} more than simulations showed, since start` },
     ...(signerLimits.size ? [{ label: "Own limits", value: `${signerLimits.size} ${signerLimits.size === 1 ? "key" : "keys"}` }] : []),
   ];
   return c.json({ ok: funded, service: "sponsor", startedAt: STARTED_AT, sponsor: { address: key.address, sol, min: cfg.MIN_BALANCE_SOL }, facts, sponsored: sponsor.sponsored, refused: sponsor.refused, x402: x402.stats, spentSol: { lastHour: b.spentLastHour / 1e9, lastDay: b.spentLastDay / 1e9 }, budgetSol: { perHour: limits.lamportsPerHour / 1e9, perDay: limits.lamportsPerDay / 1e9 }, alerts, lastWorkAt: Math.floor(Date.now() / 1000) }, funded ? 200 : 503);

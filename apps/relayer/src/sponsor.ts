@@ -200,6 +200,8 @@ export const RENT_HOLD_LAMPORTS = 10_000_000;
 export const GROUP_SHARES = { "self-opened": 0.2, x402: 0.1 } as const;
 export type Group = keyof typeof GROUP_SHARES;
 export const SELF_OPENED_SHARE = GROUP_SHARES["self-opened"];
+/** Waits before each read of a sent transaction, until it is found (about a minute in all). */
+export const RECONCILE_DELAYS_MS = [3_000, 5_000, 10_000, 15_000, 30_000] as const;
 const GROUP_FULL: Record<Group, string> = {
   "self-opened": "Accounts opened without a sign-up share a fifth of the sponsor's budget, used up for now; your wallet can pay instead.",
   x402: "The sponsor's share for settling payments is used up for now; try again in a little while.",
@@ -429,6 +431,8 @@ export function redact(message: string): string {
 
 export interface SponsorDeps {
   rpc: Rpc<SolanaRpcApi>;
+  /** Waits before each read of a sent transaction to reconcile what it cost (RECONCILE_DELAYS_MS; tests pass short ones). */
+  reconcileDelaysMs?: readonly number[];
   sponsor: KeyPairSigner;
   policy: Policy;
   limits: Limits;
@@ -473,6 +477,8 @@ export class Sponsor {
   sponsored = 0;
   refused = 0;
   spentLamports = 0;
+  /** Lamports booked after landing beyond what simulations showed (`reconcile`). */
+  reconciled = 0;
 
   constructor(private readonly d: SponsorDeps) {
     this.hour = new Window(3_600_000, d.now);
@@ -559,6 +565,7 @@ export class Sponsor {
       }
       const signature = await this.d.rpc.sendTransaction(wire, { encoding: "base64", skipPreflight: true, maxRetries: 3n }).send();
       hold.commit(lamports);
+      this.track(this.reconcile(signature, lamports, own.bucket, group));
       this.sponsored++;
       this.d.log?.({ signer: c.signer, bucket: own.bucket, lamports, signature, instructions: c.instructions.join(",") }, "sponsored");
       return { signature, lamports };
@@ -691,6 +698,54 @@ export class Sponsor {
   /** Booked plus held by requests in flight. */
   private used(w: Window, key: string): number {
     return w.sum(key) + (this.held.get(key) ?? 0);
+  }
+
+  private reconciling = new Set<Promise<void>>();
+  private track(p: Promise<void>): void {
+    this.reconciling.add(p);
+    void p.finally(() => this.reconciling.delete(p));
+  }
+
+  /** Resolves once every sent transaction's cost has been reconciled (tests, and a clean stop). */
+  async settled(): Promise<void> {
+    while (this.reconciling.size) await Promise.all([...this.reconciling]);
+  }
+
+  /**
+   * Once a sponsored transaction lands, what it cost the sponsor on chain (its balance change as the fee
+   * payer) is booked on top of what the simulation showed, when it is more: an account the simulation found
+   * already there may be closed before the transaction lands and opened again on the sponsor's rent (a
+   * token account's owner can close it at any time; the faucet's draw opens one). Only ever adds, so a
+   * booking the simulation overstated stays as it is (independent review, round 8).
+   */
+  private async reconcile(signature: string, booked: number, bucket: string, group: Group | null): Promise<void> {
+    for (const wait of this.d.reconcileDelaysMs ?? RECONCILE_DELAYS_MS) {
+      // Unreferenced: a reconcile still waiting never keeps the process alive on its own.
+      await new Promise<void>((r) => (setTimeout(r, wait) as { unref?: () => void }).unref?.());
+      let tx: { meta: { preBalances: readonly (bigint | number)[]; postBalances: readonly (bigint | number)[] } | null } | null;
+      try {
+        tx = (await this.d.rpc.getTransaction(signature as never, { commitment: "confirmed", maxSupportedTransactionVersion: 0, encoding: "base64" }).send()) as typeof tx;
+      } catch {
+        continue;
+      }
+      if (!tx?.meta) continue;
+      const actual = Number(BigInt(tx.meta.preBalances[0] ?? 0) - BigInt(tx.meta.postBalances[0] ?? 0));
+      const extra = actual - booked;
+      if (extra > 0) {
+        this.hour.add("lamports", extra);
+        this.day.add("lamports", extra);
+        this.day.add(`lamports:${bucket}`, extra);
+        if (group) {
+          this.hour.add(`lamports:group:${group}`, extra);
+          this.day.add(`lamports:group:${group}`, extra);
+        }
+        this.spentLamports += extra;
+        this.reconciled += extra;
+        this.d.log?.({ signature, bucket, booked, actual, extra }, "reconciled");
+      }
+      return;
+    }
+    this.d.log?.({ signature, bucket, booked }, "not found to reconcile");
   }
 
   private checkBudget(): void {
