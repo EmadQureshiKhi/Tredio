@@ -86,6 +86,10 @@ describe("IndexerReader", () => {
     });
   });
 
+  test("trading accounts by who runs them", async () => {
+    expect(await ix.accountsByLabel()).toEqual({ people: 2, house: 1, demo: 0 });
+  });
+
   test("the oracle's last run with its signer count, and settlements", async () => {
     expect(await ix.oracle(NOW)).toEqual({ lastRun: { runId: 41, updated: 3, rejected: 0, signers: 3, at: NOW - 100, signature: "runsig" }, lastSettlementAt: NOW - 3000, settlements24h: 1 });
   });

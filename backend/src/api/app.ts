@@ -1144,7 +1144,7 @@ export function createApp(d: AppDeps): Hono {
   // Public status: every service, the oracle and the chain head, as up or down. Cached briefly. It answers
   // 503 when something is down, for uptime monitors; `?soft=1` answers 200 with the same body, so the
   // app, which shows what is down, logs no failed request in the browser.
-  let statusCache: { at: number; body: Awaited<ReturnType<typeof status>> } | null = null;
+  let statusCache: { at: number; body: Awaited<ReturnType<typeof status>>; accounts: { people: number; house: number; demo: number } | null } | null = null;
   // The enclave signer: Google's attestation, every claim the signer set relies on, and the raw token
   // so anyone can check it again. One check at a time, each outbound request within 8 s; a verified
   // view is kept five minutes, any other thirty seconds (enclave.ts).
@@ -1172,9 +1172,12 @@ export function createApp(d: AppDeps): Hono {
           },
           Math.floor(now() / 1000),
         ),
+        // Who the trading accounts belong to, from the indexer (null without one): it never decides `ok`.
+        accounts: d.indexer ? await d.indexer.accountsByLabel().catch(() => null) : null,
       };
     }
-    return c.json(statusCache.body, statusCache.body.ok || c.req.query("soft") === "1" ? 200 : 503);
+    const body = { ...statusCache.body, accounts: statusCache.accounts };
+    return c.json(body, statusCache.body.ok || c.req.query("soft") === "1" ? 200 : 503);
   });
 
   return app;

@@ -525,6 +525,8 @@ export interface SystemStatus {
   /** The oracle: freshness, the registry's signer set and the threshold of signatures a report needs. */
   oracle: { ok: boolean; lastUpdateAgeSec: number | null; lastRunId: string | null; staleTrends: number; /** Live trends held for want of a second live source (older APIs omit it). */ heldTrends?: number; signers: string[]; threshold: number | null };
   chain: { ok: boolean; ageSec: number | null; slot: number | null };
+  /** Trading accounts by who runs them, from Tredio's indexer: people, the house market maker, the team's demo traders and test accounts (null without the indexer; older APIs omit it). */
+  accounts?: { people: number; house: number; demo: number } | null;
   programs: Array<{ name: string; address: string; explorer: string }>;
   usdcMint: string;
   aiReviews: boolean;

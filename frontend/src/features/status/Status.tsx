@@ -182,8 +182,18 @@ function ChainCard({ s, since }: { s: SystemStatus; since: number }) {
       <div className="flex flex-col gap-2 border-t border-line pt-4">
         <Fact label="Block age" value={age2 === null ? "-" : age(age2)} tone={s.chain.ok ? undefined : "warn"} />
         <Fact label="Paused" value={paused === null ? "-" : paused.length === 0 ? "nothing" : paused.join(", ")} tone={paused?.length ? "warn" : undefined} />
+        {s.accounts ? (
+          <Fact
+            label="Trading accounts"
+            value={`${integer(s.accounts.people)} ${s.accounts.people === 1 ? "person" : "people"}, ${integer(s.accounts.demo)} demo, ${integer(s.accounts.house)} house`}
+            testId="accounts-by-label"
+          />
+        ) : null}
       </div>
-      <p className="text-[13px] leading-5 text-text-2">Every market, account and session lives in the Tredio program on Solana. Slots land about every 400 ms; a trade from a session confirms in a second or two.</p>
+      <p className="text-[13px] leading-5 text-text-2">
+        Every market, account and session lives in the Tredio program on Solana. Slots land about every 400 ms; a trade from a session confirms in a second or two.
+        {s.accounts ? " Demo traders, test accounts and the house market maker are the team's own, labelled on chain." : ""}
+      </p>
     </Card>
   );
 }

@@ -228,6 +228,13 @@ export class IndexerReader {
     };
   }
 
+  /** Trading accounts by who runs them (label 0 a person, 1 the house market maker, 2 the team's demo traders and test accounts). */
+  async accountsByLabel(): Promise<{ people: number; house: number; demo: number }> {
+    const rows = await this.sql<{ label: number; n: string }[]>`SELECT label, count(*) AS n FROM ${this.t("accounts")} GROUP BY label`;
+    const of = (label: number) => num(rows.find((r) => Number(r.label) === label)?.n);
+    return { people: of(0), house: of(1), demo: of(2) };
+  }
+
   /** Labels of `accounts` (0 for one the indexer has not seen open). */
   async labels(accounts: readonly string[]): Promise<Map<string, AccountLabel>> {
     if (accounts.length === 0) return new Map();
