@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, getAddressDecoder, getAddressEncoder, getBase58Decoder, getBase64Encoder, getProgramDerivedAddress } from "@solana/kit";
-import { attestationKeys, checkTransaction, createRpc, Identifiers, programAccountAddresses, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, checkTransaction, createRpc, Identifiers, pnl, programAccountAddresses, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
 import { readRpc, rpcRoute } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -239,7 +239,7 @@ async function measureMoney() {
     coins: sum(curves, (c) => BigInt(c.data.math.reserve + c.data.math.floorReserve + c.data.math.graduationLiquidity + c.data.poolQuote)),
   };
   const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
-  return { accounts, series, markets, perps, parts, owed, vault, fromSlot, toSlot };
+  return { accounts, series, markets, perps, parts, owed, vault, pool, fromSlot, toSlot };
 }
 /** Program transactions that landed after `fromSlot` and up to `toSlot`, or null when the newest 1,000 do not reach back that far. */
 async function landedWithin(fromSlot: bigint, toSlot: bigint): Promise<number | null> {
@@ -258,7 +258,7 @@ for (let i = 0; i < 8; i++) {
 }
 const quiet = reads.find((r) => r.landed === 0);
 const money = quiet ?? reads[reads.length - 1]!;
-const { accounts, series, markets, perps, parts, owed, vault } = money;
+const { accounts, series, markets, perps, parts, owed, vault, pool } = money;
 // Trading accounts of the first layout (209 bytes, opened in the first devnet trials) keep their USDC at byte 115; the current
 // program cannot read them, so what they hold stays in the vault beyond what it owes.
 const FIRST_LAYOUT_SIZE = 209n;
@@ -272,8 +272,30 @@ const span = `slots ${money.fromSlot}${money.toSlot !== money.fromSlot ? ` to ${
 // shortfall shows in each of them, while a trade landing inside a pass moves money between parts.
 const solvent = quiet ? vault >= owed : reads.every((r) => r.vault >= r.owed);
 const how = quiet ? `read in one pass at ${span}, no program transaction within it${reads.length > 1 ? ` (pass ${reads.length} of ${reads.length})` : ""}` : `trades landed within every one of ${reads.length} passes; each must hold`;
-check("The vault holds at least everything the program owes", solvent, `${how}: vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
+check("The vault holds at least every balance the program records (its ledgers)", solvent, `${how}: vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
 info("What is owed", Object.entries(parts).filter(([, v]) => v > 0n).map(([k, v]) => `${k} ${usdc(v)}`).join(", "));
+// The ledgers count the perps pool at its cash and the margins it holds; what it would pay if every open
+// position closed now depends on the index. Each position's equity at its trend's index (funding left out:
+// it passes between longs and shorts and the pool keeps the rest) is what the pool pays back, none below zero.
+const indexOf = new Map(reg.trends.map((t) => [t.number, BigInt(t.index)]));
+const openPerps = perps.filter((p) => p.data.state === 1);
+let payout = 0n;
+let unpriced = 0;
+for (const p of openPerps) {
+  const index = indexOf.get(p.data.trendNumber);
+  if (index === undefined) {
+    unpriced++;
+    continue;
+  }
+  const e = p.data.margin + pnl(p.data, index);
+  if (e > 0n) payout += e;
+}
+const poolHolds = pool.cash + pool.totalMargin;
+check(
+  "The perps pool could pay every open position closed at its trend's index now",
+  poolHolds >= payout,
+  `pool ${usdc(poolHolds)} USDC (cash ${usdc(pool.cash)}, margins ${usdc(pool.totalMargin)}) against ${usdc(payout)} owed to ${openPerps.length} open positions${unpriced ? ` (${unpriced} on a trend no longer in the registry not priced)` : ""}`,
+);
 
 console.log("\nSeries");
 const settled = series.filter((s) => s.data.outcome === 1 || s.data.outcome === 2);
