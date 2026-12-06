@@ -10,7 +10,8 @@
  * took them and that report's time, then finds the report transactions that carried those updates
  * among the ones the coordinator's key sent (`enclave.coordinator` in deployments/<cluster>.json pays
  * for every report; the registry's own history is searched too, since anyone may submit a signed
- * report), checks each one's Ed25519 signatures against the registry's signer set, measures each
+ * report; a trend listed since its last report took its index from the listing, which is matched the
+ * same way), checks each one's Ed25519 signatures against the registry's signer set, measures each
  * trend from its published readings at its report's observation time (`measure` in
  * packages/sdk/src/method.ts, the dated method in force then) and compares with the signed index, to
  * 0.01 points. A report with 25 or more live trends splits over transactions, and a trend that did not
@@ -23,7 +24,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Signature } from "@solana/kit";
-import { type CheckedTx, checkTransaction, Identifiers, measure, methodAt, type Readings, readRegistry, signaturesOf, toIndexUnits } from "@tredio/sdk";
+import { type CheckedTx, checkTransaction, decodeListing, Identifiers, measure, methodAt, type Readings, readRegistry, signaturesOf, toIndexUnits } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -57,14 +58,22 @@ async function readApi(): Promise<ApiTrend[]> {
   return ((await res.json()) as { trends: ApiTrend[] }).trends;
 }
 
+/** The signed value a trend took at its `updatedAt`: an update in a report, or its listing. */
+interface Signed {
+  tx: CheckedTx;
+  kind: "report" | "listing";
+  observedAt: number;
+  index: bigint;
+}
+
 /**
- * For each trend, the report transaction that carried its update at its `updatedAt`: the coordinator's
- * own history first, then the registry's (pages of trades between reports), newest first, back to the
- * oldest of those times.
+ * For each trend, the report (or listing) transaction that carried its value at its `updatedAt`: the
+ * coordinator's own history first, then the registry's (pages of trades between reports), newest
+ * first, back to the oldest of those times.
  */
-async function reportsOf(trends: ApiTrend[]): Promise<Map<number, CheckedTx>> {
+async function reportsOf(trends: ApiTrend[]): Promise<Map<number, Signed>> {
   const want = new Map(trends.map((t) => [t.number, t.updatedAt!]));
-  const found = new Map<number, CheckedTx>();
+  const found = new Map<number, Signed>();
   // A report lands seconds after it is observed.
   const notBefore = Math.min(...want.values()) - 300;
   const lists: Array<[Address, number]> = [...(D.enclave?.coordinator ? [[D.enclave.coordinator, COORDINATOR_LOOK_BACK] as [Address, number]] : []), [registry, REGISTRY_LOOK_BACK]];
@@ -75,16 +84,22 @@ async function reportsOf(trends: ApiTrend[]): Promise<Map<number, CheckedTx>> {
       if (s.err) continue;
       if (!seen.has(s.signature)) seen.set(s.signature, await checkTransaction(rpc, s.signature as Signature, registry, reg.signers, reg.threshold));
       const t = seen.get(s.signature);
-      if (!t?.report) continue;
-      const observedAt = Number(t.report.observedAt);
-      for (const u of t.report.updates) if (want.get(u.number) === observedAt && !found.has(u.number)) found.set(u.number, t);
+      if (!t?.wellFormed) continue;
+      if (t.report) {
+        const observedAt = Number(t.report.observedAt);
+        for (const u of t.report.updates) if (want.get(u.number) === observedAt && !found.has(u.number)) found.set(u.number, { tx: t, kind: "report", observedAt, index: u.index });
+      } else {
+        const l = decodeListing(t.payload.bytes);
+        const observedAt = l ? Number(l.observedAt) : null;
+        if (l && want.get(l.number) === observedAt && !found.has(l.number)) found.set(l.number, { tx: t, kind: "listing", observedAt, index: l.index });
+      }
     }
   }
   return found;
 }
 
 let trends: ApiTrend[] = [];
-let found = new Map<number, CheckedTx>();
+let found = new Map<number, Signed>();
 let problem = "";
 for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
   if (attempt > 1) await new Promise((r) => setTimeout(r, 5_000));
@@ -107,46 +122,52 @@ if (trends.length === 0) {
   process.exit(1);
 }
 
-const runs = new Map<string, CheckedTx>();
-for (const t of found.values()) runs.set(t.signature, t);
-const newest = [...runs.values()].sort((a, b) => Number(b.report!.observedAt - a.report!.observedAt));
-console.log(`${trends.length} live trends, their latest updates in ${runs.size} report transaction${runs.size === 1 ? "" : "s"}:`);
-for (const t of newest) {
-  const n = t.report!.updates.filter((u) => found.get(u.number) === t).length;
-  console.log(
-    `  run ${t.report!.runId}, observed ${new Date(Number(t.report!.observedAt) * 1000).toISOString()}: ${n} trend${n === 1 ? "" : "s"}, ${t.payload.signers.length} valid signatures from the registry's set (${reg.threshold} of ${reg.signers.length} needed): ${t.ok ? "verified" : "NOT VERIFIED"}, ${t.signature}`,
-  );
+const runs = new Map<string, Signed>();
+for (const f of found.values()) if (!runs.has(f.tx.signature)) runs.set(f.tx.signature, f);
+const newest = [...runs.values()].sort((a, b) => b.observedAt - a.observedAt);
+const failures: string[] = [];
+const notes: string[] = [];
+console.log(`${trends.length} live trends, their latest signed values in ${runs.size} transaction${runs.size === 1 ? "" : "s"}:`);
+for (const f of newest) {
+  const t = f.tx;
+  const n = [...found.values()].filter((x) => x.tx === t).length;
+  const what = f.kind === "report" ? `run ${t.report!.runId}` : "listing";
+  // A landed report or listing met the signer set in force when it landed (the program checks it); a key
+  // rotated out since leaves it short of today's set, and pnpm audit:index judges it by the set then.
+  const inSet = t.payload.signers.filter((k) => reg.signers.includes(k)).length;
+  const verdict = t.ok ? "verified" : t.payload.signers.length >= reg.threshold ? `${inSet} of them in today's set, a key rotated out since (pnpm audit:index judges it by the set then)` : "NOT VERIFIED";
+  if (!t.ok && t.payload.signers.length >= reg.threshold) notes.push(`${what}: signed before a signer rotation`);
+  if (!t.ok && t.payload.signers.length < reg.threshold) failures.push(`${what}: its signatures do not meet the threshold`);
+  console.log(`  ${what}, observed ${new Date(f.observedAt * 1000).toISOString()}: ${n} trend${n === 1 ? "" : "s"}, ${t.payload.signers.length} valid signatures (${reg.threshold} of ${reg.signers.length} needed): ${verdict}, ${t.signature}`);
 }
-const at = newest[0] ? Number(newest[0].report!.observedAt) : Math.floor(Date.now() / 1000);
+const at = newest[0]?.observedAt ?? Math.floor(Date.now() / 1000);
 console.log(`  method in force: ${methodAt(at).heldFromSec === null ? "readings fade with age" : "readings held until their source sends a newer one"}`);
 
-const failures: string[] = [];
-for (const t of newest) if (!t.ok) failures.push(`run ${t.report!.runId}: its signatures do not meet the threshold`);
 let same = 0;
 for (const t of [...trends].sort((a, b) => a.identifier.localeCompare(b.identifier))) {
-  const tx = found.get(t.number);
-  const u = tx?.report?.updates.find((x) => x.number === t.number);
-  if (!tx || !u) {
-    failures.push(`${t.identifier}: no report observed at ${t.updatedAt} was found on chain`);
+  const f = found.get(t.number);
+  if (!f) {
+    failures.push(`${t.identifier}: no report or listing observed at ${t.updatedAt} was found on chain`);
     continue;
   }
-  const observedAt = Number(tx.report!.observedAt);
+  const observedAt = f.observedAt;
   const readings = Object.fromEntries(Object.entries(t.readings).filter(([, r]) => r)) as Readings;
   const m = measure(readings, t.assetClass === "crypto", observedAt);
   const mine = m.points === null ? null : toIndexUnits(m.points);
-  const signed = Number(u.index) / 1e6;
-  if (mine === u.index) {
+  const signed = Number(f.index) / 1e6;
+  if (mine === f.index) {
     same++;
-    console.log(`  same    ${t.identifier.padEnd(46)} ${signed.toFixed(2).padStart(6)}  from ${m.sources.join(", ")}`);
+    console.log(`  same    ${t.identifier.padEnd(46)} ${signed.toFixed(2).padStart(6)}  from ${m.sources.join(", ")}${f.kind === "listing" ? " (its listing)" : ""}`);
   } else {
     failures.push(`${t.identifier}: signed ${signed.toFixed(2)}, recomputed ${mine === null ? "nothing (too few sources)" : (Number(mine) / 1e6).toFixed(2)}`);
     console.log(`  DIFFERS ${t.identifier.padEnd(46)} signed ${signed.toFixed(2)}, recomputed ${mine === null ? "-" : (Number(mine) / 1e6).toFixed(2)}`);
   }
 }
 for (const f of failures.slice(0, 20)) console.log(`  FAIL  ${f}`);
+for (const n of notes) console.log(`  note  ${n}`);
 console.log(
   failures.length
     ? `recompute: ${failures.length} problem(s)`
-    : `recompute: all ${same} live indexes (each at its latest report, ${runs.size} report transaction${runs.size === 1 ? "" : "s"}) equal the method applied to the published readings`,
+    : `recompute: all ${same} live indexes (each at its latest report or listing, ${runs.size} transaction${runs.size === 1 ? "" : "s"}) equal the method applied to the published readings`,
 );
 process.exit(failures.length ? 1 : 0);

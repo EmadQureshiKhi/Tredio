@@ -46,6 +46,36 @@ export function decodeReport(b: Uint8Array): DecodedReport | null {
   return { registry, runId, observedAt, updates };
 }
 
+export interface DecodedListing {
+  registry: Address;
+  slot: number;
+  number: number;
+  observedAt: bigint;
+  /** The index the trend lists at (6 decimals). */
+  index: bigint;
+  identifier: string;
+}
+
+/** The fields of listing bytes (see `listingBytes`) a check needs; null when they are not a listing. */
+export function decodeListing(b: Uint8Array): DecodedListing | null {
+  const prefix = te.encode("tredio/listing/v1");
+  // Domain, registry, slot, number, observation time, index, asset class, smart money, surfacer, two review hashes, asset, identifier length.
+  const fixed = prefix.length + 32 + 1 + 4 + 8 + 8 + 1 + 1 + 32 + 32 + 32 + 16 + 1;
+  if (b.length < fixed || !prefix.every((x, i) => b[i] === x)) return null;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const at = prefix.length;
+  const idLength = b[fixed - 1]!;
+  if (b.length !== fixed + idLength) return null;
+  return {
+    registry: addrDec.decode(b.slice(at, at + 32)),
+    slot: b[at + 32]!,
+    number: dv.getUint32(at + 33, true),
+    observedAt: dv.getBigInt64(at + 37, true),
+    index: dv.getBigUint64(at + 45, true),
+    identifier: new TextDecoder().decode(b.slice(fixed)),
+  };
+}
+
 export interface SignedPayload {
   kind: "report" | "listing";
   /** The exact bytes the registry instruction carried. */

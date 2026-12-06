@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { getAddressDecoder, getBase58Decoder } from "@solana/kit";
-import { decodeReport, ED25519_PROGRAM, instructionsOf, meetsThreshold, reportBytes, signEd25519, signedPayloadOf, signerSetOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
+import { decodeListing, decodeReport, listingBytes, ED25519_PROGRAM, instructionsOf, meetsThreshold, reportBytes, signEd25519, signedPayloadOf, signerSetOf, thresholdSignaturesInstruction, tredio, TREDIO_PROGRAM_ADDRESS } from "../src";
 
 const registry = getAddressDecoder().decode(new Uint8Array(32).fill(7));
 const seeds = [1, 2, 3, 4].map((n) => new Uint8Array(32).fill(n));
@@ -23,6 +23,10 @@ describe("the oracle audit", () => {
     const r = decodeReport(reportBytes(registry, 42n, 1_800_000_000n, [{ slot: 3, number: 9, index: 41_500_000n }]))!;
     expect(r).toEqual({ registry, runId: 42n, observedAt: 1_800_000_000n, updates: [{ slot: 3, number: 9, index: 41_500_000n }] });
     expect(decodeReport(new Uint8Array(80))).toBeNull();
+    const zero = new Uint8Array(32);
+    const l = decodeListing(listingBytes(registry, { slot: 4, number: 61, observedAt: 1_800_000_123n, index: 37_250_000n, assetClass: 6, smartMoneyConfirmed: false, surfacer: registry, reviewRequestHash: zero, reviewResponseHash: zero, asset: "", identifier: "topic:ufc" }))!;
+    expect(l).toEqual({ registry, slot: 4, number: 61, observedAt: 1_800_000_123n, index: 37_250_000n, identifier: "topic:ufc" });
+    expect(decodeListing(reportBytes(registry, 42n, 1_800_000_000n, []))).toBeNull();
   });
 
   test("every signature verifies over the exact bytes the registry received", () => {
