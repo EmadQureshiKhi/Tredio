@@ -91,8 +91,9 @@ const sections = [
           may only do the actions it was granted, until its end time, within a daily USDC cap.
         </li>
         <li>
-          Every open Up/Down series holds 1 USDC per complete set, and the vault covers everything the program owes;{" "}
-          <code>pnpm verify</code> in the repository checks both on devnet.
+          Every open Up/Down series holds 1 USDC per complete set, the vault covers every balance the program records,
+          and the perps pool covers its open positions closed at today&apos;s index; <code>pnpm verify</code> in the
+          repository checks all three on devnet.
         </li>
         <li>Only the program&apos;s upgrade authority can initialise its configuration.</li>
         <li>

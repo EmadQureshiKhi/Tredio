@@ -72,6 +72,9 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 | Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 |
 | Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 |
 
+A source reads 1 at its saturation `K`, and the most-discussed trends reach it on several sources at once: on 2026-12-06, 11 of 25 live trends stood above 88 and 9 above 90 (Donald Trump 95.7, Jensen Huang 96.3).
+Up series and longs on those have little room to pay, and shorts and Down little to fear from the top; higher saturations would spread them out, but that is a method change (every signer and a new enclave image, switching at one report with trading paused), not made for this build.
+
 `maxAgeSec` comes from one table in the SDK (`SOURCE_MAX_AGE_SEC`), which the oracle, every signer, the backend's queue and the app all read.
 Since readings are held it no longer removes a reading from the index: it sets how often the collector refreshes a source, which readings a candidate may list on, and which readings the app shows as held past their window.
 The collector refreshes LunarCrush every 6 hours, Bluesky every 30 minutes and Hacker News every hour, and takes each Wikipedia day within five minutes of Wikimedia publishing it (it asks every five minutes until then), so a reading is normally replaced long before its window ends; one that is not (a source down) keeps counting at its last value until the source answers again, and the trend page says so.

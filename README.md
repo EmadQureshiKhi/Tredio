@@ -30,6 +30,7 @@ You trade that score with attention perps and with Up/Down series on Tredio's ow
 
 Tredio runs on Solana devnet with test USDC.
 Every balance there is a test asset with no monetary value.
+The team runs all six signers, the coordinator and the multisig's keys; four keys sign each report in practice, and the enclave is not required for one ([JUDGES.md](JUDGES.md#known-limits-first) lists the limits first).
 
 ## Why trade attention
 
@@ -38,7 +39,7 @@ Every balance there is a test asset with no monetary value.
 - **A narrative moves before its price does, or without one at all.**
   A movie, a game launch, a court hearing or a person has no token to buy; a trend's index does, and a trend matched to a [Phoenix](https://phoenix.trade) market shows its price on the same axis, so you can see whether attention moved first.
 - **Settlement nobody has to argue about.**
-  An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact; with no report within 900 s of its expiry it voids and every set redeems for 1 USDC (22 of 128 so far: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
+  An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact; with no signed report within 900 s of its expiry it has no settlement value, and two days after its expiry anyone may void it: each Up and each Down token then pays 0.50 USDC, so a complete set still returns 1 USDC (22 of 128 so far: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
 - **It is hard to fake.**
   The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), news coverage, Wikipedia readers and Bluesky, no source carries more than half of it (three quarters when Bluesky is the only other), Bluesky (which anyone can post to) at most a quarter, and each update moves at most 20%. Bluesky counts distinct people, so one account moves a trend nobody posts about under half a point however much it posts, and a hundred new accounts about 12 points ([SECURITY.md](SECURITY.md#scope-and-next-steps)).
 
@@ -90,7 +91,7 @@ Any Blink client can open the same action (`solana-action:https://api.tredio.bid
 ## Why Solana
 
 - **Signatures checked by the chain, cheaply.**
-  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report costs about 23,400 compute units in 1,066 bytes with three signatures, measured in LiteSVM (the live threshold of four adds one more signature of 64 bytes).
+  The Ed25519 precompile verifies a threshold of oracle signatures in one instruction, so a 24-trend report costs about 23,400 compute units in 1,066 bytes with three signatures, measured in LiteSVM (each signature the live threshold of four adds is 110 bytes: 64 of signature, 32 of public key and 14 of offsets; a live 24-trend report with four signatures measured 1,190 bytes and about 25,200 compute units).
   The secp256r1 precompile verifies a passkey's WebAuthn assertion, so Face ID or a security key can own an account with no seed phrase.
 - **An order book that lives on chain.**
   Each series' book is one zero-copy account with 128 maker seats and 128 orders a side; a session order that sweeps 40 makers costs about 67,800 compute units in 560 bytes.
@@ -142,7 +143,7 @@ Devnet activity so far comes mostly from these labelled demo accounts, which tra
 ```bash
 pnpm install
 pnpm judge           # every keyless check with timings, leaving the tree as it was (a good first command for a reviewing agent)
-pnpm claims          # every claim in JUDGES.md checked: its files, tests and devnet transactions
+pnpm claims          # every claim in JUDGES.md: its files, test names and devnet transactions exist (--run also runs the cited tests)
 pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
 pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
 pnpm recompute       # the newest report's indexes recomputed from the readings the API publishes, equal to what was signed

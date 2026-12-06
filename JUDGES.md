@@ -8,11 +8,13 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 
 - Devnet only, with test USDC; almost all trading is the team's labelled house and demo accounts (`pnpm verify` counts accounts by label).
 - The team runs all six signers, the coordinator and the multisig's member keys; four signers acting together could sign any value (the 20% clamp limits each report, not each hour), and the hourly public audit names who signed what.
+- Four keys sign in practice: the coordinator asks the enclave and signers 1 to 3 first, and signers 4 and 5 stand in only when one of those refuses, fails or is slow; the enclave is not required for a report, since any four of the six reach the threshold.
 - The coordinator chooses when to report; signers refuse readings they count differently, terms the listing does not bind and windows older than ones they signed, but it can hold a new reading back for a while.
 - A trend few people discuss can still be moved by many Bluesky accounts: one account moves it under half a point however much it posts, a hundred new accounts about 12 points.
 - Anyone counting a raw source can estimate a new reading before the index takes it: about two hours for LunarCrush (with their own key), minutes for a Wikipedia day.
 - One perps pool backs every trend; a winning close the pool cannot pay in full is paid what it holds, first come, until a pro-rata haircut behind an insurance fund replaces that before mainnet.
 - The program's fair-value model assumes an index can move every ten minutes; held readings move it less often.
+- The most-discussed trends sit near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88), where the method's sources saturate, which leaves Up series and longs on them little room; a wider scale would be a method change.
 - No independent audit of the program yet; [SECURITY.md](SECURITY.md) lists every review round's findings and what was fixed.
 
 ## In five minutes
@@ -32,7 +34,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 
 - `pnpm judge` runs every check below that needs no key, one after another, with a pass or fail line and the time each took, and leaves the working tree exactly as it was (it fails if anything changed); `pnpm judge --quick` runs the chain, enclave, audit and recompute checks alone.
   Without `TEST_DATABASE_URL` it gives the TypeScript tests a throwaway Postgres in Docker (the official `postgres:16-alpine` image, its data in memory, removed after the step), so the database tests run too; with no Docker, or with `--no-docker`, they skip with a notice.
-- `pnpm claims` checks every claim in the table below: each cites at least one test or devnet transaction besides its files, the files exist, each program test it names is a test in the file it links, each TypeScript test file it links holds tests, and every devnet transaction it cites was found, succeeded and ran a Tredio program; [claims.json](claims.json) is the same list as data, and a copy that differs fails the check.
+- `pnpm claims` checks that every claim's evidence exists, not that its tests pass (that is `--run`, below): each claim in the table below cites at least one test or devnet transaction besides its files, the files exist, each program test it names is a test in the file it links, each TypeScript test file it links holds tests, and every devnet transaction it cites was found, succeeded and ran a Tredio program; [claims.json](claims.json) is the same list as data, and a copy that differs fails the check.
   `pnpm claims --run` also runs every TypeScript test file the claims cite (bun, each from its own package) and fails when one fails; a file that needs a database says it was skipped without `TEST_DATABASE_URL`, and the named program tests run with `pnpm test:programs`.
 - `pnpm verify --chain-only` reads devnet and checks the on-chain claims: the deployed programs and their build hashes, the config and roles, the signer set and threshold, the newest report's signatures, solvency, settled series, labels and sessions.
   It sends nothing and needs no key.
