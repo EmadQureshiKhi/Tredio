@@ -19,8 +19,8 @@ import { rpc } from "../src/lib/solana/rpc";
 import { solvedTicket } from "../src/lib/account/puzzle";
 import { ticketInstruction } from "../src/lib/account/owner";
 import { execute } from "../src/lib/solana/tx";
-import { dripAndDeposit, mintSets, placeOrder } from "../src/lib/trade/builders";
-import { readAccount, readBook, readTrendSeries, type SeriesView } from "../src/lib/trade/reads";
+import { dripAndDeposit, mintSets, placeOrder, requestClose } from "../src/lib/trade/builders";
+import { readAccount, readBook, readPerps, readTrendSeries, type SeriesView } from "../src/lib/trade/reads";
 
 /**
  * Helpers for the live devnet specs: test keys kept between runs, a Wallet Standard wallet the page
@@ -239,6 +239,29 @@ export async function clearCrossing(makerSeed: Uint8Array, series: SeriesView, o
     await makerOrder(makerSeed, series, { side: o.side, dir: o.dir, tick: o.tick, size, tif: "ioc" });
   }
   throw new Error(`orders still cross ${o.side} ${o.dir} at ${o.tick} after four sweeps`);
+}
+
+/**
+ * Asks to close every open perp of the account `walletSeed`'s wallet owns, at any index (each fills at the next
+ * report); returns how many it asked to close. A run that stops between a spec's open and close leaves a position,
+ * and the program holds an account to 32 open at a time. Positions on a retired trend are left to the keeper.
+ */
+export async function closeOpenPerps(walletSeed: Uint8Array): Promise<number> {
+  const wallet = await signerOf(walletSeed);
+  const acct = await pdas.walletAccount(wallet.address);
+  const a = await readAccount(acct);
+  if (!a) return 0;
+  let asked = 0;
+  for (const p of (await readPerps(acct, a.perpSeq)).filter((x) => x.state === "open")) {
+    // Closing a long sells (any index down to 0 will do); closing a short buys (up to the index's top, 100 points).
+    const acceptable = p.isLong ? 0n : 100_000_000n;
+    const sent = await execute({ computeUnits: 80_000, build: (payer) => requestClose(p.address, acceptable)({ account: acct, signer: wallet, payer }) }).then(
+      () => true,
+      () => false,
+    );
+    if (sent) asked++;
+  }
+  return asked;
 }
 
 /** A second account rests an Up ask on `series`' book (it mints the pairs first). */

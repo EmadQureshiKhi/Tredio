@@ -7,8 +7,9 @@ import { installTestWallet, liveSeries, restAsk, seed } from "./devnet";
 /**
  * A wallet's whole path on devnet: connect a Wallet Standard wallet (one signature opens the
  * sponsored trading account and grants this device a session), draw faucet USDC and deposit it,
- * mint pairs and buy Up against a resting ask, request a perp that fills at the next report, and
- * see it all in the portfolio. Nothing here holds SOL; the sponsor pays every fee.
+ * mint pairs and buy Up against a resting ask, request a perp that fills at the next report, see it
+ * all in the portfolio, withdraw, and close the perp (this account is the trades spec's too, and the
+ * program holds an account to 32 open perps). Nothing here holds SOL; the sponsor pays every fee.
  */
 
 const shots = process.env.E2E_SHOTS ?? "test-results/live/shots";
@@ -72,11 +73,13 @@ test("a wallet opens an account, funds it and trades every market without a prom
 
   // A perp request: it fills at the next oracle report.
   await panel.getByRole("radio", { name: "Perp" }).click();
+  await expect(panel.getByTestId("perp-positions")).toHaveAttribute("data-state", "loaded", { timeout: 60_000 });
+  const perpsBefore = await panel.getByTestId("perp-position").count();
   await panel.getByTestId("perp-margin").fill("5");
   await panel.getByTestId("perp-submit").click();
   await expect(panel.getByTestId("perp-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
-  await expect(panel.getByTestId("perp-position").first()).toBeVisible();
-  await expect(panel.getByTestId("perp-position").first()).toHaveAttribute("data-state", "open", { timeout: 240_000 });
+  await expect(panel.getByTestId("perp-position")).toHaveCount(perpsBefore + 1, { timeout: 60_000 });
+  await expect(panel.getByTestId("perp-position").last()).toHaveAttribute("data-state", "open", { timeout: 240_000 });
   await panel.screenshot({ path: `${shots}/panel-perp.png` });
   await panel.getByRole("radio", { name: "Coin" }).click();
   await page.waitForTimeout(1500);
@@ -94,4 +97,13 @@ test("a wallet opens an account, funds it and trades every market without a prom
   await page.getByTestId("withdraw-amount").fill("1");
   await page.getByTestId("withdraw-submit").click();
   await expect(page.getByTestId("settings-account").getByTestId("tx-status").last()).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+
+  // The perp closes at the next report, so runs do not pile positions up on this account.
+  await page.goto(`/t/${encodeURIComponent(identifier)}`);
+  await panel.getByRole("radio", { name: "Perp", exact: true }).click();
+  await expect(panel.getByTestId("perp-position")).toHaveCount(perpsBefore + 1, { timeout: 60_000 });
+  const perp = panel.getByTestId("perp-position").last();
+  await perp.getByTestId("perp-close").click();
+  await expect(perp.getByTestId("perp-position-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
+  await expect(panel.getByTestId("perp-position")).toHaveCount(perpsBefore, { timeout: 300_000 });
 });
