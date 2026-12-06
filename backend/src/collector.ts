@@ -412,7 +412,7 @@ export class Collector {
       const waitingRefresh = this.cfg.lunarcrushCandidateRefreshSec ?? 2 * liveRefresh;
       // Other attention sources a trend has in use: a live trend with fewer than the method needs
       // waits for a second source, so LunarCrush serves it first.
-      const others = (t: Tracked) => ATTENTION_SOURCES.filter((s) => s !== "lunarcrush" && age(t, s) <= READING_MAX_AGE_SEC[s]).length;
+      const others = (t: Tracked) => ATTENTION_SOURCES.filter((s) => s !== "lunarcrush" && METHOD[s].weight > 0 && age(t, s) <= READING_MAX_AGE_SEC[s]).length;
       // A reading's age runs from its window's end, which is at least the lag behind the tick.
       const due = (t: Tracked, refreshSec: number) => t.lunarcrushTopic !== null && !lc.skips(t.lunarcrushTopic) && age(t, "lunarcrush") >= refreshSec + LUNARCRUSH_LAG_SEC;
       // A live trend the oracle stopped reporting while it reports the others, whose reading has a newer window to read
