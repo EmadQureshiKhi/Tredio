@@ -39,7 +39,7 @@
       "HdRKK9adLz6T4Gjc8s2RrcqVyV1zswBYKqzWFNYxy2pG",
       "6QPiB42qEcKSLF3z9CQjNdViLU3CRLG16N6vf9vKtM8t",
       "77oTpHqeSoWSKnZHq1Yw3GFYCeycLiVf2HFXzfMbhMBv",
-      "5nftsxmD4cGzCRAdgAm7tBxUNindFSxDMUT3DPEMo53X"
+      "8eGK1BNnDPs6dPcXmUsj8SHmjcCK8i459ULJ9FW8v8Pt"
     ],
     "threshold": 4
   },
@@ -72,12 +72,12 @@
   },
   "enclave": {
     "url": "https://signer-6.tredio.bid",
-    "image": "us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@sha256:54aa3f3e5a6b536f55bdb478bf5eb884949de18691c09c5f14a5fb5df587776f",
-    "imageDigest": "sha256:54aa3f3e5a6b536f55bdb478bf5eb884949de18691c09c5f14a5fb5df587776f",
-    "commit": "e4dc1ff",
+    "image": "us-central1-docker.pkg.dev/tredio-514307/tredio-public/enclave-signer@sha256:ff792016b4eee7d7e2bbe5adacafb045cdc8dff6f3e6bb0325762f9dd98521f0",
+    "imageDigest": "sha256:ff792016b4eee7d7e2bbe5adacafb045cdc8dff6f3e6bb0325762f9dd98521f0",
+    "commit": "3519538",
     "coordinator": "FnXUFEWSL6qgjmCBJWqfhhTXtVkSdJGw1qxZQ9Vs4phu",
     "how": "Built from deploy/enclave/Dockerfile at the commit with Cloud Build; runs in Google Cloud Confidential Space (production image, AMD SEV). Check it with pnpm verify:enclave.",
-    "signer": "5nftsxmD4cGzCRAdgAm7tBxUNindFSxDMUT3DPEMo53X"
+    "signer": "8eGK1BNnDPs6dPcXmUsj8SHmjcCK8i459ULJ9FW8v8Pt"
   },
   "squads": {
     "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
