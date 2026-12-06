@@ -103,7 +103,7 @@ The price is that a source that stops for good keeps its last reading in the ind
 Each method keeps the one before it (`METHOD.transition.previous`, dated), so every value reported under any of them can still be recomputed from the readings the API publishes.
 The move to LunarCrush (2026-12-04) was blended over 24 hours from 2026-12-04 06:00 UTC; a blend has a direction anyone can compute while it runs, so that one ran with perp opens paused.
 Every change since switches at one report (`fromSec` equal to `toSec`): readings held from 2026-12-06 10:00 UTC, with GDELT at weight 0 and the same weights otherwise.
-The coordinator, each signer host and the enclave take a new method before its switch time and compute the old one until then, so they can be updated one at a time and never refuse each other; perp opens and new series are paused across the switch and resumed through the multisig once the first report after it verifies.
+The coordinator, each signer host and the enclave take a new method before its switch time and compute the old one until then, so they can be updated one at a time and never refuse each other; perp opens, new series and book orders are paused across the switch and resumed through the multisig once the first report after it verifies.
 A trend only one of two blended methods can measure takes that one's.
 
 ### LunarCrush readings

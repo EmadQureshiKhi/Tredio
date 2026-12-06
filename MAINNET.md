@@ -51,5 +51,7 @@ The few other places that behave differently on mainnet carry a `#mainnet` comme
 - The signer hosts and the enclave signer running on devnet for a week, with `pnpm audit:index` and `pnpm verify:enclave` clean.
 - A rehearsal of the whole release on devnet from a fresh deployer, following these steps.
 - Every program account layout change ships with an instruction that reads the old layout, so no balance is stranded, as `upgrade_account` did for devnet's five first-layout accounts (SECURITY.md E4).
-- Index method changes switch at one report, with perp opens and new series paused across the switch (`pause::PERPS`, `pause::SERIES`), never a blend whose direction can be computed ahead.
+- Index method changes switch at one report, with perp opens, new series and book orders paused across the switch (`pause::PERPS`, `pause::SERIES`, `pause::BOOK`), never a blend whose direction can be computed ahead.
+- No method rule moves an index with the clock alone: readings are held until their source sends a newer one (since 2026-12-06), so the next index cannot be computed from the published readings.
+- A pro-rata haircut across winning closes in place of first-come payment when the perps pool cannot pay a close in full (`SocializedLoss` today), with an insurance fund in front of it.
 - A limit on how far a trend's index may move per hour, on top of the clamp per report.
