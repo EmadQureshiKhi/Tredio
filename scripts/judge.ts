@@ -9,6 +9,10 @@
  *   pnpm judge --quick    the four network checks only (no tests, typecheck or lint)
  *   pnpm judge --direct   the network checks read only Solana's public endpoint (slower)
  *
+ * Database: without TEST_DATABASE_URL, the TypeScript tests get a throwaway Postgres in Docker (the
+ * official postgres:16-alpine image, pulled once, its data in memory, removed after the step), so the
+ * database tests run too; with no Docker, or with --no-docker, they skip with a notice.
+ *
  * Network: the chain checks, the enclave check and the audit read Solana devnet through Tredio's
  * read-only relay (the API's POST /v1/rpc, which reads through the API's own keys and carries the
  * bytes; every signature and hash is still checked here), with Solana's public endpoint for anything
@@ -34,6 +38,9 @@ import { rpcRoute } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
 const QUICK = process.argv.includes("--quick");
+/** No throwaway Postgres: without TEST_DATABASE_URL the database tests skip. */
+const NO_DOCKER = process.argv.includes("--no-docker");
+const PG_IMAGE = "postgres:16-alpine";
 /** The network checks read only Solana's public endpoint; each check gets the same flag. */
 const DIRECT = process.argv.includes("--direct") ? ["--direct"] : [];
 const RPC = rpcRoute("devnet");
@@ -132,6 +139,39 @@ function hermeticTypecheck(): () => void {
   };
 }
 
+/**
+ * A throwaway Postgres for the database tests when none is given: a container from the official
+ * image with its data in memory, on a local port, removed when the step ends (or the run is stopped).
+ * Null when TEST_DATABASE_URL is set, Docker is not running, or --no-docker was passed.
+ */
+function throwawayPostgres(step: Step): (() => void) | null {
+  if (process.env.TEST_DATABASE_URL || NO_DOCKER) return null;
+  if (Bun.spawnSync(["docker", "info"], { stdout: "ignore", stderr: "ignore" }).exitCode !== 0) return null;
+  const name = `tredio-judge-pg-${process.pid}`;
+  const started = Bun.spawnSync(
+    ["docker", "run", "-d", "--rm", "--name", name, "-e", "POSTGRES_USER=judge", "-e", "POSTGRES_PASSWORD=judge", "-e", "POSTGRES_DB=judge", "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data", PG_IMAGE],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  if (started.exitCode !== 0) {
+    console.log(`      no throwaway Postgres (${started.stderr.toString().trim().split("\n").at(-1)}): database tests skip`);
+    return null;
+  }
+  const stop = () => void Bun.spawnSync(["docker", "rm", "-f", name], { stdout: "ignore", stderr: "ignore" });
+  const port = Bun.spawnSync(["docker", "port", name, "5432/tcp"], { stdout: "pipe" }).stdout.toString().trim().split("\n")[0]?.split(":").at(-1);
+  // Ready once it answers on its network port (the image restarts the server once after its first setup).
+  for (let i = 0; i < 60; i++) {
+    if (Bun.spawnSync(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "judge", "-d", "judge"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0) {
+      step.env = { ...step.env, TEST_DATABASE_URL: `postgres://judge:judge@127.0.0.1:${port}/judge`, CI: undefined };
+      console.log(`      database: a throwaway Postgres in Docker (${PG_IMAGE}) on 127.0.0.1:${port}, removed after this step`);
+      return stop;
+    }
+    Bun.sleepSync(1_000);
+  }
+  stop();
+  console.log("      the throwaway Postgres did not start in 60 s: database tests skip");
+  return null;
+}
+
 // --- the checks ------------------------------------------------------------------------------------
 
 const steps: Step[] = [
@@ -177,12 +217,16 @@ if (!QUICK) {
       stream: false,
       // Without a database the database tests skip; the backend's runner would refuse to skip them under CI.
       env: process.env.TEST_DATABASE_URL ? {} : { CI: undefined },
+      around() {
+        return throwawayPostgres(this) ?? (() => {});
+      },
       detail: (out) => {
         const tests = sum(out, /Ran (\d+) tests? across \d+ files?/g);
         const files = sum(out, /Ran \d+ tests? across (\d+) files?/g);
         const skipped = sum(out, /^\S+ test:\s+(\d+) skip$/gm);
         const backend = out.match(/SKIPPED (\d+) of \d+ backend test files/)?.[1];
-        return `${tests} tests in ${files} files${skipped ? `, ${skipped} skipped` : ""}${backend ? `, ${backend} backend database files skipped` : ""}${process.env.TEST_DATABASE_URL ? "" : " (no TEST_DATABASE_URL)"}`;
+        const db = process.env.TEST_DATABASE_URL ? "" : backend ? " (no database: no TEST_DATABASE_URL or Docker)" : " (database tests on a throwaway Postgres)";
+        return `${tests} tests in ${files} files${skipped ? `, ${skipped} skipped` : ""}${backend ? `, ${backend} backend database files skipped` : ""}${db}`;
       },
     },
     {
