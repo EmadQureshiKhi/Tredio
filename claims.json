@@ -356,10 +356,10 @@
         "pnpm verify"
       ],
       "transactions": [
-        "3fdvBGzmnCnsGnHtfjHp3JwqpHgUpLW4VdPUURhd7ARTxvZKZeRbevWza9BDdrU65wEYdmKagR91ReaTYWkSDmfr",
+        "4rWnHzzrHaS1okVuCRG1XwVrRup1tR6FepJU8bgpytPh4wkTNxUcyai4VLwbDWrjtJz12f2YmtTzMSQGUQJbY8hc",
         "2QkpfXBiVoF61GA3tQvY58yVXdpBiLcZRn6WpWRRKKAF8vBmNQtuos1HWtAfCjtMaguexjxaVi8eD4CQisVoQhZp"
       ],
-      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild; the multisig upgraded `tredio` to its current reproducible build `d5fa2e5f` (3fdvBGzm) and released `tredio_faucet` through it too (2QkpfXBi)."
+      "check": "`pnpm verify` compares each deployed executable's sha256 with the reproducible build's; SECURITY.md has the commands to rebuild; the multisig upgraded `tredio` to its current reproducible build `094a8db6` (4rWnHzzr) and released `tredio_faucet` through it too (2QkpfXBi)."
     },
     {
       "claim": "The IDLs are on chain",
