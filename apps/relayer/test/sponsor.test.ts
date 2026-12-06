@@ -623,6 +623,28 @@ describe("a withdrawal's token account is opened on the sponsor's rent once for 
     expect(logs).toContain("not found to reconcile");
   });
 
+  test("a blockhash the sponsor's node does not know yet is simulated again after a moment, and refused only if it stays unknown", async () => {
+    const sponsorKey = await generateKeyPairSigner();
+    const flaky = (unknownFor: number) => {
+      let sims = 0;
+      const rpc = {
+        getBalance: () => ({ send: async () => ({ value: 1_000_000_000n }) }),
+        simulateTransaction: () => ({ send: async () => ({ value: { err: ++sims <= unknownFor ? "BlockhashNotFound" : null, logs: [], innerInstructions: [], accounts: [{ lamports: 999_990_000 }] } }) }),
+        sendTransaction: () => ({ send: async () => "sig" }),
+        getTransaction: () => ({ send: async () => null }),
+      } as never;
+      return { rpc, sims: () => sims };
+    };
+    const ahead = flaky(1);
+    const s = new Sponsor({ rpc: ahead.rpc, sponsor: sponsorKey, policy, limits: roomy, blockhashWaitsMs: [1, 1], reconcileDelaysMs: [] });
+    expect((await s.sponsor((await build({ sponsorKey, ixs: [ownerRequest(false)] })).wire)).signature).toBe("sig");
+    expect(ahead.sims()).toBe(2);
+    const stale = flaky(9);
+    const t = new Sponsor({ rpc: stale.rpc, sponsor: sponsorKey, policy, limits: roomy, blockhashWaitsMs: [1, 1], reconcileDelaysMs: [] });
+    await refuses(t.sponsor((await build({ sponsorKey, ixs: [ownerRequest(false)] })).wire), "BlockhashNotFound");
+    expect(stale.sims()).toBe(3);
+  });
+
   test("the simulation's inner instructions show an opening only as the System program creating or allocating that token account under that instruction", () => {
     const A = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" as Address;
     const sys = (type: string, info: Record<string, string>) => ({ programId: "11111111111111111111111111111111", parsed: { type, info } });

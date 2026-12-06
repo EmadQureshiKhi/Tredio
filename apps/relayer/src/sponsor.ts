@@ -200,6 +200,8 @@ export const RENT_HOLD_LAMPORTS = 10_000_000;
 export const GROUP_SHARES = { "self-opened": 0.2, x402: 0.1 } as const;
 export type Group = keyof typeof GROUP_SHARES;
 export const SELF_OPENED_SHARE = GROUP_SHARES["self-opened"];
+/** Waits before simulating again a transaction with a blockhash the sponsor's node does not show yet. */
+export const BLOCKHASH_WAITS_MS = [800, 1_500] as const;
 /** Waits before each read of a sent transaction, until it is found (about a minute in all). */
 export const RECONCILE_DELAYS_MS = [3_000, 5_000, 10_000, 15_000, 30_000] as const;
 const GROUP_FULL: Record<Group, string> = {
@@ -433,6 +435,8 @@ export interface SponsorDeps {
   rpc: Rpc<SolanaRpcApi>;
   /** Waits before each read of a sent transaction to reconcile what it cost (RECONCILE_DELAYS_MS; tests pass short ones). */
   reconcileDelaysMs?: readonly number[];
+  /** Waits before simulating again a transaction whose blockhash the sponsor's node does not know yet (BLOCKHASH_WAITS_MS). */
+  blockhashWaitsMs?: readonly number[];
   sponsor: KeyPairSigner;
   policy: Policy;
   limits: Limits;
@@ -535,9 +539,15 @@ export class Sponsor {
       // in a sponsored transaction pays the sponsor (see RENT_PAYERS), so what leaves its balance is
       // what it pays out, never netted against a refund.
       const before = (await this.d.rpc.getBalance(this.d.sponsor.address, { commitment: "confirmed" }).send()).value;
-      const sim = await this.d.rpc
-        .simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed", innerInstructions: true, accounts: { addresses: [this.d.sponsor.address], encoding: "base64" } })
-        .send();
+      const simulate = () =>
+        this.d.rpc.simulateTransaction(wire, { encoding: "base64", sigVerify: true, commitment: "confirmed", innerInstructions: true, accounts: { addresses: [this.d.sponsor.address], encoding: "base64" } }).send();
+      let sim = await simulate();
+      // A blockhash the app read from a node a little ahead of the sponsor's is valid there within a second or two.
+      for (const wait of this.d.blockhashWaitsMs ?? BLOCKHASH_WAITS_MS) {
+        if (sim.value.err !== "BlockhashNotFound") break;
+        await new Promise((r) => setTimeout(r, wait));
+        sim = await simulate();
+      }
       if (sim.value.err) throw new SponsorError(`the transaction fails: ${JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`, 400, [...(sim.value.logs ?? [])].slice(-12));
       const after = sim.value.accounts?.[0]?.lamports ?? before;
       // A token account the simulation found already there cost nothing in it, but its owner can close
