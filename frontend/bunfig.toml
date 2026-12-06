@@ -1,0 +1,3 @@
+# A bare `bun test` runs the unit tests only: the Playwright specs in e2e/ run with `npx playwright test`.
+[test]
+root = "./test"

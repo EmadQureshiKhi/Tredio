@@ -62,6 +62,14 @@ export interface FollowStatus {
 /** Failed commits retried before each event runs on its own (see `applyEvents`). */
 const ISOLATE_AFTER = 3;
 
+/** A listed signature whose transaction the node does not serve yet: the cursor waits for it. */
+export class NotServedYet extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotServedYet";
+  }
+}
+
 export class Follower {
   readonly status: FollowStatus;
   private readonly now: () => number;
@@ -105,8 +113,13 @@ export class Follower {
       } catch (e) {
         if (e instanceof StoppedError || this.o.signal.aborted) return;
         const message = errorText(e);
-        this.fail(message);
-        this.o.log.error("poll failed, retrying", { error: message, waitMs: delay });
+        if (e instanceof NotServedYet) {
+          // A signature listed a moment before its node serves the transaction: a wait, not a failure.
+          this.o.log.warn("transaction not served yet, retrying", { error: message, waitMs: delay });
+        } else {
+          this.fail(message);
+          this.o.log.error("poll failed, retrying", { error: message, waitMs: delay });
+        }
         this.beat();
         try {
           await sleep(delay, this.o.signal);
@@ -205,7 +218,7 @@ export class Follower {
     const txs = await mapLimit(ok, this.o.concurrency, async (s) => {
       const tx = await this.o.chain.transaction(s.signature);
       this.beat();
-      if (!tx) throw new Error(`transaction ${s.signature} at slot ${s.slot} is not available yet`);
+      if (!tx) throw new NotServedYet(`transaction ${s.signature} at slot ${s.slot} is not available yet`);
       return tx;
     });
     const ordered = await this.blockOrder(txs);

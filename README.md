@@ -146,7 +146,7 @@ pnpm judge           # every keyless check with timings, leaving the tree as it 
 pnpm claims          # every claim in JUDGES.md: its files, test names and devnet transactions exist (--run also runs the cited tests)
 pnpm verify          # programs, build hashes, signer set, the newest report's signatures, solvency, settled series, tests
 pnpm audit:index     # every report and listing of the last 24 hours, each signature checked from chain data alone
-pnpm recompute       # the newest report's indexes recomputed from the readings the API publishes, equal to what was signed
+pnpm recompute       # every live trend's latest index recomputed from the readings the API publishes, equal to what was signed
 pnpm verify:enclave  # Google's attestation of the enclave signer, from a fresh nonce: hardware, image digest, its key in the signer set
 bun scripts/squads.ts status   # the multisig, its members and threshold, and who may upgrade each program
 ```

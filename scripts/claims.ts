@@ -9,7 +9,8 @@
  *   pnpm claims            check every claim: files, tests and transactions (read-only, keyless; needs network for the transactions)
  *   pnpm claims --offline  skip the transactions
  *   pnpm claims --run      also run every cited TypeScript test file with bun, each from its own package, and fail when one fails
- *                          (a database test file is skipped, and says so, without TEST_DATABASE_URL; the cited Rust tests run with `pnpm test:programs`)
+ *                          (the database test files use TEST_DATABASE_URL, or else a throwaway Postgres in Docker, as pnpm judge does;
+ *                          with neither, or with --no-docker, they skip and say so; the cited Rust tests run with `pnpm test:programs`)
  *   pnpm claims --write    also write claims.json (the machine-readable list) from JUDGES.md; without it, a claims.json that differs fails
  *
  * SOLANA_CLUSTER picks the cluster (devnet). Reads go through Tredio's read-only relay, then Solana's public endpoint;
@@ -20,6 +21,7 @@ import { dirname, join, relative } from "node:path";
 import type { Address, Signature } from "@solana/kit";
 import { pdas, UPGRADEABLE_LOADER } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
+import { PG_IMAGE, startThrowawayPostgres } from "./lib/throwaway-postgres";
 
 const ROOT = join(import.meta.dir, "..");
 const MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
@@ -100,11 +102,11 @@ const opensDatabase = (source: string) => /\btestDb\(|\bschemaClient\(/.test(sou
  * backend file that opens one, or a file whose every test skipped itself (the Autopilot and indexer
  * suites skip without TEST_DATABASE_URL), since nothing was checked; "fail" with the end of its output.
  */
-function runTestFile(file: string): { result: "pass" | "skip" | "fail"; ms: number; note?: string; tail?: string } {
+function runTestFile(file: string, env: Record<string, string | undefined>): { result: "pass" | "skip" | "fail"; ms: number; note?: string; tail?: string } {
   const started = performance.now();
-  if (opensDatabase(readFileSync(join(ROOT, file), "utf8")) && !process.env.TEST_DATABASE_URL) return { result: "skip", ms: 0 };
+  if (opensDatabase(readFileSync(join(ROOT, file), "utf8")) && !env.TEST_DATABASE_URL) return { result: "skip", ms: 0 };
   const cwd = packageOf(file);
-  const p = Bun.spawnSync(["bun", "test", `./${relative(cwd, join(ROOT, file))}`], { cwd, env: process.env, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawnSync(["bun", "test", `./${relative(cwd, join(ROOT, file))}`], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const ms = Math.round(performance.now() - started);
   const out = `${p.stdout.toString()}\n${p.stderr.toString()}`.trim();
   if (p.exitCode !== 0) return { result: "fail", ms, tail: out.split("\n").slice(-15).join("\n") };
@@ -167,13 +169,27 @@ async function main() {
   if (args.has("--run")) {
     const files = [...new Set(claims.flatMap((c) => c.testFiles))].filter((f) => existsSync(join(ROOT, f)) && statSync(join(ROOT, f)).isFile());
     console.log(`\nRunning the ${files.length} TypeScript test files the claims cite (bun test, each from its package)`);
+    // The database test files need a Postgres they may truncate: TEST_DATABASE_URL, or else a throwaway one in Docker.
+    const env: Record<string, string | undefined> = { ...process.env };
+    let stopDb = () => {};
+    if (!env.TEST_DATABASE_URL && !args.has("--no-docker")) {
+      const pg = startThrowawayPostgres("claims");
+      if (pg.url === null) console.log(`no throwaway Postgres (${pg.reason}): database test files skip`);
+      else {
+        env.TEST_DATABASE_URL = pg.url;
+        env.CI = undefined;
+        stopDb = pg.stop;
+        console.log(`database: a throwaway Postgres in Docker (${PG_IMAGE}) on 127.0.0.1:${pg.port}, removed afterwards`);
+      }
+    }
     const tally = { pass: 0, skip: 0, fail: 0 };
     for (const f of files) {
-      const r = runTestFile(f);
+      const r = runTestFile(f, env);
       tally[r.result]++;
       const how = r.result === "skip" ? "needs TEST_DATABASE_URL, a Postgres database it may truncate" : `${(r.ms / 1000).toFixed(1)} s${r.note ? `, ${r.note}` : ""}`;
       console.log(`${r.result === "pass" ? "ok  " : r.result === "skip" ? "skip" : "FAIL"}  ${f}  (${how})${r.tail ? `\n${r.tail.replace(/^/gm, "        ")}` : ""}`);
     }
+    stopDb();
     if (tally.fail) failed++;
     console.log(`test files: ${tally.pass} passed, ${tally.fail} failed, ${tally.skip} skipped without a database; the ${named} program tests named run with pnpm test:programs`);
   }

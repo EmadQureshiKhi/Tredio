@@ -3,7 +3,7 @@ import type { ChainSource, SignatureInfo } from "../src/chain";
 import type { Sql } from "../src/db";
 import type { TxRecord } from "../src/extract";
 import { Follower, mapLimit } from "../src/follow";
-import { silentLog } from "../src/log";
+import { type Log, silentLog } from "../src/log";
 import { readCursor } from "../src/store";
 import { ALICE, ev, FAUCET, PROGRAMS, scenario, SESSION, TREDIO, tx } from "./fixtures";
 import { commitAll, count, freshSchema, rows, snapshot, TEST_DATABASE_URL } from "./support";
@@ -68,7 +68,7 @@ class FakeChain implements ChainSource {
   }
 }
 
-function follower(sql: Sql, chain: ChainSource, o: { startSlot?: number; startSignature?: string; chunkSize?: number } = {}) {
+function follower(sql: Sql, chain: ChainSource, o: { startSlot?: number; startSignature?: string; chunkSize?: number; log?: Log; signal?: AbortSignal } = {}) {
   return new Follower({ sql, chain, programs: PROGRAMS, log: silentLog, signal: new AbortController().signal, pollMs: 10, concurrency: 3, chunkSize: o.chunkSize ?? 4, pageLimit: 3, ...o });
 }
 
@@ -130,6 +130,28 @@ describe.skipIf(!TEST_DATABASE_URL)("following the programs", () => {
       expect(await readCursor(db.sql, TREDIO)).toMatchObject({ slot: 105, syncedSlot: 1000 });
       expect(await count(db.sql, "oracle_runs")).toBe(1);
     } finally {
+      await db.drop();
+    }
+  });
+
+  test("waiting for a transaction the node does not serve yet is a warning, not a failure", async () => {
+    const db = await freshSchema();
+    const stop = new AbortController();
+    const logged: Array<[string, string]> = [];
+    const log = { debug() {}, info() {}, warn: (m: string) => void logged.push(["warn", m]), error: (m: string) => void logged.push(["error", m]) };
+    try {
+      const chain = new FakeChain(scenario().filter((t) => t.slot <= 105));
+      chain.nulls.set("sig-104-0", 1);
+      const f = follower(db.sql, chain, { chunkSize: 1, log, signal: stop.signal });
+      const running = f.run();
+      for (let i = 0; i < 100 && (await readCursor(db.sql, TREDIO))?.slot !== 105; i++) await new Promise((r) => setTimeout(r, 50));
+      stop.abort();
+      await running;
+      expect(logged).toEqual([["warn", "transaction not served yet, retrying"]]);
+      expect(f.status.lastError).toBeNull();
+      expect(await readCursor(db.sql, TREDIO)).toMatchObject({ slot: 105 });
+    } finally {
+      stop.abort();
       await db.drop();
     }
   });
