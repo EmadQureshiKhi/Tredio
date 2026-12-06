@@ -62,6 +62,18 @@ export interface Holding {
 export interface CoinHolding {
   trend: number;
   coins: number;
+  /** USDC per coin now (the curve's or pool's spot), or null when its curve was not read. */
+  price: number | null;
+}
+
+/**
+ * Coins a session may sell under the cap left: the program counts what a session's coin sale brings in
+ * against its daily cap, as it counts what a buy spends (coins.rs `sell_coin`). At the spot price, which is
+ * above what a sale brings in after fees and the curve's slope; none when the price is not known.
+ */
+export function coinsSellable(c: CoinHolding, capLeft: number): number {
+  if (c.price === null) return 0;
+  return floor3(c.price > 0 ? Math.min(c.coins, capLeft / c.price) : c.coins);
 }
 
 export interface PerpView {
@@ -204,7 +216,7 @@ export function nextAction(style: Style, s: State, z: Sizing, rng: Rng): Action 
   const sellable = s.holdings.filter((h) => h.trading && (h.up > 0 || h.down > 0));
   const closable = s.perps.filter((p) => p.state === 1 && s.nowSec - p.openedAt >= MIN_PERP_HOLD_SEC);
   const pending = s.perps.filter((p) => p.state !== 1).length;
-  const coinsHeld = s.coins.filter((c) => c.coins > 0);
+  const coinsHeld = s.coins.filter((c) => c.coins > 0 && coinsSellable(c, s.capLeft) > 0);
   const spend = s.capLeft >= z.minTradeUsdc && s.usdc >= z.minTradeUsdc;
   // What a pause stops (the program answers Paused): sets and coin buys with series, orders with the book, perp opens with perps.
   const open = (area: number) => (s.paused & area) === 0;
@@ -267,7 +279,8 @@ export function nextAction(style: Style, s: State, z: Sizing, rng: Rng): Action 
     }
     case "coinSell": {
       const c = coinsHeld[Math.floor(rng() * coinsHeld.length)]!;
-      return { kind: "coinSell", trend: c.trend, coins: floor3(c.coins * between(rng, 0.3, 1)) };
+      const coins = floor3(Math.min(c.coins * between(rng, 0.3, 1), coinsSellable(c, s.capLeft)));
+      return coins > 0 ? { kind: "coinSell", trend: c.trend, coins } : null;
     }
     default:
       return null;

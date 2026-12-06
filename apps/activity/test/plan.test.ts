@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PAUSE } from "@tredio/sdk";
-import { anchorTick, isAwake, nextAction, nextDelaySec, type SeriesView, type State, takeable, tradeSize, type TrendView, untilSec, weighted } from "../src/plan";
+import { anchorTick, coinsSellable, isAwake, nextAction, nextDelaySec, type SeriesView, type State, takeable, tradeSize, type TrendView, untilSec, weighted } from "../src/plan";
 
 /** A repeatable random sequence. */
 const seq = (...xs: number[]) => {
@@ -91,9 +91,27 @@ describe("nextAction", () => {
     const rng = seq(0.11, 0.53, 0.97, 0.31, 0.77, 0.02, 0.64);
     const held = { series: 7n, trading: true, settled: false, up: 10, down: 0 };
     for (let i = 0; i < 300; i++) {
-      const a = nextAction("swing", state({ capLeft: 0.5, holdings: [held], coins: [{ trend: 1, coins: 50 }] }), Z, rng);
+      const a = nextAction("swing", state({ capLeft: 0.5, holdings: [held], coins: [{ trend: 1, coins: 50, price: 0.01 }] }), Z, rng);
       if (a) expect(["sell", "coinSell", "perpClose"]).toContain(a.kind);
     }
+  });
+
+  test("sells coins only within the daily cap left, which a session's coin sale counts", () => {
+    const rng = seq(0.11, 0.53, 0.97, 0.31, 0.77, 0.02, 0.64, 0.45);
+    const coin = (price: number | null) => ({ trend: 1, coins: 50, price });
+    // The cap is used up: no coin sale (the program would answer DailyCapReached), and nothing else spends.
+    for (let i = 0; i < 300; i++) expect(nextAction("coins", state({ capLeft: 0, coins: [coin(0.2)] }), Z, rng)?.kind ?? "none").not.toBe("coinSell");
+    // 1 USDC left at 0.1 a coin: at most 10 coins.
+    let sold = 0;
+    for (let i = 0; i < 300; i++) {
+      const a = nextAction("coins", state({ capLeft: 1, usdc: 30, coins: [coin(0.1)] }), Z, rng);
+      if (a?.kind === "coinSell") (sold++, expect(a.coins).toBeLessThanOrEqual(10));
+    }
+    expect(sold).toBeGreaterThan(0);
+    // A coin whose curve was not read is not sold.
+    for (let i = 0; i < 300; i++) expect(nextAction("coins", state({ coins: [coin(null)] }), Z, rng)?.kind ?? "none").not.toBe("coinSell");
+    expect(coinsSellable(coin(0.2), 3)).toBe(15);
+    expect(coinsSellable(coin(0), 0)).toBe(50);
   });
 
   test("while areas are paused, it chooses nothing they stop", () => {
@@ -103,7 +121,7 @@ describe("nextAction", () => {
     const all = PAUSE.SERIES | PAUSE.BOOK | PAUSE.PERPS;
     for (const style of ["momentum", "contrarian", "perps", "coins", "swing"] as const) {
       for (let i = 0; i < 200; i++) {
-        const a = nextAction(style, state({ paused: all, holdings: [held], coins: [{ trend: 1, coins: 50 }], perps: [open] }), Z, rng);
+        const a = nextAction(style, state({ paused: all, holdings: [held], coins: [{ trend: 1, coins: 50, price: 0.01 }], perps: [open] }), Z, rng);
         // A coin sale and a perp close are never paused, so something is still chosen.
         expect(["coinSell", "perpClose"]).toContain(a?.kind ?? "none");
       }

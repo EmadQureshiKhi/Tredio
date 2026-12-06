@@ -309,8 +309,6 @@ export async function readPool(): Promise<tredio.Pool> {
 
 /** Curve stages (coins.rs): open on the curve, full and ready to graduate, graduated into its pool. */
 export const COIN_STAGES: Record<number, "curve" | "graduating" | "pool"> = { 0: "curve", 1: "graduating", 2: "pool" };
-/** One billion virtual coins (6 decimals) back every curve (coins.rs `VIRTUAL_TOKENS`). */
-const VIRTUAL_TOKENS = 1_000_000_000n * 1_000_000n;
 
 export async function curveAddress(trendNumber: number): Promise<Address> {
   const [a] = await tredio.findCurvePda({ trendNumber });
@@ -323,12 +321,8 @@ export async function readCurve(trendNumber: number): Promise<{ address: Address
   return c.exists ? { address, data: c.data } : null;
 }
 
-/** USDC per coin: the curve's spot (its quote over its tokens), or the pool's after graduation (both 6 decimals). */
-export function coinSpot(c: tredio.Curve): number {
-  if (c.stage === 2 && c.poolCoins > 0n) return Number(c.poolQuote) / Number(c.poolCoins);
-  const tokens = VIRTUAL_TOKENS - c.math.sold;
-  return tokens > 0n ? Number(c.math.virtualQuote + c.math.reserve) / Number(tokens) : 0;
-}
+/** USDC per coin (the SDK's, shared with the bots). */
+export { coinSpot } from "@tredio/sdk/browser";
 
 /** Coins an account holds of a trend, in the program's ledger (6 decimals). */
 export async function readHolding(account: Address, trendNumber: number): Promise<bigint> {

@@ -116,7 +116,7 @@ export class Trader {
           const sr = world.series.get(p.series)?.data;
           return { series: p.series, trading: sr !== undefined && sr.outcome === 0 && Number(sr.expiry) > now, settled: sr !== undefined && sr.outcome !== 0, up: num(p.up), down: num(p.down) };
         }),
-      coins: holdings.map((h) => ({ trend: h.trendNumber, coins: num(h.coins) })),
+      coins: holdings.map((h) => ({ trend: h.trendNumber, coins: num(h.coins), price: world.coinPrice.get(h.trendNumber) ?? null })),
       perps: perps.map((p) => ({ seq: p.seq, trend: p.trendNumber, state: p.state, isLong: p.isLong, openedAt: Number(p.openedAt) })),
       paused: world.paused,
     };

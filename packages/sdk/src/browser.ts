@@ -10,6 +10,7 @@ export * from "./units";
 export * from "./send";
 export * from "./registry";
 export * from "./book";
+export * from "./coins";
 export * from "./perps-math";
 export * from "./accounts";
 export * from "./approvals";

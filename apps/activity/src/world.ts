@@ -1,7 +1,7 @@
 // What every persona sees, read once for all of them and kept for a few seconds: the registry's
 // trends, each trend's newest series with a market and its best prices, and the coin curves.
 import { type Address, type Decoder, getAddressEncoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
-import { pdas, programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
+import { coinSpot, pdas, programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
 import type { Book, SeriesView, TrendView } from "./plan";
 
 const NO_MARKET = "11111111111111111111111111111111";
@@ -20,6 +20,8 @@ export interface World {
   stalenessLimit: number;
   /** The program's paused areas (`PAUSE` bits). */
   paused: number;
+  /** USDC per coin now, by trend number, for every coin's curve. */
+  coinPrice: Map<number, number>;
 }
 
 type MarketBooks = Pick<tredio.Market, "books" | "len">;
@@ -84,7 +86,7 @@ export class WorldReader {
       }
       return { number: s.number, slot, index: index / 1e6, tradable: now - Number(s.updatedAt) <= stalenessLimit - FRESH_MARGIN_SEC, series: view, coin: coins.has(s.number) };
     });
-    this.cached = { at: now, trends, series: new Map(series.map((x) => [x.data.id, x])), stalenessLimit, paused: config.data.paused };
+    this.cached = { at: now, trends, series: new Map(series.map((x) => [x.data.id, x])), stalenessLimit, paused: config.data.paused, coinPrice: new Map(curves.map((c) => [c.data.trendNumber, coinSpot(c.data)])) };
     return this.cached;
   }
 }
