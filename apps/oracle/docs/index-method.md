@@ -112,6 +112,7 @@ Every change since switches at one report (`fromSec` equal to `toSec`): readings
 The coordinator, each signer host and the enclave take a new method before its switch time and compute the old one until then, so they can be updated one at a time and never refuse each other; perp opens, new series and book orders are paused across the switch and resumed through the multisig once the first report after it verifies.
 On 2026-12-06 they were paused at 09:45 UTC; the 10:00:43 UTC report recomputed to the same index on all 24 live trends from the readings the API publishes, and they resumed at 10:03 UTC through Squads proposal 15.
 For the 14:00 UTC switch they were paused at 13:45 UTC and resumed at 15:08 UTC through Squads proposal 17, once every live trend had a count of people in a report (the collector took about 18 minutes for all of them) and the newest report recomputed to the same index on all 24.
+For the 17:30 UTC hashtag switch they were paused at 17:15 UTC and resumed at 17:34 UTC through Squads proposal 19, once both trends bound to a hashtag had a reading with the new query in a report (Premier League's Bluesky reading went from 5 people to 1,000 and its index from 71.5 to 91.8 over two reports; Spotify Wrapped's from 10 to 281 and 56.0 to 68.9) and that report recomputed exactly.
 A trend only one of two blended methods can measure takes that one's.
 
 ### Bluesky readings
