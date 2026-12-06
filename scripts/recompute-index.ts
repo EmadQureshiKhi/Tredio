@@ -137,6 +137,6 @@ for (const f of failures.slice(0, 20)) console.log(`  FAIL  ${f}`);
 console.log(
   failures.length
     ? `recompute: ${failures.length} problem(s)`
-    : `recompute: all ${same} indexes of the newest report equal the method applied to the published readings`,
+    : `recompute: ${same === 1 ? "the one index of the newest report equals" : `all ${same} indexes of the newest report equal`} the method applied to the published readings`,
 );
 process.exit(failures.length ? 1 : 0);

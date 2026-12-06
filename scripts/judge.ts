@@ -205,7 +205,7 @@ const steps: Step[] = [
     network: `${DEVNET}, Tredio's API (the published readings)`,
     stream: true,
     env: NETWORK_ENV,
-    detail: (out) => out.match(/all \d+ indexes of the newest report[^\n]*/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
+    detail: (out) => out.match(/(?:all \d+ indexes|the one index) of the newest report[^\n]*/)?.[0] ?? (out.trim().split("\n").at(-1) ?? ""),
   },
 ];
 if (!QUICK) {
