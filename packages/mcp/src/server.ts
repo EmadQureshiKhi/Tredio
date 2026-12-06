@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Address } from "@solana/kit";
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
-import { equity, liquidationIndex, liveTrendCount, notional, oiCap, pdas, rate, tredio } from "@tredio/sdk";
+import { equity, liquidationIndex, liveTrendCount, notional, notionalRoom, oiCap, pdas, rate, tredio } from "@tredio/sdk";
 import { z } from "zod";
 import type { TredioApi } from "./api";
 import {
@@ -154,14 +154,16 @@ export function createServer(d: ServerDeps): McpServer {
 
   async function perpMarketJson(trendNumber: number, index: bigint) {
     const [m, pool, reg] = await Promise.all([tredio.fetchMaybePerpMarket(chain.rpc, await pdas.perpMarket(trendNumber)), tredio.fetchMaybePool(chain.rpc, dep.accounts.pool as Address), chain.registry()]);
-    // Each side may hold, at a fill, the pool's cash times 2 shared by the live trends, times the index
-    // over 100 points (at least a fifth), and at most the pool's ceiling; an open past it is refunded (reason 6).
+    // Each side's exposure at a fill (shorts: notional; longs: the larger of notional and their gain to 100
+    // points) may reach the pool's cash times 2 shared by the live trends, times the index over 100 points
+    // (at least a fifth), and at most the pool's ceiling; an open past it is refunded (reason 6).
     const cap = pool.exists ? oiCap(pool.data.cash, pool.data.maxOiPerSide, index, liveTrendCount(reg.slots)) : null;
     const poolJson = pool.exists
       ? { cashUsdc: usdc(pool.data.cash), totalMarginUsdc: usdc(pool.data.totalMargin), maxOpenInterestPerSideUsdc: usdc(pool.data.maxOiPerSide), openInterestCapPerSideUsdc: usdc(cap!) }
       : null;
-    const room = (qty: bigint) => (cap === null ? null : usdc(cap > notional(qty, index) ? cap - notional(qty, index) : 0n));
-    if (!m.exists) return { market: null, note: "no perp has been opened on this trend yet; the market account appears with the first fill", pool: poolJson, longRoomUsdc: room(0n), shortRoomUsdc: room(0n), maxLeverage: 3, maintenanceMarginPct: 10 };
+    // Position size (USDC) one more open may add on a side.
+    const room = (isLong: boolean, qty: bigint) => (cap === null ? null : usdc(notionalRoom(cap, isLong, qty, index)));
+    if (!m.exists) return { market: null, note: "no perp has been opened on this trend yet; the market account appears with the first fill", pool: poolJson, longRoomUsdc: room(true, 0n), shortRoomUsdc: room(false, 0n), maxLeverage: 3, maintenanceMarginPct: 10 };
     const x = m.data;
     const r = rate(x.longQty, x.shortQty);
     return {
@@ -170,8 +172,8 @@ export function createServer(d: ServerDeps): McpServer {
       shortContracts: fromUnits(x.shortQty, 18),
       longNotionalUsdc: usdc(notional(x.longQty, index)),
       shortNotionalUsdc: usdc(notional(x.shortQty, index)),
-      longRoomUsdc: room(x.longQty),
-      shortRoomUsdc: room(x.shortQty),
+      longRoomUsdc: room(true, x.longQty),
+      shortRoomUsdc: room(false, x.shortQty),
       fundingRatePerHourPct: (Number(r) / 1e18) * 3600 * 100,
       fundingPaidBy: r > 0n ? "longs" : r < 0n ? "shorts" : null,
       lastMark: points(x.lastMark),

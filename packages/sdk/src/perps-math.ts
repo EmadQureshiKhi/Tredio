@@ -37,13 +37,40 @@ export const MIN_ATTENTION_FACTOR = UWAD / 5n;
 
 export const notional = (qty: bigint, index: bigint) => mulDivFloor(qty, index * ONE_USDC, UWAD * INDEX_UNITS);
 
+/** The top of the index scale (registry.rs `MAX_INDEX`): no listing or report carries more than 100 points. */
+export const MAX_INDEX = 100n * INDEX_UNITS;
+
+/**
+ * What one side of a trend's market holding `qty` could ask of the pool from `index`, in USDC, as
+ * `execute_perp` measures it against the cap (perps.rs `exposure`): the shorts' notional, and for the
+ * longs the larger of their notional and `qty` times the room to the top of the scale.
+ */
+export function exposure(isLong: boolean, qty: bigint, index: bigint): bigint {
+  const held = notional(qty, index);
+  if (!isLong) return held;
+  const gain = notional(qty, index < MAX_INDEX ? MAX_INDEX - index : 0n);
+  return gain > held ? gain : held;
+}
+
+/**
+ * The notional (USDC) one more open on a side holding `heldQty` may add at `index` before the side's
+ * exposure passes `cap` (an `oiCap`): the exposure left, converted at the side's rate (a long near the
+ * bottom of the scale may add notional worth only index / (100 - index) of the exposure left).
+ */
+export function notionalRoom(cap: bigint, isLong: boolean, heldQty: bigint, index: bigint): bigint {
+  const used = exposure(isLong, heldQty, index);
+  if (cap <= used || index <= 0n) return 0n;
+  const per = isLong && MAX_INDEX - index > index ? MAX_INDEX - index : index;
+  return mulDivFloor(cap - used, index, per);
+}
+
 /**
  * The most notional (USDC) one side of a trend's perp may hold at `index`, as `execute_perp` checks an
  * open (perps.rs `oi_cap`): the pool's cash times 2, shared by the `live` trends (Active or Cooling, at
  * least one), times the index over 100 points (at least a fifth, at most the whole), and never above the
- * pool's `maxOiPerSide`. So each side's open interest across every trend stays within twice the pool's
- * cash. An open fills only if its side's notional after it, at the fill index, is at most this;
- * otherwise it is refunded (reason 6).
+ * pool's `maxOiPerSide`. So each side's exposure across every trend stays within twice the pool's
+ * cash at the fills. An open fills only if its side's `exposure` after it, at the fill index, is at
+ * most this; otherwise it is refunded (reason 6).
  */
 export function oiCap(poolCash: bigint, maxOiPerSide: bigint, index: bigint, live: number): bigint {
   const capped = index < ATTENTION_REFERENCE_INDEX ? index : ATTENTION_REFERENCE_INDEX;

@@ -213,7 +213,7 @@ describe("rpc pool forwarding raw responses (the relay's upstream)", () => {
   });
 });
 
-import { fundingOwed, liquidationIndex, liveTrendCount, notional, oiCap, pendingCumulative, pnl, rate } from "../src";
+import { exposure, fundingOwed, liquidationIndex, liveTrendCount, MAX_INDEX, notional, notionalRoom, oiCap, pendingCumulative, pnl, rate } from "../src";
 
 describe("perps math matches the program", () => {
   test("the open interest cap's vectors (perps.rs `oi_caps`)", () => {
@@ -238,6 +238,31 @@ describe("perps math matches the program", () => {
     expect(oiCap(1_000n * usdc, max, 50n * p, 25)).toBe(40_000_000n);
     expect(oiCap(1_000n * usdc, max, 0n, 25)).toBe(16_000_000n);
     expect(liveTrendCount([{ status: 1 }, { status: 2 }, { status: 3 }, { status: 0 }])).toBe(2);
+  });
+
+  test("a side's exposure (perps.rs `exposures`) and the notional an open may still add", () => {
+    const c = 10n ** 18n;
+    const usdc = 1_000_000n;
+    const p = 1_000_000n;
+    expect(exposure(false, c, 10n * p)).toBe(10n * usdc);
+    expect(exposure(true, c, 10n * p)).toBe(90n * usdc);
+    expect(exposure(true, c, 50n * p)).toBe(50n * usdc);
+    expect(exposure(true, c, 90n * p)).toBe(90n * usdc);
+    expect(exposure(true, 3n * c, 0n)).toBe(300n * usdc);
+    expect(exposure(false, 3n * c, 0n)).toBe(0n);
+    expect(exposure(true, c, MAX_INDEX)).toBe(100n * usdc);
+    // At 10 points with a 4,000 USDC cap: shorts may add 4,000 of notional, longs 4,000 x 10 / 90.
+    expect(notionalRoom(4_000n * usdc, false, 0n, 10n * p)).toBe(4_000n * usdc);
+    expect(notionalRoom(4_000n * usdc, true, 0n, 10n * p)).toBe(444_444_444n);
+    // 40 long contracts held use 3,600 of it: about 44 more USDC of notional.
+    expect(notionalRoom(4_000n * usdc, true, 40n * c, 10n * p)).toBe(44_444_444n);
+    expect(notionalRoom(4_000n * usdc, true, 50n * c, 10n * p)).toBe(0n);
+    // From 50 points up a long's notional is its exposure.
+    expect(notionalRoom(4_000n * usdc, true, 10n * c, 60n * p)).toBe(3_400n * usdc);
+    // What the room allows fits: the qty it buys keeps the side's exposure within the cap.
+    const room = notionalRoom(4_000n * usdc, true, 7n * c, 23n * p);
+    const added = (room * c) / (23n * usdc);
+    expect(exposure(true, 7n * c + added, 23n * p) <= 4_000n * usdc).toBe(true);
   });
 
 
