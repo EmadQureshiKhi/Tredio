@@ -155,8 +155,8 @@ pub struct OpenSeries<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// The top of the method's 0 to 100 scale, in registry units (the registry itself accepts up to MAX_INDEX).
-pub const SCALE_TOP: u64 = 100 * crate::registry::INDEX_SCALE;
+/// The top of the method's 0 to 100 scale, in registry units (the most the registry accepts).
+pub const SCALE_TOP: u64 = crate::registry::MAX_INDEX;
 
 /// Anyone (the keeper) opens a trend's next series once the previous one of that window expired.
 /// The trend must be Active with a fresh index; the opening index is the current index.

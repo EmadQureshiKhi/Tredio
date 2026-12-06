@@ -88,3 +88,19 @@ fn lifecycle_cools_and_retires() {
     o.s.w.send(&[], vec![p]).ok();
     assert_eq!(o.slot(1).status, STATUS_RETIRED);
 }
+
+/// The registry accepted an index up to 1,000 points while the method's scale ends at 100, so a long's
+/// gain had no bound the program enforced (round-5 review, I5). Now no listing or report carries more.
+#[test]
+fn i5_no_listing_or_report_carries_more_than_the_top_of_the_scale() {
+    let mut o = Oracle::new();
+    o.list(&[0, 1, 2], 0, 1, "nvidia", 100_000_001).fails_with("IndexOutOfBounds");
+    o.list(&[0, 1, 2], 0, 1, "nvidia", 80_000_000).ok();
+    o.at(NOW + 60);
+    o.submit(&[0, 1, 2], o.report(1, NOW + 55, &[(0, 1, 100_000_001)])).ok();
+    let s = o.slot(0);
+    assert_eq!((s.index, s.raw), (80_000_000, 80_000_000), "past the top: skipped");
+    o.at(NOW + 120);
+    o.submit(&[0, 1, 2], o.report(2, NOW + 115, &[(0, 1, 100_000_000)])).ok();
+    assert_eq!(o.slot(0).index, 100_000_000, "the top itself is a value");
+}

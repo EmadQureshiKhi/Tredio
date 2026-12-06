@@ -28,9 +28,10 @@ use solana_signer::Signer;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use tredio::instructions::{
-    notional, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionOpened, Series,
+    exposure, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionOpened, Series,
     MAX_MAX_OI_PER_SIDE, MIN_MAX_OI_PER_SIDE, SEATS, STAGE_GRADUATED,
 };
+use tredio::registry::MAX_INDEX;
 use tredio::state::{Config, TradingAccount};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
@@ -134,7 +135,7 @@ impl Fuzz {
     /// A report moving the index by up to 15% either way.
     fn drift(&mut self, rng: &mut rand::rngs::StdRng) {
         let move_bps: i64 = rng.gen_range(-1500..1500);
-        let next = ((self.index as i64) + (self.index as i64) * move_bps / 10_000).max(10_000) as u64;
+        let next = ((self.index as i64) + (self.index as i64) * move_bps / 10_000).clamp(10_000, MAX_INDEX as i64) as u64;
         self.report(next);
     }
 
@@ -560,7 +561,7 @@ fn random_sequences_keep_the_invariants() {
                             let mk: PerpMarket = f.o.s.w.account(&market);
                             let side = if o.is_long { mk.long_qty } else { mk.short_qty };
                             let cap = oi_cap(pool_before.cash as u128, pool_before.max_oi_per_side as u128, o.entry_index, live).unwrap();
-                            assert!(notional(side, o.entry_index).unwrap() <= cap, "step {step}: an open filled past its side's cap");
+                            assert!(exposure(o.is_long, side, o.entry_index).unwrap() <= cap, "step {step}: an open filled past its side's cap");
                             opened += 1;
                         }
                         capped += sent.events::<PerpRefunded>().iter().filter(|r| r.reason == 6).count() as u32;

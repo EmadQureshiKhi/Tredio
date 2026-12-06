@@ -173,19 +173,21 @@ fn open_and_close_at_the_next_report() {
 fn a_known_next_move_cannot_be_traded() {
     let mut p = setup(10_000 * USDC);
     let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
-    // A jump to 300 is clamped to 75, then 112.5 (50% per report): while the fill report is still
+    // From 20, a jump to 100 is clamped to 30, then 45 (50% per report): while the fill report is still
     // clamped the next reports will rise, so new longs wait.
-    p.report(300 * P, 30);
-    let (sent, pos) = p.request_open(a, &s, true, 100 * USDC, 30_000, 400 * P);
+    p.report(25 * P, 30);
+    p.report(20 * P, 30);
+    p.report(100 * P, 30);
+    let (sent, pos) = p.request_open(a, &s, true, 100 * USDC, 30_000, 100 * P);
     sent.ok();
-    p.report(300 * P, 30);
+    p.report(100 * P, 30);
     p.execute(a, pos).ok();
     assert!(p.o.s.w.svm.get_account(&pos).map(|x| x.lamports == 0).unwrap_or(true), "refunded, not opened");
     assert_eq!(p.usdc(&a), 1_000 * USDC);
     // A short against the catch-up is allowed.
     let (sent, pos) = p.request_open(a, &s, false, 100 * USDC, 10_000, 0);
     sent.ok();
-    p.report(300 * P, 30);
+    p.report(100 * P, 30);
     p.execute(a, pos).ok();
     assert_eq!(p.o.s.w.account::<PerpPosition>(&pos).state, OPEN_POSITION);
 }
@@ -426,6 +428,41 @@ fn live_trends_share_the_pool_so_each_side_together_stays_within_twice_its_cash(
     p.execute(a, fits).ok();
     let pp: PerpPosition = p.o.s.w.account(&fits);
     assert_eq!(pp.state, OPEN_POSITION, "about 2,090 USDC of notional fits");
+}
+
+/// The cap bounded each side's notional, while a long can gain its contracts times the room to the top of
+/// the scale, many times its notional near the bottom (round-5 review, I4). A long is now capped by what
+/// it could gain; a short of the same size, whose gain is its notional, is not.
+#[test]
+fn i4_a_long_near_the_bottom_of_the_scale_is_capped_by_what_it_could_gain() {
+    let mut p = setup(10_000 * USDC);
+    for i in [25, 15, 10] {
+        p.report(i * P, 30);
+    }
+    assert_eq!(p.o.slot(0).index, 10 * P);
+    // At 10 points with one live trend, each side may ask the pool for 10,000 x 2 x 0.2 = 4,000 USDC.
+    let (_w, s, a) = trader(&mut p.o, 2_000 * USDC, 2_000 * USDC);
+    // About 600 USDC of notional is 60 contracts, which could gain 60 x 90 = 5,400 USDC: refused.
+    let (sent, big_long) = p.request_open(a, &s, true, 200 * USDC, 30_000, 11 * P);
+    sent.ok();
+    p.report(10 * P, 30);
+    let sent = p.execute(a, big_long);
+    sent.ok();
+    assert_eq!(sent.events::<PerpRefunded>()[0].reason, 6, "a long that could gain 5,400 USDC is past the cap");
+    // The same short could gain at most its notional, about 600 USDC: it opens.
+    let (sent, short) = p.request_open(a, &s, false, 200 * USDC, 30_000, 9 * P);
+    sent.ok();
+    // A long that could gain under 4,000 USDC (about 42 contracts) opens beside it.
+    let (sent, small_long) = p.request_open(a, &s, true, 140 * USDC, 30_000, 11 * P);
+    sent.ok();
+    p.report(10 * P, 30);
+    p.execute(a, short).ok();
+    p.execute(a, small_long).ok();
+    assert_eq!(p.o.s.w.account::<PerpPosition>(&short).state, OPEN_POSITION);
+    let long: PerpPosition = p.o.s.w.account(&small_long);
+    assert_eq!(long.state, OPEN_POSITION);
+    let gain = long.qty * 90 / 1_000_000_000_000_000_000;
+    assert!(gain * USDC as u128 <= 4_000 * USDC as u128 && gain >= 3_500, "could gain {gain} USDC");
 }
 
 /// Two 3x longs; the trend falls under the floor and retires on the report that answers A's close.

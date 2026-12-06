@@ -2,9 +2,13 @@
 //! skew funding, the pool as counterparty, an open-interest cap scaled by attention, permissionless
 //! liquidation, and a shortfall shared first come, first served.
 //!
-//! Each side's open interest at a fill may reach the pool's cash times `OI_POOL_MULTIPLE`, scaled by
-//! the index over 100 points (never below `MIN_ATTENTION_FACTOR`), and at most the pool's
-//! `max_oi_per_side`, which only the admin sets (`init_pool`, `set_max_oi`).
+//! Each side's exposure at a fill may reach its share of the pool: the pool's cash times
+//! `OI_POOL_MULTIPLE` over the live trends, scaled by the index over 100 points (never below
+//! `MIN_ATTENTION_FACTOR`), and at most the pool's `max_oi_per_side`, which only the admin sets
+//! (`init_pool`, `set_max_oi`). A side's exposure is what it could ask of the pool from the fill's
+//! index (`exposure`): the shorts' notional, since the index cannot fall below 0, and for the longs
+//! the larger of their notional and their contracts times the room to the top of the scale, since
+//! no report may carry more than `MAX_INDEX`.
 //!
 //! One contract (1e18 units of `qty`) is worth 1 USDC per index point.
 //!
@@ -27,7 +31,7 @@ use anchor_lang::prelude::*;
 
 use crate::error::TredioError;
 use crate::math::{mul_div_ceil, mul_div_floor, UWAD};
-use crate::registry::{Fill, Registry, Trend, INDEX_SCALE, STATUS_ACTIVE, STATUS_RETIRED};
+use crate::registry::{Fill, Registry, Trend, INDEX_SCALE, MAX_INDEX, STATUS_ACTIVE, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
 
 const ONE_USDC: u128 = 1_000_000;
@@ -236,6 +240,20 @@ pub fn oi_cap(pool: u128, max_per_side: u128, index: u64, live: u32) -> Result<u
     let factor = mul_div_floor(attention, UWAD, ATTENTION_REFERENCE_INDEX as u128)?.max(MIN_ATTENTION_FACTOR);
     let share = pool.checked_mul(OI_POOL_MULTIPLE).ok_or_else(ov)? / (live.max(1) as u128);
     Ok(mul_div_floor(share, factor, UWAD)?.min(max_per_side))
+}
+
+/// What one side of a trend's market holding `qty` could ask of the pool from `index`, in USDC: for
+/// shorts their notional (the index cannot fall below 0, so that is the most they can gain); for
+/// longs the larger of their notional and `qty` times the room to `MAX_INDEX` (the most they can gain),
+/// so a long near the bottom of the scale, whose notional is small but whose gain is not, is capped by
+/// its gain. Measured from the fill's index: what the side has already gained or lost is in the pool's
+/// unrealised result, not here.
+pub fn exposure(is_long: bool, qty: u128, index: u64) -> Result<u128> {
+    let held = notional(qty, index)?;
+    if !is_long {
+        return Ok(held);
+    }
+    Ok(held.max(notional(qty, MAX_INDEX.saturating_sub(index))?))
 }
 
 /// The fee to close `qty` at `index`, rounded up.
@@ -708,7 +726,7 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     let m = &ctx.accounts.market;
     let side_qty = if p.is_long { m.long_qty } else { m.short_qty }.checked_add(qty).ok_or_else(ov)?;
     let live = ctx.accounts.registry.load()?.live_count();
-    if notional(side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index, live)? {
+    if exposure(p.is_long, side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index, live)? {
         return refund_or_reopen(ctx, 6);
     }
     let m = &mut ctx.accounts.market;
@@ -998,6 +1016,25 @@ mod tests {
         assert_eq!(oi_cap(pool, max, 0, 25).unwrap(), 16_000_000);
         // Across 25 trends at full attention, each side together holds at most twice the pool.
         assert!(oi_cap(pool, max, 100 * P, 25).unwrap() * 25 <= 2 * pool);
+    }
+
+    /// A side's exposure: the shorts' notional; the longs' notional or their gain to the top of the scale, whichever is larger.
+    #[test]
+    fn exposures() {
+        let c = UWAD; // one contract: 1 USDC a point
+        assert_eq!(exposure(false, c, 10 * P).unwrap(), 10 * ONE_USDC);
+        assert_eq!(exposure(true, c, 10 * P).unwrap(), 90 * ONE_USDC);
+        assert_eq!(exposure(true, c, 50 * P).unwrap(), 50 * ONE_USDC);
+        assert_eq!(exposure(true, c, 90 * P).unwrap(), 90 * ONE_USDC);
+        assert_eq!(exposure(false, c, 90 * P).unwrap(), 90 * ONE_USDC);
+        assert_eq!(exposure(true, 3 * c, 0).unwrap(), 300 * ONE_USDC);
+        assert_eq!(exposure(false, 3 * c, 0).unwrap(), 0);
+        assert_eq!(exposure(true, c, MAX_INDEX).unwrap(), 100 * ONE_USDC);
+        // Never below the notional, and a long never gains more than the room left on the scale.
+        for i in [0, 1, 25 * P, 49 * P, 51 * P, 99 * P, MAX_INDEX] {
+            let long = exposure(true, 7 * c, i).unwrap();
+            assert!(long >= notional(7 * c, i).unwrap() && long >= notional(7 * c, MAX_INDEX - i).unwrap());
+        }
     }
 
     #[test]

@@ -20,7 +20,8 @@ pub const SETTLED_LEN: usize = 32;
 
 pub const INDEX_SCALE: u64 = 1_000_000;
 pub const MIN_INDEX: u64 = 10_000;
-pub const MAX_INDEX: u64 = 1_000 * INDEX_SCALE;
+/// The top of the method's 0 to 100 scale: no listing or report may carry more, so a long's gain is bounded.
+pub const MAX_INDEX: u64 = 100 * INDEX_SCALE;
 pub const BPS: u128 = 10_000;
 pub const MAX_IDENTIFIER_LENGTH: usize = 64;
 
@@ -97,7 +98,7 @@ impl Params {
         let p = self;
         let ok = (30..=86_400).contains(&p.staleness_limit)
             && (100..=9_000).contains(&p.max_move_bps)
-            && (MIN_INDEX as i64..=(MAX_INDEX / 10) as i64).contains(&p.attention_floor)
+            && (MIN_INDEX as i64..=MAX_INDEX as i64).contains(&p.attention_floor)
             && (60..=30 * 86_400).contains(&p.cooling_window)
             && (60..=30 * 86_400).contains(&p.retire_window)
             && p.stale_retire_window >= p.staleness_limit

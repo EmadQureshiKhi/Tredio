@@ -53,8 +53,8 @@ fn the_clamp_matches_the_model() {
     let Some(mut m) = Model::start() else { return };
     let mut rng = rand::rngs::StdRng::seed_from_u64(7);
     for _ in 0..3_000 {
-        let last: u64 = rng.gen_range(10_000..=1_000_000_000);
-        let proposed: u64 = rng.gen_range(10_000..=1_000_000_000);
+        let last: u64 = rng.gen_range(10_000..=100_000_000);
+        let proposed: u64 = rng.gen_range(10_000..=100_000_000);
         let bps: u64 = rng.gen_range(100..=9_000);
         let program = tredio::registry::clamp_move(last, proposed, bps).unwrap();
         let model: u64 = m.ask(&format!("clamp {last} {proposed} {bps}")).parse().unwrap();
@@ -82,7 +82,7 @@ fn the_late_close_index_matches_the_model() {
     let mut rng = rand::rngs::StdRng::seed_from_u64(17);
     for _ in 0..3_000 {
         let long = rng.gen_bool(0.5);
-        let (oldest, latest): (u64, u64) = (rng.gen_range(10_000..=1_000_000_000), rng.gen_range(10_000..=1_000_000_000));
+        let (oldest, latest): (u64, u64) = (rng.gen_range(10_000..=100_000_000), rng.gen_range(10_000..=100_000_000));
         let program = tredio::instructions::late_close_index(long, oldest, latest);
         let model: u64 = m.ask(&format!("late {} {oldest} {latest}", long as u8)).parse().unwrap();
         assert_eq!(program, model, "late_close_index({long}, {oldest}, {latest})");
