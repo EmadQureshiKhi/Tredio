@@ -6,7 +6,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 
 ## Known limits, first
 
-- Devnet only, with test USDC; almost all trading is the team's labelled house and demo accounts (`pnpm verify` counts accounts by label).
+- Devnet only, with test USDC; almost all trading is the team's labelled house and demo accounts (the status page and `pnpm verify` count trading accounts by label).
 - The team runs all six signers, the coordinator and the multisig's member keys; four signers acting together could sign any value (the 20% clamp limits each report, not each hour), and the hourly public audit names who signed what.
 - Four keys sign in practice: the coordinator asks the enclave and signers 1 to 3 first, and signers 4 and 5 stand in only when one of those refuses, fails or is slow; the enclave is not required for a report, since any four of the six reach the threshold.
 - The coordinator chooses when to report; signers refuse readings they count differently, terms the listing does not bind and windows older than ones they signed, but it can hold a new reading back for a while.
