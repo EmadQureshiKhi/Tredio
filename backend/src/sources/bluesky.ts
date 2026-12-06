@@ -10,7 +10,8 @@ export { BLUESKY_API, BLUESKY_HITS_CAP, blueskyQuery } from "@tredio/sdk";
  * - `app.bsky.feed.searchPosts`: posts matching a query in a window. Readings count the distinct
  *   authors of those posts (the SDK's countBlueskyAuthors, a search per slice of the window); before
  *   the method's switch they counted `hitsTotal`, every match (capped at 10,000), in one call.
- *   Keywords are ORed with `|` in one query (the search ignores a literal "OR").
+ *   Keywords are ORed with `|` in one query (the search ignores a literal "OR"); hashtags go in as words
+ *   (the search reads a `#tag` as a filter on the whole query), from the SDK's BLUESKY_TAG_WORDS_FROM_SEC.
  * - `app.bsky.unspecced.getTrends`: the topics trending on Bluesky now, which the radar reads.
  * `public.api.bsky.app` refuses search (403), so both go to `api.bsky.app`. The AppView rate
  * limits per IP (3,000 requests per 5 minutes); requests here are spaced a second apart.
@@ -50,14 +51,14 @@ export class Bluesky {
 
   /** Posts matching any keyword in [fromSec, toSec], capped at 10,000 by Bluesky. */
   async mentions(keywords: readonly string[], fromSec: number, toSec: number): Promise<number> {
-    const q = blueskyQuery(keywords);
+    const q = blueskyQuery(keywords, toSec);
     if (q === null) throw new Error("bluesky: no keyword to search");
     return parseBlueskyHits(await this.http.json(blueskySearchUrl(q, fromSec, toSec, this.baseUrl)));
   }
 
   /** Distinct authors of the posts matching any keyword in [fromSec, toSec), with the searches it took. */
   async authors(keywords: readonly string[], fromSec: number, toSec: number): Promise<{ authors: number; searches: number; complete: boolean }> {
-    const q = blueskyQuery(keywords);
+    const q = blueskyQuery(keywords, toSec);
     if (q === null) throw new Error("bluesky: no keyword to search");
     return countBlueskyAuthors(q, fromSec, toSec, (url) => this.http.json(url), this.baseUrl);
   }

@@ -43,12 +43,22 @@ export function queryString(params: Record<string, string | number | undefined>)
 const iso = (sec: number) => new Date(sec * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /**
- * A Bluesky search from keywords: phrases quoted, terms joined by `|` (OR). Cashtags are dropped:
- * the search tokenizes `$` away, so `$ONE` would count every post saying "one". Crypto trends
- * carry the token's name as a keyword too.
+ * From this time a hashtag keyword is searched on Bluesky as its word (`#SpotifyWrapped` as `SpotifyWrapped`, which the
+ * search also finds inside the tag). Bluesky reads a `#tag` anywhere in a query as a filter on the whole search, so one
+ * hashtag among the terms left only the posts carrying that tag (Premier League's four terms found 1 post in six hours
+ * where its phrase alone finds about 600), and a hashtag alone is refused (HTTP 400). Windows ending earlier keep the
+ * query they were read with, so signers count them again exactly.
  */
-export function blueskyQuery(keywords: readonly string[]): string | null {
-  const terms = [...new Set(keywords.map((k) => k.trim()).filter((k) => !k.startsWith("$")).map((k) => k.replace(/["|()]/g, "").trim()).filter((k) => k.length >= 2))].slice(0, 5);
+export const BLUESKY_TAG_WORDS_FROM_SEC = Date.UTC(2026, 11, 6, 17, 30, 0) / 1000;
+
+/**
+ * A Bluesky search from keywords, for a window ending at `toSec`: phrases quoted, terms joined by `|` (OR). Cashtags
+ * are dropped: the search tokenizes `$` away, so `$ONE` would count every post saying "one"; crypto trends carry the
+ * token's name as a keyword too. Hashtags are searched as words from BLUESKY_TAG_WORDS_FROM_SEC.
+ */
+export function blueskyQuery(keywords: readonly string[], toSec: number): string | null {
+  const words = (k: string) => (toSec >= BLUESKY_TAG_WORDS_FROM_SEC ? k.replace(/(^|\s)#+/g, "$1") : k);
+  const terms = [...new Set(keywords.map((k) => k.trim()).filter((k) => !k.startsWith("$")).map((k) => words(k).replace(/["|()]/g, "").trim()).filter((k) => k.length >= 2))].slice(0, 5);
   if (terms.length === 0) return null;
   return terms.map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(" | ");
 }
@@ -326,13 +336,6 @@ export function parseLunarcrushSeries(json: unknown, topic: string, fromSec: num
   const expected = Math.round((toSec - fromSec) / LUNARCRUSH_BUCKET_SEC);
   if (seen.size !== expected) throw new LunarcrushNoReading(`${seen.size} of ${expected} hourly buckets`);
   return sum;
-}
-
-/** The query string a keyword source sends for `keywords`, or null when none of them is searchable there. */
-export function sourceQuery(source: "bluesky" | "gdelt" | "hn", keywords: readonly string[]): string | null {
-  if (source === "bluesky") return blueskyQuery(keywords);
-  if (source === "gdelt") return gdeltQuery(keywords);
-  return hnTerms(keywords).length > 0 ? hnTerms(keywords).join("\n") : null;
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 5 && v.every((k) => typeof k === "string" && k.length > 0 && k.length <= 60);

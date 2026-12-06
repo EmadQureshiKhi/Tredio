@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { BLUESKY_TAG_WORDS_FROM_SEC } from "@tredio/sdk";
 import { BLUESKY_HITS_CAP, Bluesky, blueskyQuery, parseTrends } from "../src/sources/bluesky";
 import { CoinGecko, parseTrending } from "../src/sources/coingecko";
 import { GeckoTerminal, parseTrendingPools } from "../src/sources/geckoterminal";
@@ -107,10 +108,21 @@ describe("Polite", () => {
 
 describe("Bluesky", () => {
   test("ORs quoted phrases with | and leaves cashtags out", () => {
-    expect(blueskyQuery(["Shane Gillis", "Gillis"])).toBe('"Shane Gillis" | Gillis');
-    expect(blueskyQuery(["$JUP", "Jupiter Exchange"])).toBe('"Jupiter Exchange"');
-    expect(blueskyQuery(["$SOL"])).toBeNull();
-    expect(blueskyQuery(['a "quoted" (thing)'])).toBe('"a quoted thing"');
+    const now = BLUESKY_TAG_WORDS_FROM_SEC;
+    expect(blueskyQuery(["Shane Gillis", "Gillis"], now)).toBe('"Shane Gillis" | Gillis');
+    expect(blueskyQuery(["$JUP", "Jupiter Exchange"], now)).toBe('"Jupiter Exchange"');
+    expect(blueskyQuery(["$SOL"], now)).toBeNull();
+    expect(blueskyQuery(['a "quoted" (thing)'], now)).toBe('"a quoted thing"');
+  });
+
+  test("searches a hashtag as its word from the switch, since Bluesky reads #tag as a filter on the whole query", () => {
+    const before = BLUESKY_TAG_WORDS_FROM_SEC - 1;
+    const after = BLUESKY_TAG_WORDS_FROM_SEC;
+    expect(blueskyQuery(["premier league", "#PL", "EPL"], before)).toBe('"premier league" | #PL | EPL');
+    expect(blueskyQuery(["premier league", "#PL", "EPL"], after)).toBe('"premier league" | PL | EPL');
+    expect(blueskyQuery(["Spotify Wrapped", "#SpotifyWrapped", "SpotifyWrapped"], after)).toBe('"Spotify Wrapped" | SpotifyWrapped');
+    expect(blueskyQuery(["#solana #breakpoint"], after)).toBe('"solana breakpoint"');
+    expect(blueskyQuery(["#a"], after)).toBeNull();
   });
 
   test("reads hitsTotal over the window with one request, capped at 10,000", async () => {

@@ -9,6 +9,7 @@ import {
   fadeFactor,
   METHOD_HELD as METHOD_NOW,
   BLUESKY_AUTHORS_FROM_SEC,
+  BLUESKY_TAG_WORDS_FROM_SEC,
   METHOD as METHOD_AUTHORS,
   METHOD_LUNARCRUSH,
   measure as measureAt,
@@ -736,5 +737,53 @@ describe("from the switch to authors, a signer counts Bluesky's distinct authors
   test("refuses the count of posts in its place", async () => {
     const verdict = await check(new Verifier({ fetchImpl, spacingMs: quick }), readings(150));
     expect(verdict.reason).not.toBeNull();
+  });
+});
+
+describe("from the hashtag switch, a signer searches a hashtag keyword as its word", () => {
+  const SPOTIFY = { index: 0, asset_class: "topic", slug: "spotify-wrapped", keywords: ["Spotify Wrapped", "#SpotifyWrapped"], wikipedia_article: "Spotify_Wrapped", ticker: null };
+  const r = review(anthropic([SPOTIFY]));
+  const terms = boundTerms(record("topic:spotify-wrapped", r), r);
+  const queries: string[] = [];
+  // Twelve people say the phrase; eight more use only the tag, which the word finds and which a `#tag` term would filter to alone.
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const u = new URL(String(input));
+    if (u.hostname.includes("bsky")) {
+      const q = u.searchParams.get("q")!;
+      queries.push(q);
+      const n = q.includes("#") ? 3 : q.includes("SpotifyWrapped") ? 20 : 12;
+      return Response.json({ posts: Array.from({ length: n }, (_, i) => ({ author: { did: `did:plc:p${i}` } })), hitsTotal: n });
+    }
+    if (u.hostname.includes("wikimedia")) return Response.json({ items: [{ views: 30_000 }] });
+    return Response.json({ hits: [], nbHits: 0 });
+  }) as typeof fetch;
+  const at = (to: number, bluesky: number): Readings => {
+    const day = Math.floor(to / DAY) * DAY;
+    return {
+      bluesky: { value: bluesky, windowSec: DAY, observedAt: to, ref: { keywords: SPOTIFY.keywords, from: to - DAY, to } },
+      wikipedia: { value: 30_000, windowSec: DAY, observedAt: day, ref: { article: "Spotify_Wrapped", project: "en.wikipedia", from: day - DAY, to: day } },
+    };
+  };
+  const check = (to: number, bluesky: number) => {
+    const T = to + 60;
+    const readings = at(to, bluesky);
+    return new Verifier({ fetchImpl, spacingMs: quick }).check({ readings, crypto: false, observedAt: T, points: measureAt(readings, false, T).points!, terms }, METHOD_AUTHORS, Date.now() + 5_000, T);
+  };
+
+  test("a window ending at the switch counts with the word; one ending before it with the query it was read with", async () => {
+    queries.length = 0;
+    const after = await check(BLUESKY_TAG_WORDS_FROM_SEC, 20);
+    expect(after.reason).toBeNull();
+    expect(after.counted.bluesky).toBe(20);
+    expect(queries).toEqual(['"Spotify Wrapped" | SpotifyWrapped']);
+    queries.length = 0;
+    const before = await check(BLUESKY_TAG_WORDS_FROM_SEC - 1, 3);
+    expect(before.reason).toBeNull();
+    expect(before.counted.bluesky).toBe(3);
+    expect(queries).toEqual(['"Spotify Wrapped" | #SpotifyWrapped']);
+  });
+
+  test("refuses the hashtag-filtered count for a window after the switch", async () => {
+    expect((await check(BLUESKY_TAG_WORDS_FROM_SEC + 600, 3)).reason).not.toBeNull();
   });
 });

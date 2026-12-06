@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { KeyRing } from "../src/budget";
 import type { ChainReader, ChainTrend } from "../src/chain";
-import { BLUESKY_AUTHORS_FROM_SEC, SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
+import { BLUESKY_AUTHORS_FROM_SEC, BLUESKY_TAG_WORDS_FROM_SEC, SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
 import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC, WIKIPEDIA_POLL_SEC } from "../src/collector";
 import { rankQueue } from "../src/queue";
 import { applySchema, type Sql } from "../src/db";
@@ -451,6 +451,26 @@ describe("Collector", () => {
     const q = new URL(f.calls[0]!.url).searchParams;
     expect([q.get("limit"), q.get("sort")]).toEqual(["100", "latest"]);
     // Now it counts: the next refresh waits its turn.
+    expect((await c.tick(at + 60_000)).measured.bluesky).toBeUndefined();
+  });
+
+  test("from the hashtag switch a trend bound to a hashtag is searched with its word, and a reading taken with the old query is read again at once", async () => {
+    const at = BLUESKY_TAG_WORDS_FROM_SEC * 1000 + 60_000;
+    // A trend without a review binds keywords that spell its identifier, a hashtag among them.
+    const keywords = ["premier league", "#Premier League"];
+    await store.insertCandidate(candidate("topic:premier-league", { keywords }));
+    await store.insertCandidate(candidate("topic:starlink", { keywords: ["Starlink"] }));
+    for (const [id, kw] of [["topic:premier-league", keywords], ["topic:starlink", ["Starlink"]]] as const) {
+      await store.addMeasurement(id, "bluesky", "authors", 5, 86_400, new Date(at - 5 * 60_000), { keywords: [...kw], from: at / 1000 - 300 - 86_400, to: at / 1000 - 300 });
+    }
+    const f = fakeFetch([[/searchPosts/, () => json({ posts: Array.from({ length: 30 }, (_, i) => ({ author: { did: `did:plc:p${i}` } })) })]]);
+    const s = sources();
+    const deps = { ...s.deps, lunarcrush: null, nansen: null, bluesky: new Bluesky("https://api.bsky.app", { fetchImpl: f.impl, sleep: async () => {} }) };
+    const c = new Collector(store, fakeChain([]), deps, { ...cfg, collectGdelt: false, blueskyRefreshSec: 1800 }, quietLog);
+    // Both readings are five minutes old; only the one whose query changed is read again.
+    expect((await c.tick(at)).measured).toMatchObject({ bluesky: 1 });
+    expect(f.calls.map((x) => new URL(x.url).searchParams.get("q"))).toEqual(['"premier league" | "Premier League"']);
+    expect((await store.latest(["topic:premier-league"])).get("topic:premier-league")?.bluesky?.value).toBe(30);
     expect((await c.tick(at + 60_000)).measured.bluesky).toBeUndefined();
   });
 

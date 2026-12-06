@@ -609,7 +609,7 @@ export class Verifier {
     const keywords = ref.keywords ?? [];
     const nothing = (msg: string) => new CountFailure(msg, "no-terms", { called: false, permanent: true });
     if (source === "bluesky") {
-      const q = blueskyQuery(keywords);
+      const q = blueskyQuery(keywords, ref.to);
       if (q === null) throw nothing("bluesky: no keyword to search");
       // From the method's switch a reading counts distinct authors (many searches over slices of the window), before it posts (one search).
       if (blueskyCountsAuthors(ref.to)) return (await countBlueskyAuthors(q, ref.from, ref.to, async (url) => this.json(await this.get(this.lanes.bluesky, url), "bluesky"))).authors;

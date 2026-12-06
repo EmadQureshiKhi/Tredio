@@ -583,13 +583,14 @@ export class Collector {
       }
       const nowSec = Math.floor(nowMs / 1000);
       const refresh = this.cfg.blueskyRefreshSec ?? DEFAULT_BLUESKY_REFRESH_SEC;
-      // A reading the method in force no longer counts (a count of posts once authors count) is read again at once, live trends first.
+      // A reading the method in force no longer counts (a count of posts once authors count), or one read with a query the
+      // keywords no longer give (hashtags searched as words from the switch), is read again at once, live trends first.
       const outOfMethod = (t: Tracked) => {
         const r = latest.get(t.identifier)?.bluesky;
-        return r !== undefined && !readingCounts("bluesky", r, nowSec);
+        return r !== undefined && (!readingCounts("bluesky", r, nowSec) || blueskyQuery(t.keywords, r.observedAt) !== blueskyQuery(t.keywords, nowSec));
       };
       const due = tracked
-        .filter((t) => blueskyQuery(t.keywords) !== null && (age(t, "bluesky") >= refresh || outOfMethod(t)))
+        .filter((t) => blueskyQuery(t.keywords, nowSec) !== null && (age(t, "bluesky") >= refresh || outOfMethod(t)))
         .sort((a, b) => Number(outOfMethod(b)) - Number(outOfMethod(a)) || Number(b.live) - Number(a.live) || age(b, "bluesky") - age(a, "bluesky"));
       let searches = 0;
       for (const t of due.slice(0, this.cfg.maxBlueskyPerTick ?? 10)) {
