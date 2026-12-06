@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { address } from "@solana/kit";
-import { listingBytes, METHOD as METHOD_WITH_TRANSITION, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
+import { listingBytes, METHOD as METHOD_NOW, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
 import { type CheckContext, checkListing, checkReport, MAX_RUN_ID_LEAD, parseListing, parseReport } from "../src/proposal";
 import { refusedItemsOf, updatesPerReport } from "../src/oracle";
 import type { Status } from "../src/types";
 
-/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
-const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
+const NOW = 1_793_900_000;
+/** The method in force, as if readings had been held since a day before these tests' clock: these tests are about the method, not the switch to it. */
+const METHOD: Method = { ...METHOD_NOW, transition: null, heldFromSec: NOW - 86_400 };
 const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
 
-const NOW = 1_793_900_000;
 const reading = (value: number, ageSec = 60) => ({ value, windowSec: 86_400, observedAt: NOW - ageSec });
 
 describe("index method", () => {
@@ -23,8 +23,8 @@ describe("index method", () => {
     expect(toIndexUnits(42.346)).toBe(42_350_000n);
   });
 
-  test("stale readings drop out; smart money and Hacker News never stand in for an attention source", () => {
-    // Bluesky's reading is past its window, so LunarCrush is alone: no index.
+  test("a reading that had left its window before readings were held never counts; smart money and Hacker News never stand in for an attention source", () => {
+    // Bluesky's reading had left its two-hour window before holding began, so LunarCrush is alone: no index.
     expect(measure({ lunarcrush: reading(20_000), bluesky: reading(1000, 99_999) }, false, NOW).points).toBeNull();
     const two = measure({ lunarcrush: reading(20_000), wikipedia: reading(150_000), bluesky: reading(1000, 99_999) }, false, NOW);
     expect(two.points).toBe(100);
@@ -39,11 +39,12 @@ describe("index method", () => {
     expect(METHOD.lunarcrush.weight).toBe(0.6);
   });
 
-  test("a GDELT count stays in the blend for 12 hours: it counts a day of articles", () => {
+  test("GDELT is out of the blend, and a held reading counts at any age", () => {
     const hours = (h: number) => h * 3600;
-    expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(10)) }, false, NOW).sources).toEqual(["gdelt", "bluesky"]);
-    expect(measure({ bluesky: reading(1000), wikipedia: reading(9), gdelt: reading(7, hours(13)) }, false, NOW).sources).toEqual(["wikipedia", "bluesky"]);
-    expect(METHOD.gdelt.maxAgeSec).toBe(43_200);
+    expect(measure({ bluesky: reading(1000), gdelt: reading(7, hours(1)) }, false, NOW).points).toBeNull();
+    expect(measure({ bluesky: reading(1000), wikipedia: reading(9), gdelt: reading(7, hours(1)) }, false, NOW).sources).toEqual(["wikipedia", "bluesky"]);
+    expect(measure({ bluesky: reading(1000, hours(20)), wikipedia: reading(9) }, false, NOW).sources).toEqual(["wikipedia", "bluesky"]);
+    expect(METHOD.gdelt.weight).toBe(0);
   });
 });
 

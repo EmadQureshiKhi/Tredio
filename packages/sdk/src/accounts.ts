@@ -38,17 +38,8 @@ export async function everyProgramAccount<T>(
   decoder: Decoder<T>,
   o: { program?: Address; scans?: number } = {},
 ): Promise<{ accounts: Array<{ address: Address; data: T }>; other: Array<{ address: Address; size: number }> }> {
-  const b58 = getBase58Decoder();
-  const filters = [{ memcmp: { offset: 0n, bytes: b58.decode(discriminator) as never, encoding: "base58" as const } }];
-  const found = new Set<Address>();
-  for (const rpc of rpcs) {
-    for (let i = 0; i < (o.scans ?? 2); i++) {
-      const res = await rpc.getProgramAccounts(o.program ?? TREDIO_PROGRAM_ADDRESS, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters: filters as never }).send();
-      for (const a of res as unknown as Array<{ pubkey: Address }>) found.add(a.pubkey);
-    }
-  }
   const size = "fixedSize" in decoder ? (decoder.fixedSize as number) : null;
-  const addresses = [...found].sort();
+  const addresses = await programAccountAddresses(rpcs, discriminator, o);
   const b64 = getBase64Encoder();
   const accounts: Array<{ address: Address; data: T }> = [];
   const other: Array<{ address: Address; size: number }> = [];
@@ -64,6 +55,22 @@ export async function everyProgramAccount<T>(
     });
   }
   return { accounts, other };
+}
+
+/**
+ * The addresses of every account of one type (its discriminator) a program owns, sorted: the union of
+ * `scans` address-only scans through each endpoint (a provider's scan sometimes leaves accounts out).
+ */
+export async function programAccountAddresses(rpcs: ReadonlyArray<Rpc<SolanaRpcApi>>, discriminator: ReadonlyUint8Array, o: { program?: Address; scans?: number } = {}): Promise<Address[]> {
+  const filters = [{ memcmp: { offset: 0n, bytes: getBase58Decoder().decode(discriminator) as never, encoding: "base58" as const } }];
+  const found = new Set<Address>();
+  for (const rpc of rpcs) {
+    for (let i = 0; i < (o.scans ?? 2); i++) {
+      const res = await rpc.getProgramAccounts(o.program ?? TREDIO_PROGRAM_ADDRESS, { encoding: "base64", dataSlice: { offset: 0, length: 0 }, filters: filters as never }).send();
+      for (const a of res as unknown as Array<{ pubkey: Address }>) found.add(a.pubkey);
+    }
+  }
+  return [...found].sort();
 }
 
 /**

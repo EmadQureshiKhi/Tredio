@@ -15,7 +15,7 @@ import { DEPLOYMENT, explorerAddress } from "@/lib/config";
 import { ago, assetClassLabel, usdc, compact, countdown, integer, points, shortAddress } from "@/lib/format";
 import { useTrend, useTrends } from "@/lib/hooks/queries";
 import { useSheets } from "@/lib/sheets";
-import { atCap, baseIdentifier, CAP_NOTE, listingNumber, SOURCE_MAX_AGE_SEC, staleReading, trendName } from "@/lib/trends";
+import { atCap, baseIdentifier, CAP_NOTE, heldReading, inMethod, listingNumber, SOURCE_MAX_AGE_SEC, staleReading, trendName } from "@/lib/trends";
 import { AlertButton } from "@/features/alerts/AlertSheet";
 import { ReviewChip } from "./ReviewChip";
 import { indexState, useSeries } from "./data";
@@ -323,7 +323,7 @@ function SourcesCard({ detail, relisted }: { detail: TrendDetail; relisted: stri
   const order: SourceName[] = crypto ? ["lunarcrush", "bluesky", "nansen", "wikipedia", "gdelt", "hn"] : ["lunarcrush", "bluesky", "wikipedia", "gdelt", "hn"];
   // A news count of zero usually means GDELT did not answer, and most topics never reach Hacker
   // News, so both show only when positive.
-  const rows = order.filter((s) => (s === "gdelt" || s === "hn" ? (trend.readings[s]?.value ?? 0) > 0 : trend.readings[s] !== null || s === "lunarcrush"));
+  const rows = order.filter((s) => inMethod(s, nowSec) && (s === "gdelt" || s === "hn" ? (trend.readings[s]?.value ?? 0) > 0 : trend.readings[s] !== null || s === "lunarcrush"));
   const flow = trend.readings.nansen?.value ?? null;
   const verdict = flow === null ? null : flow >= CONFIRM_NETFLOW_USD ? "confirms" : flow <= -CONFIRM_NETFLOW_USD ? "contradicts" : "neutral";
   return (
@@ -373,7 +373,13 @@ function SourcesCard({ detail, relisted }: { detail: TrendDetail; relisted: stri
                     ) : null}
                   </p>
                   <p className="mt-0.5 text-[12.5px] leading-[18px] text-text-3">
-                    {r ? (stale ? `${SOURCES[s].note}, ${ago(r.observedAt)}: past its ${window(SOURCE_MAX_AGE_SEC[s])} window, left out of the blend` : `${SOURCES[s].note}, ${ago(r.observedAt)}`) : (trend.unmeasured?.[s] ?? "Not measured yet")}
+                    {r
+                      ? stale
+                        ? `${SOURCES[s].note}, ${ago(r.observedAt)}: past its ${window(SOURCE_MAX_AGE_SEC[s])} window, left out of the blend`
+                        : heldReading(s, r, nowSec)
+                          ? `${SOURCES[s].note}, ${ago(r.observedAt)}: held until ${SOURCES[s].label} sends a newer reading`
+                          : `${SOURCES[s].note}, ${ago(r.observedAt)}`
+                      : (trend.unmeasured?.[s] ?? "Not measured yet")}
                   </p>
                 </div>
                 <Sparkline values={spark} width={72} height={28} className="hidden shrink-0 sm:block" />

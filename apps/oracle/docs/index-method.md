@@ -13,7 +13,7 @@ The requests themselves are built by `packages/sdk/src/readings.ts`, so the coll
 | Source | Measurement | Window | Notes |
 | - | - | - | - |
 | LunarCrush (X, YouTube, TikTok, Reddit, Instagram, news) | Distinct creators posting about the trend's topic, summed hour by hour | the 24 whole hours ending at least two hours before the reading | Keyed, one account's daily calls, see below |
-| GDELT | News articles matching the keywords | the 24 hours ending at the reading (`startdatetime`, `enddatetime`) | Keyless |
+| GDELT | News articles matching the keywords | the 24 hours ending at the reading (`startdatetime`, `enddatetime`) | Keyless; out of the index since the switch to held readings (weight 0), not collected |
 | Bluesky | Posts matching any keyword | the 24 hours ending at the reading (`since`, `until`) | Keyless public AppView |
 | Hacker News | Stories and comments mentioning a keyword | the 24 hours ending at the reading (`created_at_i`) | A boost, see below |
 | Wikipedia | Human views of the trend's article | one complete UTC day | A slow-moving reference level |
@@ -48,31 +48,32 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 ## Combining components
 
-1. **Fade.** A reading's weight is its source's weight times a factor that is 1 until the last quarter of its source's window (`maxAgeSec`) and then falls linearly to 0 at `maxAgeSec`.
-   A source that stops answering leaves the index gradually, not at a moment anyone can time.
-2. **At least two attention sources.** LunarCrush, GDELT, Wikipedia and Bluesky are the attention sources; fewer than two of them with a live reading means no measurement.
+1. **Held readings.** A reading counts in full until its source sends a newer one: it neither fades nor expires with age (`METHOD.heldFromSec`, from 2026-12-06 10:00 UTC).
+   So an index moves only when a new reading arrives, never with the clock alone.
+   A move the clock makes can be computed ahead by anyone who reads the published readings, and perps fill at the next report, so it could be traded before it happened (see "Why readings are held" below).
+   A reading that had already left its source's window (`maxAgeSec`) at the switch never counts.
+2. **At least two attention sources.** LunarCrush, Wikipedia and Bluesky are the attention sources the method weighs (GDELT is one at weight 0); fewer than two of them with a reading that counts means no measurement.
    The trend is then not reported, its index holds, and the registry's own staleness rules pause trading on it and retire it if it stays that way.
    Hacker News and Nansen never count toward the two.
 3. **Nansen** joins as one more component for crypto.
 4. **No source above half.** Each component's share of the mean is its weight over the total, except that no share exceeds a half: a capped component's excess goes to the others in proportion to their weights.
-   The fade comes first and the cap second, so the index stays continuous as a third source fades out.
-   With exactly two sources both sit at a half until one expires, and the trend then holds instead of jumping to the one left.
+   With exactly two sources both sit at a half.
 5. **Hacker News** joins only when the capped mean with it is higher than without it: most topics never reach it, and a zero there says nothing about attention elsewhere.
 
 `index = 100 * sum(share * n)` over the components that count.
 
-| Source | Weight | Clip | Saturation `K` | `maxAgeSec` | Fades from |
-| - | - | - | - | - | - |
-| LunarCrush | 0.6 | 200,000 | 20,000 | 57,600 | 43,200 |
-| Bluesky | 0.2 | 10,000 | 1,000 | 7,200 | 5,400 |
-| GDELT | 0.15 | 20,000 | 3,000 | 43,200 | 32,400 |
-| Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 | 129,600 |
-| Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 | 32,400 |
-| Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 | 8,100 |
+| Source | Weight | Clip | Saturation `K` | `maxAgeSec` |
+| - | - | - | - | - |
+| LunarCrush | 0.6 | 200,000 | 20,000 | 57,600 |
+| Bluesky | 0.2 | 10,000 | 1,000 | 7,200 |
+| GDELT | 0 (out) | 20,000 | 3,000 | 43,200 |
+| Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 |
+| Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 |
+| Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 |
 
 `maxAgeSec` comes from one table in the SDK (`SOURCE_MAX_AGE_SEC`), which the oracle, every signer, the backend's queue and the app all read.
-GDELT counts a full day of articles, so a 12-hour-old count still describes the day, and its API often refuses shared server addresses.
-The collector refreshes Bluesky every 30 minutes and Hacker News every hour, so those readings normally never reach their fade.
+Since readings are held it no longer removes a reading from the index: it sets how often the collector refreshes a source, which readings a candidate may list on, and which readings the app shows as held past their window.
+The collector refreshes LunarCrush every 6 hours, Bluesky every 30 minutes and Hacker News every hour, so a reading is normally replaced long before its window ends; one that is not (a source down) keeps counting at its last value until the source answers again, and the trend page says so.
 
 The value is rounded to 0.01 points and bounded to [0.01, 100] points, which the registry stores as `points * 1,000,000`.
 The registry also clamps each update to `max_move_bps` of the last value (20% on devnet), so a sudden step is spread over a few reports, and while the clamp is catching up a move, perp opens in that move's direction wait.
@@ -83,15 +84,27 @@ The registry also clamps each update to `max_move_bps` of the last value (20% on
 - **Bluesky** carries the least of the attention sources: anyone can post there for free.
   On Star Wars: Starfighter (2026-12-04: 142 LunarCrush creators, 38,114 Wikipedia views, 66 Bluesky posts) a hundred posts from one Bluesky account moved the index 6.6 points under the previous weights with no LunarCrush reading beside them, and move it 2.0 points now (`packages/sdk/test/lunarcrush.test.ts`).
   A trend nobody discusses anywhere else stays cheap to nudge on any one network; the half cap on one source and the per-report clamp bound that.
-- **GDELT** carries little: its exact-phrase counts are single digits for most topics outside the news, and its API answers shared server addresses only now and then.
+- **GDELT** is out (weight 0, and the collector no longer reads it): its exact-phrase counts are single digits for most topics outside the news, and through shared server addresses its API answered only now and then.
   At a weight of 0.3, each reading it came back with stepped an index (Star Wars: Starfighter fell from 74.7 to 51.1 on one article, GTA VI from 93 to 72 on seven).
+  At 0.15 the batches it did answer often counted about a tenth of the day before for every topic at once (Taylor Swift 83 articles, then 7; Microsoft 161, then 7), which moved indexes by 4 to 17 points on no change in attention, and each such reading then faded back out over three hours (review of 2026-12-06).
 
-### Changing the method without a step
+### Why readings are held
 
-A method change is phased in (`METHOD.transition`): until its start the index is the previous method's, after its end the new one's, and in between it moves on a straight line from one to the other, which every signer computes the same way.
-The move to LunarCrush (weights above, with LunarCrush new and Bluesky and GDELT lighter) runs for 24 hours from 2026-12-04 06:00 UTC.
-A trend only one of the two methods can measure takes that one's.
-A blend has a direction anyone can compute from the published readings while it runs, so a perp or a series could be traded on it; the next method change switches at one report instead, with perp opens and new series paused across it.
+Until 2026-12-06 a reading's weight was 1 until the last quarter of its source's window and then fell linearly to 0, so a source that stopped answering left the index gradually.
+That made the index move with the clock alone, on a schedule anyone could compute from the readings the API publishes once a report uses them.
+An independent review on 2026-12-06 backtested it over the API's own history: when a GDELT reading reached nine hours old with no newer one, the index over the next three hours moved in the computed direction in 36 of 38 cases (from 2026-12-03 07:00 UTC, 36 of 36), by 8 points on average with an error under a point.
+Perps fill at the next report after the request, so a 3x position opened at the start of such a fade and closed at its end made about 30% of its margin on average, against the shared pool.
+Dropping a reading in one step at its window's end would be traded the same way: a position filled at the report before the step rides it.
+So no rule of the method may depend on the time alone: an index changes only when a source sends a new reading, whose value nobody can know before it is taken.
+The price is that a source that stops for good keeps its last reading in the index; the team then takes it out with a method change (below), as it did with GDELT.
+
+### Changing the method
+
+Each method keeps the one before it (`METHOD.transition.previous`, dated), so every value reported under any of them can still be recomputed from the readings the API publishes.
+The move to LunarCrush (2026-12-04) was blended over 24 hours from 2026-12-04 06:00 UTC; a blend has a direction anyone can compute while it runs, so that one ran with perp opens paused.
+Every change since switches at one report (`fromSec` equal to `toSec`): readings held from 2026-12-06 10:00 UTC, with GDELT at weight 0 and the same weights otherwise.
+The coordinator, each signer host and the enclave take a new method before its switch time and compute the old one until then, so they can be updated one at a time and never refuse each other; perp opens and new series are paused across the switch and resumed through the multisig once the first report after it verifies.
+A trend only one of two blended methods can measure takes that one's.
 
 ### LunarCrush readings
 
@@ -110,7 +123,7 @@ The collector renews a live trend's reading every six hours and a candidate's ev
 A reading costs one call at the collector and one at each signer that counts it again: the coordinator asks four signers first (the enclave and three hosts) and the other two only in place of one that refuses, fails or is slow, so a reading normally costs five calls (seven before 2026-12-04, when every signer was asked and a host's counts did not outlive a restart).
 A host keeps its counts on disk across restarts, a window is fetched once per signer (apart from one deliberate recount on disagreement, below), and a window that keeps failing costs a signer at most three calls.
 Each LunarCrush count is logged by every signer with the time, the key's fingerprint, the value and the hour-by-hour counts, so a signer that counts a window differently from the collector can be told apart afterwards.
-On the free plan the calls are a one-time allowance of about a thousand per account, not a daily one (the remaining count fell with every call and did not return): three usable keys held about 2,750 calls on 2026-12-04, about nine days at that pace, after which LunarCrush's readings fade out of every index over four hours (each update clamped to 20%).
+On the free plan the calls are a one-time allowance of about a thousand per account, not a daily one (the remaining count fell with every call and did not return): three usable keys held about 2,750 calls on 2026-12-04, about nine days at that pace; with no calls left each trend keeps its last LunarCrush reading (readings are held) until the keys refill or the team takes LunarCrush out with a method change.
 Renewing live trends every twelve hours instead (`LUNARCRUSH_REFRESH_SEC`; the 16-hour window allows it) roughly halves the cost; LunarCrush's Light plan (2,000 calls a day) keeps it going for good.
 
 The enclave cannot hold a key in its environment, which its attestation publishes: it reads the keys from Secret Manager through its own attestation (`apps/oracle/src/enclave-secret.ts`).
@@ -123,11 +136,11 @@ Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along (`src/proposal.ts`).
 2. Each reading's window is the method's (24 hours ending at the reading, or one whole UTC day for Wikipedia), and its terms are the ones the trend's listing binds; otherwise the item is refused.
    A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one.
-3. It counts each reading again itself, over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News, GDELT and Wikipedia with no key, LunarCrush with `LUNARCRUSH_API_KEYS` on the hosts and the keys Secret Manager releases to the enclave's image (each stops counting when its keys are down to `LUNARCRUSH_MIN_REMAINING` calls together).
+3. It counts each reading that can count under the method in force again itself (`readingCounts`: not a source at weight 0, such as GDELT now), over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News and Wikipedia with no key (GDELT too, under a method that weighs it), LunarCrush with `LUNARCRUSH_API_KEYS` on the hosts and the keys Secret Manager releases to the enclave's image (each stops counting when its keys are down to `LUNARCRUSH_MIN_REMAINING` calls together).
    Nansen cannot be counted again (its endpoint has no window and the free plan allows two calls a day), so its readings stay unverified everywhere.
    Each source has its own polite lane (Bluesky a second apart, Hacker News half a second, Wikimedia 0.6 s with a contact User-Agent, GDELT 6 to 10 s, resting after a refusal), each reading is counted once and kept, and a proposal waits at most `VERIFY_WAIT_MS` (6 s) for the counts; a count that is not back by then, or a source that refused, only leaves that reading unverified, and the count goes on for the next proposal.
 4. **Coverage:** the readings it could not count itself at that moment may carry at most half of the index.
-   That is the method's cap on one source, so any one source a signer cannot check (GDELT while it refuses a host, Nansen, LunarCrush before the enclave has read its keys) is acceptable alone, and unchecked sources carrying more than half are not signed.
+   That is the method's cap on one source, so any one source a signer cannot check (Nansen, LunarCrush before the enclave has read its keys, a free source while it refuses a host) is acceptable alone, and unchecked sources carrying more than half are not signed.
 5. **Agreement:** the index from its own counts (and the proposal's readings where it has none) must be within 1 point of the proposed index.
    A window counted again comes back the same up to posts indexed late or deleted since: on the live trends of 2026-12-03, six of seven Bluesky windows came back identical after 16 and again after 47 minutes and one by a single post in 625, and every Hacker News window came back identical.
    A 1% difference in every source moves the index by under 0.2 points, and one post either way moves a source with ten or more posts by at most 1.3 points of its component (0.65 at the half cap); only single-digit counts can differ by more, and that item then waits for the collector's next reading.
@@ -142,7 +155,7 @@ A signer also says which refused items it refused only because its own counts we
 
 ### What a count costs a signer
 
-Each value is kept for as long as its reading can count (its window's end plus the source's `maxAgeSec`), in memory and, on a host, on disk (`STATE_DIR`, saved every 30 s and at shutdown), so a restart does not count every live reading again; the enclave has no disk and keeps memory only.
+Each value is kept while its reading can count (a reading is held until its source sends a newer one, so a week past its window's end, within the cache's size), in memory and, on a host, on disk (`STATE_DIR`, saved every 30 s and at shutdown), so a restart does not count every live reading again; the enclave has no disk and keeps memory only.
 A failed count is asked again on a backoff that doubles per failure: two minutes up to an hour for the free sources (ten minutes for a GDELT answer with nothing in it), fifteen minutes up to six hours for a LunarCrush outage, and six hours for a LunarCrush answer with no reading for the window.
 A failure that cost no request (a lane resting after a 429, LunarCrush paused to leave the collector its calls) waits exactly until the rest or the pause ends, an answer that cannot change for its window (a topic answered under another name, a topic every key's plan refuses, a reading with no terms) is not asked again for that window, and a LunarCrush window costs a signer at most three requests.
 Every signer's `/health` counts, per source, the requests it sent, the values it found, its failures by reason, the answers it gave without a request, its cache hits and its recounts, and each LunarCrush key by the first 8 hex characters of its SHA-256 (never the key).

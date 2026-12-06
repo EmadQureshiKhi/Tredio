@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { METHOD } from "@tredio/sdk";
 import { Ai, type Provider } from "./ai/providers";
 import { anthropicProvider } from "./ai/anthropic";
 import { chatProvider } from "./ai/openai";
@@ -228,7 +229,7 @@ const system = new SystemMonitor({
       lunarcrush: () => (lunarcrush ? !lunarcrush.available : false),
       nansen: () => (nansenRing ? nansenRing.benched() >= nansenRing.size : false),
     },
-    configured: { lunarcrush: lunarcrush !== null, nansen: nansen !== null },
+    configured: { lunarcrush: lunarcrush !== null, nansen: nansen !== null, gdelt: METHOD.gdelt.weight > 0 },
   },
   ai: { report: () => ai.report(), leftToday: () => aiRing.leftToday(), dailyCalls: cfg.AI_DAILY_CALLS },
   errors: backendErrors,

@@ -13,11 +13,12 @@ import type { Candidate, Reading, SourceName } from "./store";
 export const READING_MAX_AGE_SEC: Readonly<Record<SourceName, number>> = SOURCE_MAX_AGE_SEC;
 
 /**
- * Sources that measure attention on their own (the SDK's index method). Smart money only shapes an
- * index alongside them, and Hacker News only lifts one (it counts for tech topics and is silent on
- * the rest). The method measures a trend only with `METHOD.minSources` of them live.
+ * Sources that measure attention on their own and that the method weighs (GDELT is at weight 0 since
+ * readings are held). Smart money only shapes an index alongside them, and Hacker News only lifts
+ * one (it counts for tech topics and is silent on the rest). The method measures a trend only with
+ * `METHOD.minSources` of them live.
  */
-const ATTENTION: readonly SourceName[] = ATTENTION_SOURCES;
+const ATTENTION: readonly SourceName[] = ATTENTION_SOURCES.filter((s) => METHOD[s].weight > 0);
 
 /**
  * LunarCrush counts about three distinct creators for every Bluesky post on the same terms (the live

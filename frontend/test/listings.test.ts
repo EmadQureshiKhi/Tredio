@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { HELD_READINGS_FROM_SEC } from "@tredio/sdk/browser";
 import type { Reading, Trend } from "../src/lib/api";
 import { attentionStory, baseIdentifier, listingNumber, newestListing, trendName } from "../src/lib/trends";
 
@@ -27,8 +28,9 @@ describe("listings", () => {
 
 describe("attention story", () => {
   const r = (value: number): Reading => ({ value, windowSec: 86_400, observedAt: 0 });
-  const story = (readings: Partial<Trend["readings"]>) =>
-    attentionStory({ readings: { lunarcrush: null, bluesky: null, gdelt: null, hn: null, nansen: null, wikipedia: null, ...readings } } as Trend);
+  const story = (readings: Partial<Trend["readings"]>, updatedAt = HELD_READINGS_FROM_SEC + 3_600) =>
+    attentionStory({ updatedAt, readings: { lunarcrush: null, bluesky: null, gdelt: null, hn: null, nansen: null, wikipedia: null, ...readings } } as Trend);
+  const beforeSwitch = HELD_READINGS_FROM_SEC - 3_600;
 
   test("posts add X and Telegram to Bluesky, and Hacker News comes last", () => {
     expect(story({ lunarcrush: r(1200), bluesky: r(300), wikipedia: r(5000), hn: r(16) })).toEqual(["1.2K creators", "5K readers", "16 on Hacker News"]);
@@ -36,12 +38,13 @@ describe("attention story", () => {
     expect(story({ bluesky: r(42) })).toEqual(["42 posts"]);
   });
 
-  test("zero news and Hacker News counts are left out", () => {
+  test("zero news and Hacker News counts are left out, and news articles once GDELT left the blend", () => {
     expect(story({ lunarcrush: r(8), gdelt: r(0), hn: r(0) })).toEqual(["8 creators"]);
-    expect(story({ gdelt: r(32), nansen: r(-25_000) })).toEqual(["32 articles", "smart money -$25K"]);
+    expect(story({ gdelt: r(32), nansen: r(-25_000) })).toEqual(["smart money -$25K"]);
+    expect(story({ gdelt: r(32), nansen: r(-25_000) }, beforeSwitch)).toEqual(["32 articles", "smart money -$25K"]);
   });
 
   test("one of a kind reads singular", () => {
-    expect(story({ bluesky: r(1), gdelt: r(1), wikipedia: r(1) })).toEqual(["1 post", "1 article", "1 reader"]);
+    expect(story({ bluesky: r(1), gdelt: r(1), wikipedia: r(1) }, beforeSwitch)).toEqual(["1 post", "1 article", "1 reader"]);
   });
 });

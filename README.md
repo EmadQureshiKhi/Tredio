@@ -38,7 +38,7 @@ Every balance there is a test asset with no monetary value.
 - **A narrative moves before its price does, or without one at all.**
   A movie, a game launch, a court hearing or a person has no token to buy; a trend's index does, and a trend matched to a [Phoenix](https://phoenix.trade) market shows its price on the same axis, so you can see whether attention moved first.
 - **Settlement nobody has to argue about.**
-  An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact.
+  An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings, instead of a judgment call after the fact; with no report within 900 s of its expiry it voids and every set redeems for 1 USDC (22 of 128 so far: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
 - **It is hard to fake.**
   The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), news coverage, Wikipedia readers and Bluesky, no source carries more than half of it, and each update moves at most 20%; a hundred posts from one Bluesky account move a quiet trend about two points.
 
@@ -71,8 +71,9 @@ Any Blink client can open the same action (`solana-action:https://api.tredio.bid
   <img src="assets/readme/pipeline.png" alt="How a trade works: trading accounts and the six oracle signers send session trades and signed reports to the tredio program, which emits events the keeper acts on; pnpm audit:index and pnpm verify check it from chain data" width="960">
 </p>
 
-1. **Radar.** The backend reads LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, GDELT news, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
-   Each source's reading stays in the index for a window that fits what it counts (a GDELT count of a day's articles for 12 hours), from one table every part of the system reads.
+1. **Radar.** The backend reads LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
+   A reading counts until its source sends a newer one, so an index changes only when a new reading arrives, never with the clock alone (a move the clock made could be computed ahead and traded at the next report; [index method](apps/oracle/docs/index-method.md)).
+   GDELT news counts were part of the blend until 2026-12-06 and are out: through shared server addresses they came back only now and then, often a tenth of the day before.
 2. **Oracle.** Every signer that signs a report has recomputed its indexes, counted every reading again at its source over the same window with the terms the trend's listing binds, and read the chain itself; the coordinator asks four of the six first (the enclave and three hosts) and the others only in place of one that refuses or is slow. The six: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check; the enclave reads its LunarCrush keys from Secret Manager, which releases them only to its exact image.
    Signers answer only requests the coordinator signed over the exact body, so no signer holds a secret that opens another.
    The coordinator submits a report once four have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
@@ -201,7 +202,7 @@ pnpm security           # the programs' static checks
 ## Built with
 
 Solana, Anchor, Solflare and the Wallet Standard, `@solana/kit` with a Codama-generated client, Helius RPC, LiteSVM, solana-verify, Lean 4, Bun, Hono, Postgres and Next.js.
-The index reads LunarCrush (social data from LunarCrush), Bluesky, GDELT, Wikipedia, Hacker News, Nansen, CoinGecko and GeckoTerminal.
+The index reads LunarCrush (social data from LunarCrush), Bluesky, Wikipedia, Hacker News, Nansen, CoinGecko and GeckoTerminal (and GDELT until 2026-12-06).
 
 ## License
 

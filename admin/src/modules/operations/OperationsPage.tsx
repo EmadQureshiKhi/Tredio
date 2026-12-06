@@ -295,9 +295,9 @@ function SystemCards({ health }: { health: Health }) {
         )}
       </Card>
 
-      <Card icon={<Newspaper size={16} aria-hidden />} title="GDELT" status={<Badge tone={health.gdelt === "ok" ? "ok" : "warn"}>{health.gdelt === "ok" ? "Available" : "Resting"}</Badge>}>
+      <Card icon={<Newspaper size={16} aria-hidden />} title="GDELT" status={<Badge tone={health.gdelt === "resting" ? "warn" : "ok"}>{health.gdelt === "off" ? "Off" : health.gdelt === "ok" ? "Available" : "Resting"}</Badge>}>
         <p className="text-muted">
-          {health.gdelt === "ok" ? "News article counts are being collected." : "Paused after GDELT rate limited the collector; it resumes on its own."}
+          {health.gdelt === "off" ? "Out of the index method since readings are held (2026-12-06): not collected." : health.gdelt === "ok" ? "News article counts are being collected." : "Paused after GDELT rate limited the collector; it resumes on its own."}
         </p>
       </Card>
     </div>

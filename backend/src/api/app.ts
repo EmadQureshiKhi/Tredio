@@ -1,5 +1,5 @@
 import { type Address, address } from "@solana/kit";
-import { ALLOWANCE, allowanceOf, apiScopes, faucet as faucetProgram, linksPerDay, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
+import { ALLOWANCE, allowanceOf, apiScopes, faucet as faucetProgram, linksPerDay, METHOD, NO_STANDING, pdas, RANKED, rankingNeeds, readRef, type Standing } from "@tredio/sdk";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -327,7 +327,8 @@ export function createApp(d: AppDeps): Hono {
       ai: await budget(d.rings.ai ?? null),
     };
     checks.ai = { reviews: d.ai.enabled, providers: d.ai.providers.map((p) => p.name) };
-    checks.gdelt = d.gdelt.available ? "ok" : "resting";
+    // GDELT is out of the index method (weight 0) and the collector does not read it.
+    checks.gdelt = METHOD.gdelt.weight === 0 ? "off" : d.gdelt.available ? "ok" : "resting";
     const state = (available: boolean | undefined) => (available === undefined ? null : available ? "ok" : "resting");
     checks.feeds = {
       bluesky: state(d.feeds?.bluesky?.available),

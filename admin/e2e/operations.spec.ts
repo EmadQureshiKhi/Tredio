@@ -34,7 +34,7 @@ test("shows backend health as /v1/admin/health reports it", async ({ page }) => 
   await expect(ai).toHaveCount(h.ai.providers.length);
   for (const [i, name] of h.ai.providers.entries()) await expect(ai.nth(i)).toContainText(name);
 
-  await expect(card(page, "GDELT")).toContainText(/Available|Resting/);
+  await expect(card(page, "GDELT")).toContainText(/Available|Resting|Off/);
 
   for (const job of ["radar", "collector", "history"]) {
     const section = page.locator(`[data-job="${job}"]`);

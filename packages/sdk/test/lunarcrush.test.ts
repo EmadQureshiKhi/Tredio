@@ -7,14 +7,15 @@ import {
   lunarcrushTopic,
   lunarcrushTopicOf,
   measure as measureAt,
-  METHOD as METHOD_WITH_TRANSITION,
+  METHOD as METHOD_NOW,
+  METHOD_LUNARCRUSH as METHOD_WITH_TRANSITION,
   parseLunarcrushSeries,
   readRef,
   refBinding,
   windowProblem, type Method, type Readings
 } from "../src";
 
-/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
+/** The LunarCrush method once its phase-in was over: these tests are about that method, not the move to it. */
 const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
 const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
 
@@ -129,10 +130,14 @@ describe("the move to LunarCrush is phased in", () => {
   test("the previous method until it starts, the new one once it ends, and a straight line in between", () => {
     const before = (x: number) => measureAt(readingsAt(x), false, x, METHOD_WITH_TRANSITION.transition!.previous).points!;
     const after = (x: number) => measureAt(readingsAt(x), false, x, METHOD).points!;
+    // The method in force today recomputes those days the same way (each method keeps its own transitions).
     expect(measureAt(readingsAt(at(0)), false, at(0)).points).toBe(before(at(0)));
-    expect(measureAt(readingsAt(at(1)), false, at(1)).points).toBe(after(at(1)));
+    expect(measureAt(readingsAt(at(0)), false, at(0), METHOD_NOW).points).toBe(before(at(0)));
+    expect(measureAt(readingsAt(at(1)), false, at(1), METHOD_WITH_TRANSITION).points).toBe(after(at(1)));
+    expect(measureAt(readingsAt(at(1)), false, at(1), METHOD_NOW).points).toBe(after(at(1)));
     const mid = at(0.5);
     expect(measureAt(readingsAt(mid), false, mid).points!).toBeCloseTo((before(mid) + after(mid)) / 2, 1);
+    expect(measureAt(readingsAt(mid), false, mid, METHOD_NOW).points!).toBe(measureAt(readingsAt(mid), false, mid, METHOD_WITH_TRANSITION).points!);
     // No step anywhere: an hour moves the index by a twenty-fourth of the gap at most (plus rounding).
     const gap = Math.abs(after(mid) - before(mid));
     for (let f = 0; f < 1; f += 1 / 24) expect(Math.abs(measureAt(readingsAt(at(f + 1 / 24)), false, at(f + 1 / 24)).points! - measureAt(readingsAt(at(f)), false, at(f)).points!)).toBeLessThan(gap / 24 + 0.05);

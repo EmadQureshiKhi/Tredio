@@ -11,8 +11,8 @@
 // resting or down only leaves its reading unverified; counts keep going in the background after the
 // signer answers, so the next proposal finds them cached.
 //
-// What a count costs: every value is kept for as long as its reading can count (its window's end plus
-// the source's maxAgeSec), and a host keeps them across restarts (snapshot and restore, saved by
+// What a count costs: every value is kept for as long as its reading can count (held until its source
+// sends a newer one, so a week past its window's end, within the cache's size), and a host keeps them across restarts (snapshot and restore, saved by
 // signer-server.ts under STATE_DIR), so each reading is fetched once per signer. A failed count is
 // asked again on a backoff that doubles per failure (retryAfterMs); a failure that cost no call (a
 // resting lane, LunarCrush paused for the collector) waits exactly until the rest ends; an answer that
@@ -37,6 +37,7 @@ import {
   lunarcrushSeriesUrl,
   type Method,
   measure,
+  readingCounts,
   parseBlueskyHits,
   parseHnHits,
   parseLunarcrushSeries,
@@ -58,7 +59,6 @@ import {
   WIKIPEDIA_PROJECT,
   wikipediaViewsUrl,
   windowProblem,
-  fadeFactor,
 } from "@tredio/sdk";
 import { assetClassOf } from "./plan";
 import { parseListing, parseReport, type Proposal } from "./proposal";
@@ -224,6 +224,8 @@ const MAX_CACHE = 20_000;
 export const MAX_SAVED_ENTRIES = 5_000;
 /** A value is kept this long past the end of its reading's life anyway (margin for a reading stamped after its window). */
 const LIFE_MARGIN_MS = 6 * 3_600_000;
+/** How long a count is kept past its window's end while its reading may still be held (7 days). */
+const HELD_COUNT_LIFE_MS = 7 * 86_400_000;
 /** How long an unavailable answer from a free source is kept before the same reading is asked again (doubling per failure). */
 const RETRY_AFTER_MS = 120_000;
 const MAX_RETRY_MS = 3_600_000;
@@ -473,9 +475,14 @@ export class Verifier {
     return entry.outcome;
   }
 
-  /** When a reading over `ref` stops counting anywhere (unix ms): its window's end, plus its source's age limit and a margin. */
+  /**
+   * How long a count over `ref` is kept (unix ms). A reading counts until its source sends a newer one,
+   * so a source that stops answering leaves its last reading in the index: keep the count for its
+   * window's end plus HELD_COUNT_LIFE_MS (at least the source's age limit and a margin), and let the
+   * cache's size bound evict what newer readings replaced.
+   */
   private lifeOf(source: CountedSource, ref: ReadingRef): number {
-    return Math.max(this.clock() + 3_600_000, (ref.to + SOURCE_MAX_AGE_SEC[source]) * 1000 + LIFE_MARGIN_MS);
+    return Math.max(this.clock() + 3_600_000, ref.to * 1000 + Math.max(HELD_COUNT_LIFE_MS, SOURCE_MAX_AGE_SEC[source] * 1000 + LIFE_MARGIN_MS));
   }
 
   /** The entry for `key` while its outcome stands, else null (an expired failure keeps its attempts until the reading's life ends). */
@@ -860,8 +867,9 @@ export class Verifier {
     for (const source of ["lunarcrush", "gdelt", "wikipedia", "bluesky", "hn", "nansen"] as const) {
       const r = item.readings[source] as Reading | null | undefined;
       if (!r || (source === "nansen" && !item.crypto)) continue;
-      // Only readings that can count at this time matter; an expired one is out of the index anyway.
-      if (fadeFactor(item.observedAt - r.observedAt, method[source].maxAgeSec, method.fadeShare) <= 0) continue;
+      // Only readings that can count at this time matter: one out of the blend (a source at weight 0,
+      // or a reading that had left its window before readings were held) is out of the index anyway.
+      if (!readingCounts(source, r, item.observedAt, method)) continue;
       const ref = readRef(r.ref);
       if (!ref) {
         // Nansen's flows cannot be counted again anyway; any other reading must say what it counted,

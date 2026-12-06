@@ -199,7 +199,6 @@ const sections = [
             <ExternalLink href="https://lunarcrush.com">LunarCrush</ExternalLink> (social data),{" "}
             <ExternalLink href="https://bsky.app">Bluesky</ExternalLink>,{" "}
             <ExternalLink href="https://www.wikimedia.org">Wikimedia</ExternalLink> (Wikipedia pageviews),{" "}
-            <ExternalLink href="https://www.gdeltproject.org">GDELT</ExternalLink> (news coverage),{" "}
             <ExternalLink href="https://news.ycombinator.com">Hacker News</ExternalLink> (searched through{" "}
             <ExternalLink href="https://hn.algolia.com">Algolia</ExternalLink>) and{" "}
             <ExternalLink href="https://www.nansen.ai">Nansen</ExternalLink>, the attention data sources;

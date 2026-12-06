@@ -187,7 +187,7 @@ export default function PerpTicket({ trend }: { trend: Trend }) {
       </SubmitButton>
       <TxStatus tx={tx} filledLabel="Requested" testId="perp-tx" />
       <Note>
-        Your request fills at the next oracle report, usually within a minute, so nobody trades on an index already known. If no report comes within three minutes, or the index passes your limit, the margin comes back. Isolated margin: a position can lose its margin and never more; liquidation comes when equity falls below 10% of size.
+        Your request fills at the next oracle report, usually within a minute, so nobody fills at an index already reported, and the index moves only when a source sends a new reading. If no report comes within three minutes, or the index passes your limit, the margin comes back. Isolated margin: a position can lose its margin and never more; liquidation comes when equity falls below 10% of size.
       </Note>
       {account.authenticated ? <Positions trend={trend} perpSeq={acct.data?.perpSeq} /> : null}
     </div>

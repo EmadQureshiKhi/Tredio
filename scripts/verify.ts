@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, getAddressDecoder, getAddressEncoder, getBase58Decoder, getBase64Encoder, getProgramDerivedAddress } from "@solana/kit";
-import { attestationKeys, checkTransaction, createRpc, everyProgramAccount, Identifiers, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, checkTransaction, createRpc, Identifiers, programAccountAddresses, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
 import { readRpc, rpcRoute } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -173,54 +173,91 @@ console.log("\nMoney");
 // Accounts of the current layout only; any of an older layout are counted and named, never decoded.
 // A provider's program scan sometimes leaves accounts out (Helius on devnet, 2026-12-06: about half of
 // its answers missed two of 86 trading accounts, which showed as 246 USDC more in the vault than owed),
-// so each type is scanned twice through the read route and once through Solana's public endpoint, and
-// every address found is read again in one batch (SDK everyProgramAccount).
+// so each type is scanned twice through the read route and once through Solana's public endpoint.
+// The scans are slow, so they only find addresses. The money is then read in one pass: the vault, the
+// pool, the config and every account found, in concurrent batches whose answers name their slots. A
+// trade landing inside the pass moves money from one part to another, which is no shortfall, so a pass
+// counts only when no program transaction landed after its first slot and up to its last; otherwise
+// it is read again (a pass whose answers all come from one slot is consistent whatever landed in it).
 const older: string[] = [];
 const route = rpcRoute(CLUSTER);
 const publicOnly = !route.relay && route.heliusKeys.length === 0 && route.extraUrls.length === 0;
 const scanRpcs = publicOnly ? [rpc, rpc] : [rpc, rpc, createRpc({ cluster: CLUSTER, maxWaitMs: 180_000 })];
-async function current<T>(name: string, disc: Uint8Array, decoder: Parameters<typeof everyProgramAccount<T>>[2]) {
-  // One scan at a time: the public endpoint allows few getProgramAccounts calls a second.
-  const { accounts, other } = await everyProgramAccount(scanRpcs, disc, decoder, { program: D.programs.tredio, scans: 1 });
-  if (other.length) older.push(`${other.length} ${name}`);
-  return accounts;
-}
-// The accounts are read one after another while people trade, so a trade landing between two reads can
-// move money from one part to another; any difference is read again once before it counts.
+const KINDS = {
+  accounts: { name: "trading accounts", disc: tredio.TRADING_ACCOUNT_DISCRIMINATOR, decoder: tredio.getTradingAccountDecoder() },
+  series: { name: "series", disc: tredio.SERIES_DISCRIMINATOR, decoder: tredio.getSeriesDecoder() },
+  markets: { name: "markets", disc: tredio.MARKET_DISCRIMINATOR, decoder: tredio.getMarketDecoder() },
+  perps: { name: "perp positions", disc: tredio.PERP_POSITION_DISCRIMINATOR, decoder: tredio.getPerpPositionDecoder() },
+  earners: { name: "earners", disc: tredio.EARNER_DISCRIMINATOR, decoder: tredio.getEarnerDecoder() },
+  curves: { name: "curves", disc: tredio.CURVE_DISCRIMINATOR, decoder: tredio.getCurveDecoder() },
+} as const;
+type Kind = keyof typeof KINDS;
+const kinds = Object.keys(KINDS) as Kind[];
+const found = {} as Record<Kind, Address[]>;
+// One scan at a time: the public endpoint allows few getProgramAccounts calls a second.
+for (const k of kinds) found[k] = await programAccountAddresses(scanRpcs, KINDS[k].disc as Uint8Array, { program: D.programs.tredio, scans: 1 });
+type Decoded<K extends Kind> = Array<{ address: Address; data: ReturnType<(typeof KINDS)[K]["decoder"]["decode"]> }>;
 async function measureMoney() {
+  const head = [D.accounts.vault, D.accounts.pool, D.accounts.config] as Address[];
+  const all = [...head, ...kinds.flatMap((k) => found[k])];
+  const batches: Address[][] = [];
+  for (let i = 0; i < all.length; i += 100) batches.push(all.slice(i, i + 100));
+  const answers = await Promise.all(batches.map((b) => rpc.getMultipleAccounts(b, { encoding: "base64", commitment: "confirmed" }).send()));
+  const slots = answers.map((x) => x.context.slot);
+  const [fromSlot, toSlot] = [slots.reduce((a, x) => (x < a ? x : a)), slots.reduce((a, x) => (x > a ? x : a))];
+  const bytes = answers.flatMap((x) => x.value).map((v) => (v ? b64.encode(v.data[0]) : null));
+  const vault = Buffer.from(bytes[0]!).readBigUInt64LE(64);
+  const pool = tredio.getPoolDecoder().decode(bytes[1]!);
+  const config = tredio.getConfigDecoder().decode(bytes[2]!);
   older.length = 0;
-  const accounts = await current("trading accounts", tredio.TRADING_ACCOUNT_DISCRIMINATOR as Uint8Array, tredio.getTradingAccountDecoder());
-  const series = await current("series", tredio.SERIES_DISCRIMINATOR as Uint8Array, tredio.getSeriesDecoder());
-  const markets = await current("markets", tredio.MARKET_DISCRIMINATOR as Uint8Array, tredio.getMarketDecoder());
-  const perps = await current("perp positions", tredio.PERP_POSITION_DISCRIMINATOR as Uint8Array, tredio.getPerpPositionDecoder());
-  const earners = await current("earners", tredio.EARNER_DISCRIMINATOR as Uint8Array, tredio.getEarnerDecoder());
-  const curves = await current("curves", tredio.CURVE_DISCRIMINATOR as Uint8Array, tredio.getCurveDecoder());
-  const pool = (await tredio.fetchPool(rpc, D.accounts.pool)).data;
+  let at = head.length;
+  const decoded = {} as { [K in Kind]: Decoded<K> };
+  for (const k of kinds) {
+    const { decoder, name } = KINDS[k];
+    const out: Array<{ address: Address; data: unknown }> = [];
+    let old = 0;
+    for (const address of found[k]) {
+      const b = bytes[at++];
+      if (!b) continue; // closed since the scan
+      if (b.length !== decoder.fixedSize) old++;
+      else out.push({ address, data: decoder.decode(b) });
+    }
+    if (old) older.push(`${old} ${name}`);
+    (decoded as Record<Kind, unknown>)[k] = out;
+  }
+  const { accounts, series, markets, perps, earners, curves } = decoded;
   const parts = {
     accounts: sum(accounts, (a) => a.data.usdc),
     seriesBacking: sum(series, (s) => s.data.backing),
     seats: sum(markets, (m) => sum(m.data.seats, (x) => x.usdc)),
     restingBids: sum(markets, (m) => sum([0, 2], (b) => sum(m.data.books[b]!.slice(0, m.data.len[b]!), (o) => (o.size / 1000n) * BigInt(o.tick)))),
     marketFees: sum(markets, (m) => m.data.fees),
-    protocolFees: (await tredio.fetchConfig(rpc, D.accounts.config)).data.fees,
+    protocolFees: config.fees,
     perpPool: pool.cash + pool.totalMargin,
     pendingPerps: sum(perps.filter((p) => p.data.state === 0), (p) => p.data.margin),
     curation: sum(earners, (e) => e.data.claimable),
     coins: sum(curves, (c) => BigInt(c.data.math.reserve + c.data.math.floorReserve + c.data.math.graduationLiquidity + c.data.poolQuote)),
   };
   const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
-  const vault = BigInt((await rpc.getTokenAccountBalance(D.accounts.vault).send()).value.amount);
-  return { accounts, series, markets, perps, parts, owed, vault };
+  return { accounts, series, markets, perps, parts, owed, vault, fromSlot, toSlot };
+}
+/** Program transactions that landed after `fromSlot` and up to `toSlot`, or null when the newest 1,000 do not reach back that far. */
+async function landedWithin(fromSlot: bigint, toSlot: bigint): Promise<number | null> {
+  if (toSlot === fromSlot) return 0;
+  const sigs = await rpc.getSignaturesForAddress(D.programs.tredio, { limit: 1000, commitment: "confirmed" }).send();
+  if (sigs.length === 1000 && sigs[sigs.length - 1]!.slot > fromSlot) return null;
+  return sigs.filter((x) => x.slot > fromSlot && x.slot <= toSlot).length;
 }
 const sum = <T>(xs: T[], f: (x: T) => bigint) => xs.reduce((a, x) => a + f(x), 0n);
-let money = await measureMoney();
-let reread = false;
-// The house market maker moves USDC between its account and its resting bids every few seconds.
-for (let i = 0; i < 2 && money.vault !== money.owed; i++) {
-  await new Promise((r) => setTimeout(r, 5_000));
-  money = await measureMoney();
-  reread = true;
+const reads: Array<Awaited<ReturnType<typeof measureMoney>> & { landed: number | null }> = [];
+for (let i = 0; i < 8; i++) {
+  const m = await measureMoney();
+  reads.push({ ...m, landed: await landedWithin(m.fromSlot, m.toSlot) });
+  if (reads[reads.length - 1]!.landed === 0) break;
+  await new Promise((r) => setTimeout(r, 2_000));
 }
+const quiet = reads.find((r) => r.landed === 0);
+const money = quiet ?? reads[reads.length - 1]!;
 const { accounts, series, markets, perps, parts, owed, vault } = money;
 // Trading accounts of the first layout (209 bytes, opened in the first devnet trials) keep their USDC at byte 115; the current
 // program cannot read them, so what they hold stays in the vault beyond what it owes.
@@ -230,7 +267,12 @@ const first = await rpc.getProgramAccounts(D.programs.tredio, { encoding: "base6
 const firstHeld = first.reduce((a, x) => a + Buffer.from(x.account.data[0], "base64").readBigUInt64LE(0), 0n);
 if (older.length) info("Accounts of an older layout (not counted below)", older.join(", ") + (first.length ? `; ${first.length} trading accounts of the first layout hold ${usdc(firstHeld)} USDC the current program cannot read` : ""));
 const beyond = vault - owed - firstHeld;
-check("The vault holds at least everything the program owes", vault >= owed, `${reread ? (money.vault === money.owed ? "read again (a trade landed between reads): " : "read three times, trades landing between reads: ") : ""}vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
+const span = `slots ${money.fromSlot}${money.toSlot !== money.fromSlot ? ` to ${money.toSlot}` : ""}`;
+// A quiet pass decides. Without one in eight tries (a very busy minute), every pass must hold: a real
+// shortfall shows in each of them, while a trade landing inside a pass moves money between parts.
+const solvent = quiet ? vault >= owed : reads.every((r) => r.vault >= r.owed);
+const how = quiet ? `read in one pass at ${span}, no program transaction within it${reads.length > 1 ? ` (pass ${reads.length} of ${reads.length})` : ""}` : `trades landed within every one of ${reads.length} passes; each must hold`;
+check("The vault holds at least everything the program owes", solvent, `${how}: vault ${usdc(vault)} USDC, owed ${usdc(owed)}${firstHeld > 0n ? `, ${usdc(firstHeld)} in first-layout accounts` : ""}${beyond > 0n ? `, ${usdc(beyond)} more than both` : ""}`);
 info("What is owed", Object.entries(parts).filter(([, v]) => v > 0n).map(([k, v]) => `${k} ${usdc(v)}`).join(", "));
 
 console.log("\nSeries");

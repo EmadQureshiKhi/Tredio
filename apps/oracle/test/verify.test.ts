@@ -7,7 +7,8 @@ import {
   boundTerms,
   cappedShares,
   fadeFactor,
-  METHOD as METHOD_WITH_TRANSITION,
+  METHOD as METHOD_NOW,
+  METHOD_LUNARCRUSH,
   measure as measureAt,
   type Reading,
   type Readings,
@@ -35,12 +36,16 @@ import {
   verifyProposal,
 } from "../src/verify";
 
-/** The method as it stands once its transition is over: these tests are about the method, not the move to it. */
-const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
-const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
-
 const NOW = 1_796_325_000;
 const DAY = 86_400;
+/** The method in force, as if readings had been held since a day before these tests' clock: these tests are about the method, not the switch to it. */
+const METHOD: Method = { ...METHOD_NOW, transition: null, heldFromSec: NOW - DAY };
+/** The method before readings were held (their weight faded over the last quarter of each window), kept so its reports can be recomputed. */
+const FADING: Method = { ...METHOD_LUNARCRUSH, transition: null };
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
+/** The method with GDELT weighed as before it left the blend: how a signer counts any source in the blend, with GDELT standing in. */
+const WITH_GDELT: Method = { ...METHOD, gdelt: { ...METHOD.gdelt, weight: 0.15 } };
+
 const at = (value: number, ageSec = 600, ref?: Record<string, unknown>): Reading => ({ value, windowSec: DAY, observedAt: NOW - ageSec, ...(ref ? { ref } : {}) });
 /** A keyword reading with the ref the collector records: its keywords and the day ending at its time. */
 const kw = (value: number, keywords: string[], ageSec = 600): Reading => at(value, ageSec, { keywords, from: NOW - ageSec - DAY, to: NOW - ageSec });
@@ -83,38 +88,22 @@ describe("the method: no source carries more than half", () => {
   });
 });
 
-describe("the method: a reading fades out over the last quarter of its window", () => {
-  test("full weight until the last quarter, then linear to zero at the window's end", () => {
-    expect(fadeFactor(0, 7_200, 0.25)).toBe(1);
-    expect(fadeFactor(5_400, 7_200, 0.25)).toBe(1);
-    expect(fadeFactor(6_300, 7_200, 0.25)).toBeCloseTo(0.5);
-    expect(fadeFactor(7_200, 7_200, 0.25)).toBe(0);
-    expect(fadeFactor(7_201, 7_200, 0.25)).toBe(0);
+describe("the method in force: a reading counts until its source sends a newer one", () => {
+  test("the index does not move with the clock: the same readings give the same index hours and days later", () => {
+    const readings = { lunarcrush: at(3_000), bluesky: at(800), wikipedia: at(20_000), hn: at(40) };
+    const now = measure(readings, false, NOW).points!;
+    for (const h of [1, 2, 3, 6, 12, 16, 24, 72]) expect(measure(readings, false, NOW + h * 3_600).points).toBe(now);
   });
 
-  test("the index moves smoothly as a third source fades out, and does not jump when it is gone", () => {
+  test("with exactly two sources the trend keeps measuring past either reading's window", () => {
+    const pointsAt = (age: number) => measure({ bluesky: at(1_000, age), wikipedia: at(0) }, false, NOW).points;
+    expect(pointsAt(600)).toBe(50);
+    expect(pointsAt(METHOD.bluesky.maxAgeSec + 3_600)).toBe(50);
+  });
+
+  test("GDELT is out of the blend at any age", () => {
     const base = { bluesky: at(800), wikipedia: at(20_000) };
-    const gdeltMax = METHOD.gdelt.maxAgeSec;
-    const pointsAt = (age: number) => measure({ ...base, gdelt: at(3_000, age) }, false, NOW).points!;
-    const without = measure(base, false, NOW).points!;
-    let last = pointsAt(0);
-    for (let age = 0; age <= gdeltMax + 600; age += 300) {
-      const p = pointsAt(age);
-      // At most a small step per five minutes, never the whole component at once.
-      expect(Math.abs(p - last)).toBeLessThan(1.5);
-      last = p;
-    }
-    expect(pointsAt(gdeltMax - 1)).toBeCloseTo(without, 1);
-    expect(pointsAt(gdeltMax + 1)).toBe(without);
-    // GDELT at full attention carries about two points beside these two (its weight is 0.15).
-    expect(pointsAt(0) - without).toBeGreaterThan(1.5);
-  });
-
-  test("with exactly two sources the cap holds both at a half until one expires; the trend then holds", () => {
-    const pointsAt = (age: number) => measure({ bluesky: at(1_000), gdelt: at(0, age) }, false, NOW).points;
-    expect(pointsAt(0)).toBe(50);
-    expect(pointsAt(METHOD.gdelt.maxAgeSec - 60)).toBe(50);
-    expect(pointsAt(METHOD.gdelt.maxAgeSec + 1)).toBeNull();
+    expect(measure({ ...base, gdelt: at(3_000) }, false, NOW).points).toBe(measure(base, false, NOW).points);
   });
 
   test("Hacker News joins only when it lifts the capped mean", () => {
@@ -123,6 +112,39 @@ describe("the method: a reading fades out over the last quarter of its window", 
     expect(measure({ ...base, hn: at(0) }, false, NOW).points).toBe(without);
     expect(measure({ ...base, hn: at(0) }, false, NOW).sources).not.toContain("hn");
     expect(measure({ ...base, hn: at(300) }, false, NOW).points!).toBeGreaterThan(without);
+  });
+});
+
+describe("the earlier method: a reading faded out over the last quarter of its window", () => {
+  test("full weight until the last quarter, then linear to zero at the window's end", () => {
+    expect(fadeFactor(0, 7_200, 0.25)).toBe(1);
+    expect(fadeFactor(5_400, 7_200, 0.25)).toBe(1);
+    expect(fadeFactor(6_300, 7_200, 0.25)).toBeCloseTo(0.5);
+    expect(fadeFactor(7_200, 7_200, 0.25)).toBe(0);
+    expect(fadeFactor(7_201, 7_200, 0.25)).toBe(0);
+  });
+
+  test("the index moved smoothly as a third source faded out, so the move was known ahead: why readings are held now", () => {
+    const base = { bluesky: at(800), wikipedia: at(20_000) };
+    const gdeltMax = FADING.gdelt.maxAgeSec;
+    const pointsAt = (age: number) => measure({ ...base, gdelt: at(3_000, age) }, false, NOW, FADING).points!;
+    const without = measure(base, false, NOW, FADING).points!;
+    let last = pointsAt(0);
+    for (let age = 0; age <= gdeltMax + 600; age += 300) {
+      const p = pointsAt(age);
+      expect(Math.abs(p - last)).toBeLessThan(1.5);
+      last = p;
+    }
+    expect(pointsAt(gdeltMax - 1)).toBeCloseTo(without, 1);
+    expect(pointsAt(gdeltMax + 1)).toBe(without);
+    expect(pointsAt(0) - without).toBeGreaterThan(1.5);
+  });
+
+  test("with exactly two sources the cap held both at a half until one expired; the trend then held", () => {
+    const pointsAt = (age: number) => measure({ bluesky: at(1_000), gdelt: at(0, age) }, false, NOW, FADING).points;
+    expect(pointsAt(0)).toBe(50);
+    expect(pointsAt(FADING.gdelt.maxAgeSec - 60)).toBe(50);
+    expect(pointsAt(FADING.gdelt.maxAgeSec + 1)).toBeNull();
   });
 });
 
@@ -268,6 +290,18 @@ const item = (readings: Readings, terms = GTA, crypto = false) => ({ readings, c
 const soon = () => Date.now() + 2_000;
 
 describe("a signer counts the readings again", () => {
+  test("counts a held reading past its window, and never a reading the method leaves out (GDELT)", async () => {
+    const a = apis({ bluesky: 400, wikipedia: 30_000, gdelt: 900 });
+    const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick });
+    // Bluesky's reading is ten hours old, past its two-hour window: it is still in the index, so it is counted.
+    const readings = gtaReadings(400, 30_000, { bluesky: kw(400, ["Grand Theft Auto VI"], 10 * 3_600), gdelt: kw(900, ["Grand Theft Auto VI"]) });
+    const verdict = await v.check(item(readings), METHOD, soon(), NOW);
+    expect(verdict.reason).toBeNull();
+    expect(verdict.counted.bluesky).toBe(400);
+    expect(a.calls.some((u) => u.includes("bsky"))).toBe(true);
+    expect(a.calls.some((u) => u.includes("gdelt"))).toBe(false);
+  });
+
   test("signs readings it counts the same, or within the tolerance (a post indexed late)", async () => {
     const v = new Verifier({ fetchImpl: apis({ bluesky: 626, wikipedia: 67_849 }).impl, spacingMs: quick });
     const verdict = await v.check(item(gtaReadings(625, 67_849)), METHOD, soon(), NOW);
@@ -303,19 +337,19 @@ describe("a signer counts the readings again", () => {
     const a = apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] });
     const v = new Verifier({ fetchImpl: a.impl, spacingMs: quick });
     const readings = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi") });
-    const ok = await v.check(item(readings), METHOD, soon(), NOW);
+    const ok = await v.check(item(readings), WITH_GDELT, soon(), NOW);
     expect(ok.reason).toBeNull();
     expect(Object.keys(ok.unverified)).toEqual(["lunarcrush"]);
     expect(ok.unverifiedShare).toBeLessThanOrEqual(MAX_UNVERIFIED_SHARE);
     // LunarCrush and GDELT together carry more than half: not signed.
     const both = gtaReadings(400, 30_000, { lunarcrush: lc(1_871, "grand theft auto vi"), gdelt: kw(900, ["Grand Theft Auto VI"]) });
-    const refused = await v.check(item(both), METHOD, soon(), NOW);
+    const refused = await v.check(item(both), WITH_GDELT, soon(), NOW);
     expect(refused.unverifiedShare).toBeGreaterThan(MAX_UNVERIFIED_SHARE);
     expect(refused.reason).toContain("sources this signer could not count carry");
     expect(refused.reason).toContain("lunarcrush, gdelt");
     // With a LunarCrush key, the same proposal passes: only GDELT is left unverified.
     const keyed = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000, lunarcrush: 1_871 }, { refuse: ["gdelt"] }).impl, spacingMs: quick, lunarcrushKey: "k1" });
-    const signed = await keyed.check(item(both), METHOD, soon(), NOW);
+    const signed = await keyed.check(item(both), WITH_GDELT, soon(), NOW);
     expect(signed.reason).toBeNull();
     expect(Object.keys(signed.unverified)).toEqual(["gdelt"]);
     expect(signed.counted.lunarcrush).toBe(1_871);
@@ -413,7 +447,7 @@ describe("a signer counts the readings again", () => {
     const v = new Verifier({ fetchImpl: hanging.impl, spacingMs: quick, requestTimeoutMs: 60_000 });
     const readings = gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"]) });
     const started = Date.now();
-    const verdict = await v.check(item(readings), METHOD, Date.now() + 300, NOW);
+    const verdict = await v.check(item(readings), WITH_GDELT, Date.now() + 300, NOW);
     expect(Date.now() - started).toBeLessThan(1_500);
     expect(verdict.reason).toBeNull();
     expect(verdict.unverified.gdelt).toBe("still counting");
@@ -525,7 +559,7 @@ describe("what a signer's counts cost", () => {
     for (let minute = 0; minute <= 15; minute++) {
       clock = NOW * 1000 + minute * 60_000;
       const before = calls.length;
-      await v.check(item(gtaReadings(400, 30_000)), METHOD, clock + 5_000, NOW);
+      await v.check(item(gtaReadings(400, 30_000)), WITH_GDELT, clock + 5_000, NOW);
       if (calls.length > before) asked.push(minute);
     }
     expect(asked).toEqual([0, 2, 6, 14]);
@@ -534,8 +568,8 @@ describe("what a signer's counts cost", () => {
     // GDELT refuses: its lane rests, and another reading asked meanwhile costs no request.
     const g = apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] });
     const gv = new Verifier({ fetchImpl: g.impl, spacingMs: quick, now: () => clock });
-    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"]) })), METHOD, clock + 5_000, NOW);
-    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"], 1_200) })), METHOD, clock + 5_000, NOW);
+    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"]) })), WITH_GDELT, clock + 5_000, NOW);
+    await gv.check(item(gtaReadings(400, 30_000, { gdelt: kw(900, ["Grand Theft Auto VI"], 1_200) })), WITH_GDELT, clock + 5_000, NOW);
     expect(g.calls.filter((u) => u.includes("gdelt")).length).toBe(1);
     expect(gv.sources.gdelt).toMatchObject({ calls: 1, failures: { "rate-limited": 1 }, noCall: { resting: 1 } });
   });
@@ -654,12 +688,12 @@ describe("what a signer's counts cost", () => {
     // LunarCrush still counting and GDELT refusing this host: over half unverified, but LunarCrush will be back.
     const hanging = apis({ bluesky: 400, wikipedia: 30_000 }, { hang: ["lunarcrush"], refuse: ["gdelt"] });
     const v = new Verifier({ fetchImpl: hanging.impl, spacingMs: quick, lunarcrushKey: "k1", requestTimeoutMs: 60_000 });
-    const verdict = await v.check(item(both), METHOD, Date.now() + 300, NOW);
+    const verdict = await v.check(item(both), WITH_GDELT, Date.now() + 300, NOW);
     expect(verdict.reason).toContain("lunarcrush still counting");
     expect(verdict.counting).toBe(true);
     // Without a LunarCrush key the same refusal will not change: no hint.
     const keyless = new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000 }, { refuse: ["gdelt"] }).impl, spacingMs: quick });
-    const settled = await keyless.check(item(both), METHOD, Date.now() + 2_000, NOW);
+    const settled = await keyless.check(item(both), WITH_GDELT, Date.now() + 2_000, NOW);
     expect(settled.reason).toContain("could not count carry");
     expect(settled.counting).toBe(false);
   });

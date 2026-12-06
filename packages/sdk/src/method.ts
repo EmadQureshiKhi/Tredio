@@ -30,21 +30,31 @@ export interface Method {
   minSources: number;
   /** The largest share of the index any one source may carry; the rest share the remainder by weight. */
   maxShare: number;
-  /** The last part of each source's age window over which a reading's weight falls linearly to zero. */
+  /** The last part of each source's age window over which a reading's weight falls linearly to zero (methods with `heldFromSec` null). */
   fadeShare: number;
   /**
-   * A method change phased in: until `fromSec` the index is the previous method's, from `toSec` this
-   * one's, and in between it moves linearly from one to the other, so a change of weights or a new
-   * source never steps an index at a known instant. Every signer and the enclave run the same
-   * blend. Null once no transition is under way.
+   * When set (unix seconds), readings neither fade nor expire with age: a reading counts in full until
+   * its source sends a newer one, so an index moves only when a new reading arrives, never with the
+   * clock alone. A move the clock makes is known ahead to anyone who reads the published readings, and
+   * perps fill at the next report, so a fade could be traded before it happened. A reading that had
+   * already left its window (`maxAgeSec`) at this time never counts. Null: readings fade over the last
+   * `fadeShare` of their window and leave at `maxAgeSec`.
+   */
+  heldFromSec: number | null;
+  /**
+   * When this method took over from the previous one: until `fromSec` the index is the previous
+   * method's (with its own transitions), from `toSec` this one's, and in between it moves linearly
+   * from one to the other. With `fromSec` equal to `toSec` the change is a step at one report, taken
+   * with perp opens and new series paused across it (SECURITY.md). Every signer and the enclave run
+   * the same rule, so hosts can take a new method one at a time before its switch. Null for the first.
    */
   transition: { fromSec: number; toSec: number; previous: Method } | null;
 }
 
 /**
  * The method until 2026-12-04: Bluesky at 0.35 and GDELT at 0.3 beside Wikipedia, with no LunarCrush
- * reading (weight 0 leaves a source out). Kept for the transition to METHOD; remove it once the
- * transition is over.
+ * reading (weight 0 leaves a source out). Kept so every value reported under it, and during the day
+ * that blended it into METHOD_LUNARCRUSH, can still be recomputed.
  */
 export const METHOD_BEFORE_LUNARCRUSH: Method = {
   lunarcrush: { weight: 0, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
@@ -56,6 +66,7 @@ export const METHOD_BEFORE_LUNARCRUSH: Method = {
   minSources: 2,
   maxShare: 0.5,
   fadeShare: 0.25,
+  heldFromSec: null,
   transition: null,
 };
 
@@ -64,17 +75,13 @@ export const LUNARCRUSH_TRANSITION_FROM_SEC = Date.UTC(2026, 11, 4, 6, 0, 0) / 1
 export const LUNARCRUSH_TRANSITION_SEC = 86_400;
 
 /**
- * LunarCrush carries the most weight: it counts distinct creators (one account posting a hundred
- * times counts once an hour) across six networks after its own spam filtering. Bluesky carries the
- * least of the attention sources: anyone can post there for free, and on a quiet trend a hundred
- * posts from one account would otherwise move the index by several points. GDELT carries little:
- * its exact-phrase counts are single digits for most topics outside the news, and its API answers
- * shared server addresses only now and then, so at a higher weight every reading it came back with
- * stepped an index by a quarter or more (Star Wars: Starfighter, 74.7 to 51.1 on 2026-12-04, on one
- * article). Twenty thousand creators a day saturate LunarCrush (the busiest topics of December 2026
- * reached that).
+ * The method from 2026-12-04 to the switch to held readings: LunarCrush carries the most weight (it
+ * counts distinct creators, one account posting a hundred times counts once an hour, across six
+ * networks after its own spam filtering), Bluesky the least of the attention sources (anyone can post
+ * there for free), GDELT little; readings fade over the last quarter of their window. Kept so every
+ * reported value before the switch can still be recomputed.
  */
-export const METHOD: Method = {
+export const METHOD_LUNARCRUSH: Method = {
   lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
   bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
   gdelt: { weight: 0.15, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
@@ -84,7 +91,33 @@ export const METHOD: Method = {
   minSources: 2,
   maxShare: 0.5,
   fadeShare: 0.25,
+  heldFromSec: null,
   transition: { fromSec: LUNARCRUSH_TRANSITION_FROM_SEC, toSec: LUNARCRUSH_TRANSITION_FROM_SEC + LUNARCRUSH_TRANSITION_SEC, previous: METHOD_BEFORE_LUNARCRUSH },
+};
+
+/** When readings start to be held until replaced (unix seconds): one report switches, with perp opens and new series paused across it. */
+export const HELD_READINGS_FROM_SEC = Date.UTC(2026, 11, 6, 10, 0, 0) / 1000;
+
+/**
+ * The method in force. Readings are held until their source sends a newer one (`heldFromSec`), so the
+ * index changes only with new readings. GDELT is out (weight 0): through shared server addresses its
+ * API answered only now and then, and the batches it did answer often counted a tenth of the day
+ * before for every topic at once (Taylor Swift 83 articles, then 7), which moved indexes by points
+ * on no change in attention. The weights are otherwise METHOD_LUNARCRUSH's; at the switch the index
+ * steps from that method's value to this one's in one report.
+ */
+export const METHOD: Method = {
+  lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
+  bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
+  gdelt: { weight: 0, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
+  wikipedia: { weight: 0.25, clip: 5_000_000, saturation: 150_000, maxAgeSec: AGE.wikipedia },
+  hn: { weight: 0.15, clip: 5_000, saturation: 300, maxAgeSec: AGE.hn },
+  nansen: { weight: 0.2, scaleUsd: 500_000, maxAgeSec: AGE.nansen, minConfirmNetflowUsd: 100_000 },
+  minSources: 2,
+  maxShare: 0.5,
+  fadeShare: 0.25,
+  heldFromSec: HELD_READINGS_FROM_SEC,
+  transition: { fromSec: HELD_READINGS_FROM_SEC, toSec: HELD_READINGS_FROM_SEC, previous: METHOD_LUNARCRUSH },
 };
 
 /** One source's latest reading as the backend's /v1/oracle/measurements reports it. */
@@ -194,20 +227,21 @@ const fresh = (r: Reading | null | undefined) => (r && Number.isFinite(r.value) 
  * A trend's index from its sources' latest readings at `observedAt`.
  *
  * - LunarCrush, GDELT, Wikipedia and Bluesky are the attention sources: each reading is clipped,
- *   log-scaled to [0, 1] and weighted, its weight fading over the last part of its window.
+ *   log-scaled to [0, 1] and weighted. It counts in full until its source sends a newer one
+ *   (`heldFromSec`); under the earlier methods its weight faded over the last part of its window.
  * - Fewer than `minSources` of them live: no measurement (null), so the trend is not reported and
  *   its index holds until the registry's own staleness rules pause it.
  * - Nansen's smart-money flow joins as one more component for crypto (it never counts toward the minimum).
- * - No component carries more than `maxShare` of the mean (fade first, then the cap).
+ * - No component carries more than `maxShare` of the mean (any fade first, then the cap).
  * - Hacker News is a boost: it joins only when the mean with it is higher than without it.
  * - A source whose weight is zero is left out (it does not count toward the minimum either).
- * - During a transition the index moves linearly from the previous method's to this one's; a trend
- *   only one of them can measure takes that one's.
+ * - During a transition the index moves linearly from the previous method's to this one's (a step
+ *   when the transition has no length); a trend only one of them can measure takes that one's.
  */
 export function measure(readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD): Measurement {
   const t = m.transition;
   if (!t || observedAt >= t.toSec) return measureWith(readings, crypto, observedAt, m);
-  const before = measureWith(readings, crypto, observedAt, t.previous);
+  const before = measure(readings, crypto, observedAt, t.previous);
   if (observedAt <= t.fromSec) return before;
   const after = measureWith(readings, crypto, observedAt, m);
   if (before.points === null) return after;
@@ -224,22 +258,52 @@ export function measure(readings: Readings, crypto: boolean, observedAt: number,
   };
 }
 
+/**
+ * A reading's weight factor under method `m` at `observedAt`: with held readings, 1 for a reading that
+ * was still inside its window when holding began and 0 for one that had left it; otherwise its fade.
+ */
+export function readingFactor(m: Method, maxAgeSec: number, r: Pick<Reading, "observedAt">, observedAt: number): number {
+  if (m.heldFromSec !== null) return r.observedAt + maxAgeSec >= m.heldFromSec ? 1 : 0;
+  return fadeFactor(observedAt - r.observedAt, maxAgeSec, m.fadeShare);
+}
+
+/**
+ * Whether `source`'s reading `r` can count toward a trend's index reported at `observedAt` under
+ * the method in force then (either side of a transition counts while one is under way). Signers
+ * count again only readings that can count; the app marks the others as out of the blend.
+ */
+export function readingCounts(source: SourceName, r: Pick<Reading, "observedAt">, observedAt: number, m: Method = METHOD): boolean {
+  const t = m.transition;
+  if (t && observedAt < t.toSec) {
+    const before = readingCounts(source, r, observedAt, t.previous);
+    if (observedAt <= t.fromSec || before) return before;
+  }
+  const s = m[source];
+  return s.weight > 0 && readingFactor(m, s.maxAgeSec, r, observedAt) > 0;
+}
+
+/** The method in force at `observedAt`: an earlier one before its successor's switch (during a blend, the newer one). */
+export function methodAt(observedAt: number, m: Method = METHOD): Method {
+  const t = m.transition;
+  return t && observedAt < t.toSec && observedAt <= t.fromSec ? methodAt(observedAt, t.previous) : m;
+}
+
 function measureWith(readings: Readings, crypto: boolean, observedAt: number, m: Method): Measurement {
   const components: Component[] = [];
   for (const name of ATTENTION_SOURCES) {
     const s = m[name];
     const r = fresh(readings[name]);
-    const f = r && s.weight > 0 ? fadeFactor(observedAt - r.observedAt, s.maxAgeSec, m.fadeShare) : 0;
+    const f = r && s.weight > 0 ? readingFactor(m, s.maxAgeSec, r, observedAt) : 0;
     if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, s.saturation), weight: s.weight * f });
   }
   const flowReading = crypto ? fresh(readings.nansen) : null;
-  const flowFactor = flowReading ? fadeFactor(observedAt - flowReading.observedAt, m.nansen.maxAgeSec, m.fadeShare) : 0;
+  const flowFactor = flowReading ? readingFactor(m, m.nansen.maxAgeSec, flowReading, observedAt) : 0;
   const netflowUsd = flowReading && flowFactor > 0 ? flowReading.value : null;
   if (components.length < m.minSources) return { points: null, netflowUsd, sources: [], shares: {} };
   if (netflowUsd !== null) components.push({ source: "nansen", value: normalizeFlow(netflowUsd, m.nansen.scaleUsd), weight: m.nansen.weight * flowFactor });
   let best = { all: components, ...cappedMean(components, m.maxShare) };
   const hn = fresh(readings.hn);
-  const hnFactor = hn ? fadeFactor(observedAt - hn.observedAt, m.hn.maxAgeSec, m.fadeShare) : 0;
+  const hnFactor = hn ? readingFactor(m, m.hn.maxAgeSec, hn, observedAt) : 0;
   if (hn && hnFactor > 0) {
     const all = [...components, { source: "hn" as const, value: normalizeCount(hn.value, m.hn.clip, m.hn.saturation), weight: m.hn.weight * hnFactor }];
     const boosted = cappedMean(all, m.maxShare);

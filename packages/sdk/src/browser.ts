@@ -22,6 +22,7 @@ export * from "./owner";
 export * from "./coordinator";
 export * from "./enclave";
 export * from "./sources";
+export * from "./method";
 export * from "./puzzle";
 export * from "./standing";
 export * from "./session";

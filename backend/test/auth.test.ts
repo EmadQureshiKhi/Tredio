@@ -178,6 +178,22 @@ describe("database-backed", () => {
     await expect(tickets.issue({ wallet: key(74).address }, "198.51.100.1")).rejects.toThrow(/Too many new accounts/);
   });
 
+  test("renewing a ticket that expired unused counts against the caps like a new one and is dated when renewed", async () => {
+    const tickets = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, { perIpPerHour: 2, perIpPerDay: 10, perHour: 30, perDay: 150 }, () => NOW * 1000);
+    // Three accounts ticketed two days ago, from three networks; their tickets expired unused and count toward no cap today.
+    const old = [key(80), key(81), key(82)];
+    for (const [i, k] of old.entries()) await tickets.issue({ wallet: k.address }, `198.51.100.${20 + i}`);
+    await sql`UPDATE activation_tickets SET issued_at = now() - interval '2 days'`;
+    // Renewing them all from one network: the first two fit its hour, the third is refused like a new ticket.
+    await tickets.issue({ wallet: old[0]!.address }, "203.0.113.50");
+    await tickets.issue({ wallet: old[1]!.address }, "203.0.113.50");
+    await expect(tickets.issue({ wallet: old[2]!.address }, "203.0.113.50")).rejects.toThrow(/Too many new accounts/);
+    const rows = await sql<{ account: string; ip: string; recent: boolean }[]>`SELECT account, ip, issued_at > now() - interval '1 minute' AS recent FROM activation_tickets ORDER BY ip`;
+    expect(rows.filter((r) => r.recent).map((r) => r.ip)).toEqual(["203.0.113.50", "203.0.113.50"]);
+    // A renewal at the network's cap still goes through: its own ticket does not count twice.
+    await tickets.issue({ wallet: old[1]!.address }, "203.0.113.50");
+  });
+
   test("with the sign-up puzzle, a new ticket needs a solved challenge for its account, sized for the caller's network", async () => {
     const puzzle = (mode: "required" | "optional") => (seed: Uint8Array) => new SignupPuzzle(seed, { mode, bits: 4, count: 4, maxExtraBits: 3 }, () => NOW * 1000);
     const tickets = new ActivationTickets(sql, { exists: async () => false }, ticketSecret, { ...limits, perIpPerHour: 5 }, () => NOW * 1000, puzzle("required"));

@@ -92,7 +92,7 @@ export interface Health {
   budgets: { lunarcrush: { remainingToday: number | null; reserve: number; resting: string | null } | null; nansen: KeyBudget | null; ai?: KeyBudget | null };
   /** Whether AI reviews run, and the provider names in fallback order. */
   ai: { reviews: boolean; providers: string[] };
-  gdelt: "ok" | "resting";
+  gdelt: "ok" | "resting" | "off";
   jobs: JobHealth[];
 }
 

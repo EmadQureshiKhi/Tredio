@@ -60,6 +60,8 @@ export interface CollectorConfig {
    */
   maxLunarcrushPerTick?: number;
   gdeltRefreshSec: number;
+  /** Whether GDELT is read at all (default: only while the method weighs it; it is at weight 0 since readings are held). */
+  collectGdelt?: boolean;
   nansenRefreshSec: number;
   wikipediaRefreshSec: number;
   /** Candidates' GDELT refresh; live trends use gdeltRefreshSec. Defaults to gdeltRefreshSec. */
@@ -479,6 +481,9 @@ export class Collector {
 
     // GDELT: news articles over the last day, a few per tick.
     const gdeltSection = async () => {
+      // GDELT is out of the method (weight 0): no reading of it counts, so none is taken (and none
+      // taken before the switch to held readings can still count at it, so the switch makes no step).
+      if (!(this.cfg.collectGdelt ?? METHOD.gdelt.weight > 0)) return;
       if (!this.sources.gdelt.available) {
         report.notes.push("gdelt: resting after rate limiting");
         return;

@@ -223,7 +223,7 @@ const sections = [
         </ul>
         <p>
           <strong>LunarCrush</strong>, <strong>Bluesky</strong>, <strong>Wikimedia</strong> (Wikipedia pageviews),{" "}
-          <strong>GDELT</strong>, <strong>Hacker News</strong> (through Algolia), <strong>CoinGecko</strong>,{" "}
+          <strong>Hacker News</strong> (through Algolia), <strong>CoinGecko</strong>,{" "}
           <strong>GeckoTerminal</strong> and <strong>Nansen</strong> supply public attention data, and{" "}
           <strong>Phoenix</strong> public market prices, which our servers fetch on their own.{" "}
           A <strong>language model provider</strong> reviews proposed trends and links submitted to the radar. None of

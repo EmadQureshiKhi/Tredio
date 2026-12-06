@@ -74,6 +74,8 @@ const candidate = (identifier: string, over: Partial<NewCandidate> = {}): NewCan
 const cfg: CollectorConfig = {
   lunarcrushRefreshSec: 7200,
   gdeltRefreshSec: 1800,
+  // These tests cover how GDELT is read; the method in force leaves it out (see the test that checks no request is made).
+  collectGdelt: true,
   nansenRefreshSec: 14_400,
   wikipediaRefreshSec: 21_600,
   maxGdeltPerTick: 2,
@@ -177,6 +179,16 @@ describe("Collector", () => {
     expect(s.f.calls.length).toBe(calls);
     // Thirty minutes later only GDELT is due.
     expect((await c.tick(NOW + 1_801_000)).measured).toEqual({ gdelt: 1 });
+  });
+
+  test("GDELT is not read while the method leaves it out", async () => {
+    await store.insertCandidate(candidate("topic:starlink"));
+    const s = sources();
+    const { collectGdelt: _, ...byMethod } = cfg;
+    const c = new Collector(store, fakeChain([]), s.deps, byMethod, quietLog);
+    const first = await c.tick(NOW);
+    expect(first.measured.gdelt).toBeUndefined();
+    expect(s.f.calls.some((u) => String(u.url ?? u).includes("gdeltproject"))).toBe(false);
   });
 
   test("an empty GDELT answer is no reading, and waits for the refresh interval before a retry", async () => {

@@ -151,16 +151,18 @@ export class ActivationTickets {
     const proved = this.checkSolution(account, solution);
     if (await this.chain.exists(account).catch(unavailable)) throw new TicketError("This account already exists. Sign in instead.", 409);
     const expiresAt = Math.floor(this.now() / 1000) + ACTIVATION_TICKET_TTL_SEC;
-    const renewed = await this.sql`UPDATE activation_tickets SET expires_at = ${expiresAt}, opened = NULL WHERE account = ${account} RETURNING account`;
-    if (renewed.length === 0) {
-      const n = await this.loadSettled(ip);
-      this.checkCaps(n);
-      // The network may have opened more accounts since the challenge was sized (or the caller
-      // moved networks): then the work asked for now is more, and a fresh challenge comes back.
-      const want = proved === null ? null : this.bitsFor(n);
-      if (want !== null && proved! < want) throw new TicketError("Sign-ups from this network picked up, so the check takes a little longer now.", 428, this.puzzle!.issue(account, want));
-      await this.sql`INSERT INTO activation_tickets (account, ip, expires_at) VALUES (${account}, ${ip}, ${expiresAt})`;
-    }
+    const held = (await this.sql<{ account: string }[]>`SELECT account FROM activation_tickets WHERE account = ${account}`).length > 0;
+    // A renewal (the account's earlier ticket expired unused, possibly days ago) counts against the
+    // caps like a new ticket and is dated now, so old tickets cannot all be renewed at once outside
+    // them; its own earlier ticket is left out of the counts, so renewing never counts it twice.
+    const n = await this.loadSettled(ip, held ? account : null);
+    this.checkCaps(n);
+    // The network may have opened more accounts since the challenge was sized (or the caller
+    // moved networks): then the work asked for now is more, and a fresh challenge comes back.
+    const want = proved === null ? null : this.bitsFor(n);
+    if (want !== null && proved! < want) throw new TicketError("Sign-ups from this network picked up, so the check takes a little longer now.", 428, this.puzzle!.issue(account, want));
+    if (held) await this.sql`UPDATE activation_tickets SET expires_at = ${expiresAt}, opened = NULL, ip = ${ip}, issued_at = now() WHERE account = ${account}`;
+    else await this.sql`INSERT INTO activation_tickets (account, ip, expires_at) VALUES (${account}, ${ip}, ${expiresAt})`;
     const signature = ed25519.sign(ticketMessage(TREDIO_PROGRAM_ADDRESS, seed, BigInt(expiresAt)), this.seed);
     return { account, ownerSeed: Buffer.from(seed).toString("hex"), expiresAt, signature: Buffer.from(signature).toString("base64"), signer: this.address };
   }
@@ -183,8 +185,8 @@ export class ActivationTickets {
    * looks reached (at most once a minute): a ticket that expired unused stops counting toward
    * everyone's caps, so tickets requested and left unused cannot shut sign-ups for everyone.
    */
-  private async loadSettled(ip: string) {
-    const n = await this.load(ip);
+  private async loadSettled(ip: string, except: string | null = null) {
+    const n = await this.load(ip, except);
     const l = this.limits;
     if ((n.hour < l.perHour && n.day < l.perDay) || this.now() - this.settledAt < SETTLE_EVERY_MS) return n;
     this.settledAt = this.now();
@@ -203,15 +205,16 @@ export class ActivationTickets {
       const accounts = found.filter((f) => f.opened === value).map((f) => f.account);
       if (accounts.length) await this.sql`UPDATE activation_tickets SET opened = ${value} WHERE account = ANY(${this.sql.array(accounts)}) AND expires_at < ${nowSec}`;
     }
-    return found.length ? this.load(ip) : n;
+    return found.length ? this.load(ip, except) : n;
   }
 
   /**
    * Tickets issued in the last hour and day: from `ip`, from its wider block (an IPv6 /64's /48,
    * which one subscriber or one server host often holds whole), and from everyone. Everyone's counts
    * leave out tickets known never to have opened their accounts; each network's count them all.
+   * `except` leaves one account's own ticket out (the one being renewed).
    */
-  private async load(ip: string) {
+  private async load(ip: string, except: string | null = null) {
     const block = blockOf(ip);
     const [n] = await this.sql<{ ipHour: number; ipDay: number; blockHour: number; blockDay: number; hour: number; day: number }[]>`
       SELECT count(*) FILTER (WHERE ip = ${ip} AND issued_at > now() - interval '1 hour')::int AS "ipHour",
@@ -220,7 +223,7 @@ export class ActivationTickets {
              count(*) FILTER (WHERE ${block}::text IS NOT NULL AND starts_with(ip, ${block}))::int AS "blockDay",
              count(*) FILTER (WHERE issued_at > now() - interval '1 hour' AND opened IS NOT FALSE)::int AS "hour",
              count(*) FILTER (WHERE opened IS NOT FALSE)::int AS "day"
-      FROM activation_tickets WHERE issued_at > now() - interval '24 hours'`;
+      FROM activation_tickets WHERE issued_at > now() - interval '24 hours' AND (${except}::text IS NULL OR account <> ${except})`;
     return n!;
   }
 
