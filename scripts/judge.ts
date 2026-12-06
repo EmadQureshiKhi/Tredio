@@ -213,7 +213,8 @@ if (!QUICK) {
     {
       name: "TypeScript tests",
       cmd: ["pnpm", "test"],
-      network: null,
+      // Docker Hub, once, for the Postgres image of the throwaway database (none with TEST_DATABASE_URL or --no-docker).
+      network: process.env.TEST_DATABASE_URL || NO_DOCKER ? null : `Docker Hub for ${PG_IMAGE} if not pulled yet (the throwaway database)`,
       stream: false,
       // Without a database the database tests skip; the backend's runner would refuse to skip them under CI.
       env: process.env.TEST_DATABASE_URL ? {} : { CI: undefined },
