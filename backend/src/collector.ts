@@ -80,6 +80,16 @@ export interface CollectorConfig {
 
 export const DEFAULT_BLUESKY_REFRESH_SEC = 1_800;
 export const DEFAULT_LUNARCRUSH_PER_TICK = 8;
+/**
+ * A live trend with no report for this long, while another trend had one within
+ * LUNARCRUSH_STALL_OTHERS_SEC, has its LunarCrush window read again at once: LunarCrush sometimes files
+ * an older post under a topic late, after which signers count the reading's window differently and
+ * refuse it until the next reading. A fresh window, which the signers count at the same time, ends that.
+ */
+export const LUNARCRUSH_STALL_SEC = 1_200;
+export const LUNARCRUSH_STALL_OTHERS_SEC = 300;
+/** A stalled trend's LunarCrush window is read again at most this often. */
+export const LUNARCRUSH_STALL_RETRY_SEC = 3 * 3_600;
 export const DEFAULT_GDELT_TICK_BUDGET_MS = 40_000;
 /**
  * After an empty GDELT answer, a trend whose last reading still counts is asked again this soon (or
@@ -105,6 +115,8 @@ export interface Tracked {
   lunarcrushTopic: string | null;
   ticker: string | null;
   live: boolean;
+  /** When the oracle last reported it (unix seconds), for a live trend; null for a candidate. */
+  updatedAt: number | null;
   /** The terms its listing binds (or, for a candidate, the listing it will make): what the signers check each reading against. */
   terms: BoundTerms;
 }
@@ -162,6 +174,8 @@ export class Collector {
   private readonly reviews = new Map<string, ReviewBodies>();
   /** Why LunarCrush gave a trend no reading on its last try (an alias, no data, a paid topic), by base identifier; cleared by a reading. */
   private readonly lunarcrushMissing = new Map<string, string>();
+  /** When a stalled live trend's LunarCrush window was last read again (unix seconds), by base identifier. */
+  private readonly lunarcrushStallReadAt = new Map<string, number>();
   constructor(
     private readonly store: Store,
     private readonly chain: ChainReader,
@@ -231,6 +245,7 @@ export class Collector {
         lunarcrushTopic: terms.lunarcrushTopic,
         ticker: m?.ticker ?? tickerOf(base),
         live: true,
+        updatedAt: t.updatedAt,
         terms: terms.terms,
       });
     }
@@ -246,6 +261,7 @@ export class Collector {
         lunarcrushTopic: terms.lunarcrushTopic,
         ticker: c.ticker,
         live: false,
+        updatedAt: null,
         terms: terms.terms,
       });
     }
@@ -380,7 +396,7 @@ export class Collector {
       this.log.warn({ source: s, identifier: t?.identifier, error: e instanceof Error ? e.message.slice(0, 200) : String(e) }, "measurement failed");
     };
 
-    // LunarCrush: distinct creators over the 24 whole hours that ended at least an hour ago.
+    // LunarCrush: distinct creators over the 24 whole hours that ended at least two hours ago.
     const lunarcrushSection = async () => {
       const lc = this.sources.lunarcrush;
       if (!lc || tracked.length === 0) return;
@@ -397,14 +413,30 @@ export class Collector {
       const others = (t: Tracked) => ATTENTION_SOURCES.filter((s) => s !== "lunarcrush" && age(t, s) <= READING_MAX_AGE_SEC[s]).length;
       // A reading's age runs from its window's end, which is at least the lag behind the tick.
       const due = (t: Tracked, refreshSec: number) => t.lunarcrushTopic !== null && !lc.skips(t.lunarcrushTopic) && age(t, "lunarcrush") >= refreshSec + LUNARCRUSH_LAG_SEC;
+      // A live trend the oracle stopped reporting while it reports the others, whose reading has a newer window to read
+      // (a trend with no reading yet is simply due).
+      const newestReport = Math.max(0, ...tracked.map((t) => t.updatedAt ?? 0));
+      const stalled = (t: Tracked) =>
+        t.live &&
+        t.updatedAt !== null &&
+        t.lunarcrushTopic !== null &&
+        !lc.skips(t.lunarcrushTopic) &&
+        nowSec - t.updatedAt >= LUNARCRUSH_STALL_SEC &&
+        nowSec - newestReport <= LUNARCRUSH_STALL_OTHERS_SEC &&
+        (latest.get(t.identifier)?.lunarcrush?.observedAt ?? to) < to &&
+        nowSec - (this.lunarcrushStallReadAt.get(t.identifier) ?? 0) >= LUNARCRUSH_STALL_RETRY_SEC;
       const queue = tracked
-        .filter((t) => due(t, t.live ? liveRefresh : waitingRefresh))
+        .filter((t) => due(t, t.live ? liveRefresh : waitingRefresh) || stalled(t))
         .sort((a, b) => {
-          const rank = (t: Tracked) => (t.live ? (others(t) < METHOD.minSources ? 0 : 1) : 2);
+          const rank = (t: Tracked) => (stalled(t) ? 0 : t.live ? (others(t) < METHOD.minSources ? 1 : 2) : 3);
           return rank(a) - rank(b) || age(b, "lunarcrush") - age(a, "lunarcrush");
         });
       for (const t of queue.slice(0, this.cfg.maxLunarcrushPerTick ?? DEFAULT_LUNARCRUSH_PER_TICK)) {
         const topic = t.lunarcrushTopic!;
+        if (stalled(t)) {
+          this.lunarcrushStallReadAt.set(t.identifier, nowSec);
+          report.notes.push(`lunarcrush: ${t.identifier} has had no report for ${Math.round((nowSec - t.updatedAt!) / 60)} min, its window read again`);
+        }
         try {
           const n = await lc.creators(topic, to - MENTIONS_WINDOW_SEC, to);
           await this.store.addMeasurement(t.identifier, "lunarcrush", "creators", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), { topic, from: to - MENTIONS_WINDOW_SEC, to });

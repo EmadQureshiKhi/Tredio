@@ -187,11 +187,14 @@ export function parseWikipediaViews(json: unknown): number {
  * news, filtered for spam and classified to topics. A reading is the number of distinct creators who
  * posted about the topic, summed over the 24 hourly buckets of its window: one account posting a
  * hundred times counts once an hour. LunarCrush keeps classifying posts for hours after they are
- * made, so a window ends on an hour boundary at least LUNARCRUSH_LAG_SEC before it is read; counted
- * again later, the window comes back within a few creators (2026-12-04: closed hours changed by 0
- * to 4 creators over the following hours, in buckets of 60 to 440).
+ * made, most of them in the first two hours, so a window ends on an hour boundary at least
+ * LUNARCRUSH_LAG_SEC before it is read. Measured on 2026-12-04 and 06: an hour that had just closed
+ * gained 14 to 50% more creators over the next hours (a spike in $orcl's last hours took its window
+ * from 645 to 858 creators between one and three hours after it closed, enough for signers counting
+ * later to refuse it), an hour two hours closed about 10%, older hours a few percent, so a window read
+ * two hours on comes back within a few percent when counted again, well inside a signer's tolerance.
  */
-export const LUNARCRUSH_LAG_SEC = 3_600;
+export const LUNARCRUSH_LAG_SEC = 7_200;
 export const LUNARCRUSH_BUCKET_SEC = 3_600;
 
 /**

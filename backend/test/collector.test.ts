@@ -92,8 +92,8 @@ const lunarSeries = (perHour: (topic: string) => number, remaining: () => number
 };
 const lunarcrushOf = (f: ReturnType<typeof fakeFetch>, reserve = 100) =>
   new Lunarcrush("k".repeat(40), f.impl, { reserve, now: () => NOW, pacer: new CallPacer("lunarcrush", { minGapMs: 0, maxGapMs: 0, keyGapMs: 0, keyJitter: 0 }, () => NOW) });
-/** The window a LunarCrush reading taken at NOW counts: 24 whole hours ending an hour before. */
-const LC_TO = Math.floor((NOW / 1000 - 3_600) / 3_600) * 3_600;
+/** The window a LunarCrush reading taken at NOW counts: 24 whole hours ending two hours before. */
+const LC_TO = Math.floor((NOW / 1000 - 7_200) / 3_600) * 3_600;
 
 function sources() {
   const f = fakeFetch([
@@ -331,6 +331,42 @@ describe("Collector", () => {
     await c.tick(NOW + 3_600_000);
     expect(f.calls).toHaveLength(1);
     await c.tick(NOW + 7_200_000);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  test("a live trend the oracle stopped reporting while it reports others has its LunarCrush window read again, at most every three hours", async () => {
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 3)]]);
+    const s = sources();
+    const stuck = trend("topic:starlink", { updatedAt: NOW / 1000 - 1_500 });
+    const other = trend("topic:openai", { number: 2, slot: 1 });
+    const c = new Collector(store, fakeChain([stuck, other]), { ...s.deps, lunarcrush: lunarcrushOf(f) }, { ...cfg, lunarcrushRefreshSec: 21_600 }, quietLog);
+    const at = async (ms: number) => {
+      other.updatedAt = (NOW + ms) / 1000 - 60;
+      return c.tick(NOW + ms);
+    };
+    await at(0);
+    expect(f.calls).toHaveLength(2);
+    // An hour on, a newer window exists and only the stalled trend is read again.
+    const report = await at(3_600_000);
+    expect(f.calls).toHaveLength(3);
+    expect(f.calls[2]!.url).toContain("/topic/starlink/");
+    expect(report.notes.some((n) => n.includes("topic:starlink has had no report"))).toBe(true);
+    expect((await store.latest(["topic:starlink"])).get("topic:starlink")?.lunarcrush?.observedAt).toBe(LC_TO + 3_600);
+    // Not again within three hours, then once more.
+    await at(2 * 3_600_000);
+    await at(3 * 3_600_000);
+    expect(f.calls).toHaveLength(3);
+    await at(4 * 3_600_000 + 60_000);
+    expect(f.calls).toHaveLength(4);
+  });
+
+  test("no trend is read again early while the oracle reports none of them", async () => {
+    const f = fakeFetch([[/lunarcrush/, lunarSeries(() => 3)]]);
+    const s = sources();
+    const old = NOW / 1000 - 1_500;
+    const c = new Collector(store, fakeChain([trend("topic:starlink", { updatedAt: old }), trend("topic:openai", { number: 2, slot: 1, updatedAt: old })]), { ...s.deps, lunarcrush: lunarcrushOf(f) }, { ...cfg, lunarcrushRefreshSec: 21_600 }, quietLog);
+    await c.tick(NOW);
+    await c.tick(NOW + 3_600_000);
     expect(f.calls).toHaveLength(2);
   });
 

@@ -12,7 +12,7 @@ The requests themselves are built by `packages/sdk/src/readings.ts`, so the coll
 
 | Source | Measurement | Window | Notes |
 | - | - | - | - |
-| LunarCrush (X, YouTube, TikTok, Reddit, Instagram, news) | Distinct creators posting about the trend's topic, summed hour by hour | the 24 whole hours ending at least an hour before the reading | Keyed, one account's daily calls, see below |
+| LunarCrush (X, YouTube, TikTok, Reddit, Instagram, news) | Distinct creators posting about the trend's topic, summed hour by hour | the 24 whole hours ending at least two hours before the reading | Keyed, one account's daily calls, see below |
 | GDELT | News articles matching the keywords | the 24 hours ending at the reading (`startdatetime`, `enddatetime`) | Keyless |
 | Bluesky | Posts matching any keyword | the 24 hours ending at the reading (`since`, `until`) | Keyless public AppView |
 | Hacker News | Stories and comments mentioning a keyword | the 24 hours ending at the reading (`created_at_i`) | A boost, see below |
@@ -95,8 +95,10 @@ A blend has a direction anyone can compute from the published readings while it 
 
 ### LunarCrush readings
 
-A reading is the number of distinct creators who posted about the topic in each hour, summed over the 24 whole hours that ended at least an hour before the reading (`topic/:topic/time-series/v1` with `bucket=hour`, `start` and `end`).
-LunarCrush keeps classifying posts for hours after they are made: on 2026-12-04, closed hours of Spotify Wrapped (60 to 440 creators an hour) changed by 0 to 4 creators over the following hours, so a window counted again comes back within a fraction of a percent.
+A reading is the number of distinct creators who posted about the topic in each hour, summed over the 24 whole hours that ended at least two hours before the reading (`topic/:topic/time-series/v1` with `bucket=hour`, `start` and `end`).
+LunarCrush keeps classifying posts for hours after they are made, most of them in the first two hours: the hour that had just closed gained 14 to 50% more creators over the following hours, an hour two hours closed about 10%, older hours a few percent (2026-12-04 and 06, from the signers' logs and a second read).
+With windows ending an hour back, a spike in a trend's last hours could grow by a third after the collector read it ($orcl: 645 creators when read, 858 three hours on), and signers counting it later refused the index; two hours back, a window counted again comes back within a few percent, a fraction of a point of index.
+LunarCrush also sometimes files an older post under a topic late (one creator, twelve hours into a window, for a topic it had just begun to track), which no lag covers: when a live trend gets no report for 20 minutes while the others do, the collector reads its LunarCrush window again at once, at most once in three hours, so signers count the same fresh window instead of refusing until the next six-hourly reading.
 An hour in which nobody posted carries no count and adds zero; an answer missing an hour is incomplete and is no reading.
 
 A cashtag topic comes back under its asset's topic (`$sol` as `solana`), which is the asset the ticker names, so it counts; any other topic must come back under its own name.
