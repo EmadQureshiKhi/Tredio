@@ -8,7 +8,7 @@ import { ApiError, autopilot, history, type IndexedOutcomeHolding, type Trend, t
 import { useTradingAccount } from "@/lib/hooks/queries";
 import { COMMITMENT, rpc } from "@/lib/solana/rpc";
 import { mid } from "@/lib/trade/math";
-import { type Book, coinSpot, fetchPositions, COIN_STAGES, decodeBook, ownOrders, type OwnOrder, type PerpView, readEarner, readPerps, readSeriesByIds, readTrendSeries, type SeriesView, sessionsOf } from "@/lib/trade/reads";
+import { type Book, coinSpot, fetchPositions, COIN_STAGES, decodeBook, ownOrders, type OwnOrder, type PerpView, readEarner, readPerps, readSeriesByIds, readSeriesOfTrends, type SeriesView, sessionsOf } from "@/lib/trade/reads";
 import { portfolioKey } from "./keys";
 import { outcomeValue, toUsdc } from "./math";
 
@@ -52,7 +52,8 @@ export interface OpenOrder extends OwnOrder {
 /** Series the account holds and its resting orders: the indexer's list (old ones included) and the current series of every live trend. */
 async function readOutcomes(account: Address, list: readonly Trend[], indexed: readonly IndexedOutcomeHolding[]): Promise<{ holdings: OutcomeHolding[]; orders: OpenOrder[]; seats: Array<{ series: SeriesView; usdc: bigint; up: bigint; down: bigint }> }> {
   const live = list.filter((t) => t.status !== "retired");
-  const current = (await Promise.all(live.map((t) => readTrendSeries(t.number).catch(() => [] as SeriesView[])))).flat();
+  // Every live trend's current series in two batch reads (heads, then series), not two per trend.
+  const current = [...(await readSeriesOfTrends(live.map((t) => t.number))).values()].flat();
   const known = new Map(current.map((s) => [s.id.toString(), s]));
   const extra = indexed.map((h) => BigInt(h.series)).filter((id) => !known.has(id.toString()));
   if (extra.length) for (const [id, s] of await readSeriesByIds(extra).catch(() => new Map<string, SeriesView>())) known.set(id, s);

@@ -15,13 +15,20 @@ const NO_KEY = "11111111111111111111111111111111";
 
 // --- Config -----------------------------------------------------------------------------------------
 
-let configCache: { at: number; value: tredio.Config } | null = null;
-/** The program's config (fees, the extra series window, the sponsor), read at most once a minute. */
-export async function readConfig(): Promise<tredio.Config> {
+let configCache: { at: number; value: Promise<tredio.Config> } | null = null;
+/**
+ * The program's config (fees, the extra series window, the sponsor), read at most once a minute.
+ * Callers that ask while a read is under way share it, so a page that asks for every trend at once
+ * makes one read, not one per trend; a failed read is forgotten so the next caller tries again.
+ */
+export function readConfig(): Promise<tredio.Config> {
   if (configCache && Date.now() - configCache.at < 60_000) return configCache.value;
-  const value = (await tredio.fetchConfig(rpc, DEPLOYMENT.accounts.config, COMMITMENT)).data;
-  configCache = { at: Date.now(), value };
-  return value;
+  const entry = { at: Date.now(), value: tredio.fetchConfig(rpc, DEPLOYMENT.accounts.config, COMMITMENT).then((c) => c.data) };
+  configCache = entry;
+  entry.value.catch(() => {
+    if (configCache === entry) configCache = null;
+  });
+  return entry.value;
 }
 
 // --- Trading accounts -------------------------------------------------------------------------------
@@ -108,13 +115,32 @@ export async function seriesWindows(): Promise<number[]> {
 
 /** The newest series of each window of a trend (each window's head names its latest), shortest window first. */
 export async function readTrendSeries(trendNumber: number): Promise<SeriesView[]> {
+  return (await readSeriesOfTrends([trendNumber])).get(trendNumber) ?? [];
+}
+
+/**
+ * The newest series of each window of every trend named, keyed by trend number (each list shortest
+ * window first), in two batch reads of up to 100 accounts each: every trend's window heads, then the
+ * series they name. A page that shows every trend makes the same few calls however many are listed.
+ */
+export async function readSeriesOfTrends(trendNumbers: readonly number[]): Promise<Map<number, SeriesView[]>> {
+  const numbers = [...new Set(trendNumbers)];
+  const out = new Map<number, SeriesView[]>(numbers.map((n) => [n, []]));
+  if (numbers.length === 0) return out;
   const windows = await seriesWindows();
-  const heads = await tredio.fetchAllMaybeSeriesHead(rpc, await Promise.all(windows.map((w) => pdas.head(trendNumber, w))), COMMITMENT);
-  const ids = heads.flatMap((h) => (h.exists ? [h.data.latest] : []));
-  if (ids.length === 0) return [];
-  const addresses = await Promise.all(ids.map((id) => pdas.series(id)));
-  const found = await tredio.fetchAllMaybeSeries(rpc, addresses, COMMITMENT);
-  return found.flatMap((f, i) => (f.exists ? [seriesView(addresses[i]!, f.data)] : []));
+  const keys = numbers.flatMap((n) => windows.map((w) => ({ n, w })));
+  const heads = await fetchAllTolerant(await Promise.all(keys.map((k) => pdas.head(k.n, k.w))), tredio.decodeSeriesHead, tredio.getSeriesHeadSize());
+  const latest = keys.flatMap((k, i) => {
+    const h = heads[i];
+    return h?.exists ? [{ n: k.n, id: h.data.latest }] : [];
+  });
+  if (latest.length === 0) return out;
+  const addresses = await Promise.all(latest.map((l) => pdas.series(l.id)));
+  const found = await fetchAllTolerant(addresses, tredio.decodeSeries, tredio.getSeriesSize());
+  found.forEach((f, i) => {
+    if (f.exists) out.get(latest[i]!.n)!.push(seriesView(addresses[i]!, f.data));
+  });
+  return out;
 }
 
 /** Series by id (portfolio rows), in one batch. */
