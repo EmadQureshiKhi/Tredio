@@ -4,6 +4,17 @@ Tredio is an attention market on Solana: attention perps and Up/Down series on T
 This page lists each claim with where to see it and how to check it yourself, then the scope of this build.
 Everything runs on Solana devnet with test USDC; explorer links use `?cluster=devnet`.
 
+## Known limits, first
+
+- Devnet only, with test USDC; almost all trading is the team's labelled house and demo accounts (`pnpm verify` counts accounts by label).
+- The team runs all six signers, the coordinator and the multisig's member keys; four signers acting together could sign any value (the 20% clamp limits each report, not each hour), and the hourly public audit names who signed what.
+- The coordinator chooses when to report; signers refuse readings they count differently, terms the listing does not bind and windows older than ones they signed, but it can hold a new reading back for a while.
+- A trend few people discuss can still be moved by many Bluesky accounts: one account moves it under half a point however much it posts, a hundred new accounts about 12 points.
+- Anyone counting a raw source can estimate a new reading before the index takes it: about two hours for LunarCrush (with their own key), minutes for a Wikipedia day.
+- One perps pool backs every trend; a winning close the pool cannot pay in full is paid what it holds, first come, until a pro-rata haircut behind an insurance fund replaces that before mainnet.
+- The program's fair-value model assumes an index can move every ten minutes; held readings move it less often.
+- No independent audit of the program yet; [SECURITY.md](SECURITY.md) lists every review round's findings and what was fixed.
+
 ## In five minutes
 
 1. Open [app.tredio.bid](https://app.tredio.bid) and connect Solflare (or another Solana wallet), or use a passkey.
