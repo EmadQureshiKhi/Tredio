@@ -72,15 +72,17 @@
         "apps/oracle/src/verify.ts",
         "packages/sdk/src/terms.ts",
         "packages/sdk/src/method.ts",
-        "apps/oracle/test/verify.test.ts"
+        "apps/oracle/test/verify.test.ts",
+        "packages/sdk/test/method.test.ts"
       ],
       "tests": [],
       "testFiles": [
-        "apps/oracle/test/verify.test.ts"
+        "apps/oracle/test/verify.test.ts",
+        "packages/sdk/test/method.test.ts"
       ],
       "commands": [],
       "transactions": [],
-      "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count at that moment carry at most half of it; a reading that names nothing to count again is refused outright; an index needs two live sources and no source carries more than half. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage; each signer's `/health` shows its counts."
+      "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count at that moment carry at most half of it; a reading that names nothing to count again is refused outright; an index needs two live sources, no source carries more than half, and a reading counts until its source sends a newer one, so an index changes only with a new reading, never with the clock alone. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage, and method.test.ts shows the same readings give the same index at any later time; each signer's `/health` shows its counts."
     },
     {
       "claim": "No signer can be asked by another",
