@@ -24,8 +24,10 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import {
   type BoundTerms,
+  blueskyCountsAuthors,
   blueskyQuery,
   blueskySearchUrl,
+  countBlueskyAuthors,
   boundTerms,
   GdeltEmpty,
   gdeltQuery,
@@ -402,10 +404,10 @@ export class Verifier {
     this.log = o.log ?? (() => {});
     const gap = (k: keyof NonNullable<VerifierOptions["spacingMs"]>, d: () => number) => () => o.spacingMs?.[k] ?? d();
     this.lanes = {
-      // Bluesky's AppView allows 3,000 requests per 5 minutes per address; Algolia 10,000 an hour;
+      // Bluesky's AppView allows 3,000 requests per 5 minutes per address (an author count takes up to 200); Algolia 10,000 an hour;
       // Wikimedia 200 a minute for a client that names itself; GDELT one every 5 seconds (and it
       // refuses bursts); LunarCrush spends one of the account's calls a request.
-      bluesky: new Lane("bluesky", gap("bluesky", () => 1_000), 60_000, this.clock, this.sleep),
+      bluesky: new Lane("bluesky", gap("bluesky", () => 350), 60_000, this.clock, this.sleep),
       hn: new Lane("hn", gap("hn", () => 500), 60_000, this.clock, this.sleep),
       wikipedia: new Lane("wikipedia", gap("wikipedia", () => 600), 60_000, this.clock, this.sleep),
       gdelt: new Lane("gdelt", gap("gdelt", () => 6_000 + Math.random() * 4_000), 120_000, this.clock, this.sleep, 50),
@@ -609,6 +611,8 @@ export class Verifier {
     if (source === "bluesky") {
       const q = blueskyQuery(keywords);
       if (q === null) throw nothing("bluesky: no keyword to search");
+      // From the method's switch a reading counts distinct authors (many searches over slices of the window), before it posts (one search).
+      if (blueskyCountsAuthors(ref.to)) return (await countBlueskyAuthors(q, ref.from, ref.to, async (url) => this.json(await this.get(this.lanes.bluesky, url), "bluesky"))).authors;
       return parseBlueskyHits(this.json(await this.get(this.lanes.bluesky, blueskySearchUrl(q, ref.from, ref.to)), "bluesky"));
     }
     if (source === "hn") {

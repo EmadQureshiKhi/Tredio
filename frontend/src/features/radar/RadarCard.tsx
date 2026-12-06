@@ -4,12 +4,12 @@ import { Badge, cn, Delta, Sparkline } from "@/components/ui";
 import type { Candidate } from "@/lib/api";
 import { assetClassLabel, compact } from "@/lib/format";
 
-/** The attention number a card leads with: mentions when measured, else Wikipedia views, else Bluesky posts. */
+/** The attention number a card leads with: mentions when measured, else Wikipedia views, else Bluesky's count. */
 function headline(c: Candidate): { label: string; value: number | null } {
   const r = c.readings;
   if (r?.mentions) return { label: "Mentions, 24h", value: r.mentions };
   if (r?.wikipedia) return { label: "Wikipedia views", value: r.wikipedia };
-  if (r?.bluesky) return { label: "Bluesky posts, 24h", value: r.bluesky };
+  if (r?.bluesky) return { label: "Bluesky, 24h", value: r.bluesky };
   return { label: "Attention", value: null };
 }
 

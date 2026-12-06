@@ -7,7 +7,9 @@ import {
   boundTerms,
   cappedShares,
   fadeFactor,
-  METHOD as METHOD_NOW,
+  METHOD_HELD as METHOD_NOW,
+  BLUESKY_AUTHORS_FROM_SEC,
+  METHOD as METHOD_AUTHORS,
   METHOD_LUNARCRUSH,
   measure as measureAt,
   type Reading,
@@ -696,5 +698,43 @@ describe("what a signer's counts cost", () => {
     const settled = await keyless.check(item(both), WITH_GDELT, Date.now() + 2_000, NOW);
     expect(settled.reason).toContain("could not count carry");
     expect(settled.counting).toBe(false);
+  });
+});
+
+describe("from the switch to authors, a signer counts Bluesky's distinct authors", () => {
+  const T = BLUESKY_AUTHORS_FROM_SEC + 2 * 3_600;
+  const to = T - 600;
+  const day = Math.floor(T / DAY) * DAY;
+  // Sixty people over the day, and one account posting ninety times in the last hour.
+  const posts = [
+    ...Array.from({ length: 60 }, (_, i) => ({ at: to - DAY + 600 + i * 1_400, did: `did:plc:person${i}` })),
+    ...Array.from({ length: 90 }, (_, i) => ({ at: to - 3_600 + i * 30, did: "did:plc:loud" })),
+  ];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const u = new URL(String(input));
+    if (u.hostname.includes("bsky")) {
+      const since = Date.parse(u.searchParams.get("since")!) / 1000;
+      const until = Date.parse(u.searchParams.get("until")!) / 1000;
+      const inSlice = posts.filter((p) => p.at >= since && p.at < until).sort((a, b) => b.at - a.at);
+      return Response.json({ posts: inSlice.slice(0, 100).map((p) => ({ author: { did: p.did } })), hitsTotal: inSlice.length, ...(inSlice.length > 100 ? { cursor: "more" } : {}) });
+    }
+    if (u.hostname.includes("wikimedia")) return Response.json({ items: [{ views: 30_000 }] });
+    return Response.json({ hits: [], nbHits: 0 });
+  }) as typeof fetch;
+  const readings = (bluesky: number): Readings => ({
+    bluesky: { value: bluesky, windowSec: DAY, observedAt: to, ref: { keywords: ["Grand Theft Auto VI"], from: to - DAY, to } },
+    wikipedia: { value: 30_000, windowSec: DAY, observedAt: day, ref: { article: "Grand_Theft_Auto_VI", project: "en.wikipedia", from: day - DAY, to: day } },
+  });
+  const check = (v: Verifier, r: Readings) => v.check({ readings: r, crypto: false, observedAt: T, points: measureAt(r, false, T).points!, terms: GTA }, METHOD_AUTHORS, Date.now() + 5_000, T);
+
+  test("signs the count of distinct authors, the loud account once", async () => {
+    const verdict = await check(new Verifier({ fetchImpl, spacingMs: quick }), readings(61));
+    expect(verdict.reason).toBeNull();
+    expect(verdict.counted.bluesky).toBe(61);
+  });
+
+  test("refuses the count of posts in its place", async () => {
+    const verdict = await check(new Verifier({ fetchImpl, spacingMs: quick }), readings(150));
+    expect(verdict.reason).not.toBeNull();
   });
 });

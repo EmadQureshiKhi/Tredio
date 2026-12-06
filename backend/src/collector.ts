@@ -1,4 +1,4 @@
-import { ATTENTION_SOURCES, type BoundTerms, boundTerms, gdeltQuery, LUNARCRUSH_LAG_SEC, lunarcrushTopicOf, METHOD, readRef, refBinding, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
+import { ATTENTION_SOURCES, blueskyCountsAuthors, type BoundTerms, boundTerms, gdeltQuery, LUNARCRUSH_LAG_SEC, lunarcrushTopicOf, METHOD, readingCounts, readRef, refBinding, type ReviewBodies, termsToMeasure } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { assetClassOf, baseOf, CRYPTO, defaultKeywords, defaultName, tickerOf } from "./identifiers";
 import type { Log } from "./log";
@@ -8,7 +8,7 @@ import { type HackerNews, hnTerms } from "./sources/hackernews";
 import type { Nansen } from "./sources/nansen";
 import { type Lunarcrush, LunarcrushLocked, LunarcrushNoReading, LunarcrushResting } from "./sources/lunarcrush";
 import { PacedError } from "./sources/pacer";
-import type { Wikipedia } from "./sources/wikipedia";
+import { lastCompleteDay, type Wikipedia } from "./sources/wikipedia";
 import { rankQueue, READING_MAX_AGE_SEC } from "./queue";
 import { pickRotation, type RotationRules } from "./rotation";
 import type { Reading, SourceName, Store } from "./store";
@@ -75,6 +75,8 @@ export interface CollectorConfig {
   /** Bluesky searches: refresh per trend and requests per tick (one per trend, a second apart). */
   blueskyRefreshSec?: number;
   maxBlueskyPerTick?: number;
+  /** Bluesky searches a tick spends at most (BLUESKY_SEARCHES_PER_TICK). */
+  blueskySearchesPerTick?: number;
   /** Hacker News: refresh per trend and trends per tick (up to three requests each). */
   hnRefreshSec?: number;
   maxHnPerTick?: number;
@@ -105,6 +107,15 @@ export const MENTIONS_WINDOW_SEC = 86_400;
 
 /** What a keyword reading counted: its keywords and its exact window, which ends at the reading's time. */
 export const windowRef = (keywords: readonly string[], to: number) => ({ keywords: [...keywords], from: to - MENTIONS_WINDOW_SEC, to });
+/**
+ * How often a trend whose Wikipedia reading is not of the newest finished day asks whether Wikimedia
+ * has published that day: every reading is taken within minutes of its publication, so nobody who
+ * reads Wikimedia first knows a reading hours before the index takes it (review of 2026-12-06: the
+ * day was taken up to six hours late, median three and a half). A finished day's views do not change.
+ */
+export const WIKIPEDIA_POLL_SEC = 300;
+/** Bluesky searches a collector tick spends at most (an author count takes 1 to 200); a tick always counts at least one trend. */
+export const BLUESKY_SEARCHES_PER_TICK = 60;
 
 export interface Tracked {
   /** Base identifier (`topic:x`, never `topic:x.2`); measurements are keyed by it. */
@@ -178,6 +189,8 @@ export class Collector {
   private readonly lunarcrushMissing = new Map<string, string>();
   /** When a stalled live trend's LunarCrush window was last read again (unix seconds), by base identifier. */
   private readonly lunarcrushStallReadAt = new Map<string, number>();
+  /** When each trend last asked Wikimedia for a day it had not published yet (unix seconds). */
+  private readonly wikipediaTriedAt = new Map<string, number>();
   constructor(
     private readonly store: Store,
     private readonly chain: ChainReader,
@@ -464,14 +477,42 @@ export class Collector {
       }
     };
 
-    // Wikipedia: views of the trend's article on the latest published day.
+    // Wikipedia: views of the trend's article on the latest published day, taken as soon as Wikimedia publishes it.
     const wikipediaSection = async () => {
-      for (const t of stalest("wikipedia", this.cfg.wikipediaRefreshSec, (x) => x.article !== null).slice(0, this.cfg.maxWikipediaPerTick)) {
+      const newest = lastCompleteDay(nowMs);
+      const newestYmd = newest.toISOString().slice(0, 10);
+      const nowSec = Math.floor(nowMs / 1000);
+      const dayOf = (t: Tracked) => {
+        const r = latest.get(t.identifier)?.wikipedia;
+        const ref = r?.ref as { day?: unknown; article?: unknown } | null | undefined;
+        return r && typeof ref?.day === "string" && ref.article === t.article ? ref.day : null;
+      };
+      const due = tracked
+        .filter((t) => t.article !== null)
+        .filter((t) => {
+          const day = dayOf(t);
+          // No reading of this article yet (or none that names its day): as before, on the refresh.
+          if (day === null) return age(t, "wikipedia") >= this.cfg.wikipediaRefreshSec;
+          return day < newestYmd && nowSec - (this.wikipediaTriedAt.get(t.identifier) ?? 0) >= WIKIPEDIA_POLL_SEC;
+        })
+        .sort((a, b) => Number(b.live) - Number(a.live) || age(b, "wikipedia") - age(a, "wikipedia"));
+      for (const t of due.slice(0, this.cfg.maxWikipediaPerTick)) {
         try {
-          const { views, day } = await this.sources.wikipedia.latestPageviews(t.article!, nowMs);
+          let views: number | null;
+          let day: Date;
+          if (dayOf(t) === null) {
+            ({ views, day } = await this.sources.wikipedia.latestPageviews(t.article!, nowMs));
+          } else {
+            this.wikipediaTriedAt.set(t.identifier, nowSec);
+            views = await this.sources.wikipedia.pageviews(t.article!, newest);
+            day = newest;
+            // Not published yet: asked again in WIKIPEDIA_POLL_SEC; the reading of the day before holds.
+            if (views === null) continue;
+          }
           const ymd = day.toISOString().slice(0, 10);
           const from = Date.parse(`${ymd}T00:00:00Z`) / 1000;
           await this.store.addMeasurement(t.identifier, "wikipedia", "pageviews", views, 86_400, now, { article: t.article!, project: this.sources.wikipedia.projectName, day: ymd, from, to: from + 86_400 });
+          this.wikipediaTriedAt.delete(t.identifier);
           ok("wikipedia");
         } catch (e) {
           fail("wikipedia", t, e);
@@ -532,7 +573,7 @@ export class Collector {
       }
     };
 
-    // Bluesky: posts matching the keywords over the last 24 hours, one search per trend.
+    // Bluesky: distinct authors of the posts matching the keywords over the last 24 hours (posts before the method's switch).
     const blueskySection = async () => {
       const bluesky = this.sources.bluesky;
       if (!bluesky) return;
@@ -540,12 +581,31 @@ export class Collector {
         report.notes.push("bluesky: resting after rate limiting");
         return;
       }
-      const due = stalest("bluesky", this.cfg.blueskyRefreshSec ?? DEFAULT_BLUESKY_REFRESH_SEC, (x) => blueskyQuery(x.keywords) !== null);
+      const nowSec = Math.floor(nowMs / 1000);
+      const refresh = this.cfg.blueskyRefreshSec ?? DEFAULT_BLUESKY_REFRESH_SEC;
+      // A reading the method in force no longer counts (a count of posts once authors count) is read again at once, live trends first.
+      const outOfMethod = (t: Tracked) => {
+        const r = latest.get(t.identifier)?.bluesky;
+        return r !== undefined && !readingCounts("bluesky", r, nowSec);
+      };
+      const due = tracked
+        .filter((t) => blueskyQuery(t.keywords) !== null && (age(t, "bluesky") >= refresh || outOfMethod(t)))
+        .sort((a, b) => Number(outOfMethod(b)) - Number(outOfMethod(a)) || Number(b.live) - Number(a.live) || age(b, "bluesky") - age(a, "bluesky"));
+      let searches = 0;
       for (const t of due.slice(0, this.cfg.maxBlueskyPerTick ?? 10)) {
-        const to = Math.floor(nowMs / 1000);
+        if (searches >= (this.cfg.blueskySearchesPerTick ?? BLUESKY_SEARCHES_PER_TICK)) break;
+        const to = nowSec;
         try {
-          const n = await bluesky.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
-          await this.store.addMeasurement(t.identifier, "bluesky", "posts", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
+          if (blueskyCountsAuthors(to)) {
+            const c = await bluesky.authors(t.keywords, to - MENTIONS_WINDOW_SEC, to);
+            searches += c.searches;
+            if (!c.complete) report.notes.push(`bluesky: ${t.identifier} counted ${c.authors} authors in ${c.searches} searches, not every slice`);
+            await this.store.addMeasurement(t.identifier, "bluesky", "authors", c.authors, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
+          } else {
+            searches += 1;
+            const n = await bluesky.mentions(t.keywords, to - MENTIONS_WINDOW_SEC, to);
+            await this.store.addMeasurement(t.identifier, "bluesky", "posts", n, MENTIONS_WINDOW_SEC, new Date(to * 1000), windowRef(t.keywords, to));
+          }
           ok("bluesky");
         } catch (e) {
           fail("bluesky", t, e);

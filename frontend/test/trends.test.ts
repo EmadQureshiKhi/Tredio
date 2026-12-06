@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { HELD_READINGS_FROM_SEC } from "@tredio/sdk/browser";
-import { atCap, heldReading, INDEX_CAP, inMethod, SOURCE_MAX_AGE_SEC, staleReading } from "../src/lib/trends";
+import { BLUESKY_AUTHORS_FROM_SEC, HELD_READINGS_FROM_SEC } from "@tredio/sdk/browser";
+import { atCap, blueskyUnit, heldReading, INDEX_CAP, inMethod, SOURCE_MAX_AGE_SEC, staleReading } from "../src/lib/trends";
 
 describe("the index cap", () => {
   test("a trend reads the cap at 100 points and not below", () => {
@@ -43,5 +43,13 @@ describe("stale readings", () => {
 
   test("the windows mirror the enclave's maxAgeSec per source", () => {
     expect(SOURCE_MAX_AGE_SEC).toEqual({ lunarcrush: 57_600, bluesky: 7_200, gdelt: 43_200, wikipedia: 172_800, hn: 10_800, nansen: 43_200 });
+  });
+});
+
+describe("what a Bluesky reading counts", () => {
+  test("people posting from the method's switch, posts before it", () => {
+    expect(blueskyUnit({ observedAt: BLUESKY_AUTHORS_FROM_SEC }).many).toBe("people");
+    expect(blueskyUnit({ observedAt: BLUESKY_AUTHORS_FROM_SEC - 1 }).many).toBe("posts");
+    expect(blueskyUnit(null).many).toBe("posts");
   });
 });

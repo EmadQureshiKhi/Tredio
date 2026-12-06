@@ -2,7 +2,7 @@
 // same request for a reading and read the answer the same way. A reading carries a ref (its terms
 // and its exact window), and a signer that sends the request again for that window gets the same
 // count back, up to posts indexed, classified or deleted since.
-import type { SourceName } from "./method";
+import { BLUESKY_AUTHORS_FROM_SEC, type SourceName } from "./method";
 
 /** LunarCrush, Bluesky, Hacker News and GDELT readings count the 24 hours that end at the reading's time. */
 export const MENTIONS_WINDOW_SEC = 86_400;
@@ -56,6 +56,77 @@ export function blueskyQuery(keywords: readonly string[]): string | null {
 /** Posts matching `q` in [fromSec, toSec]; `hitsTotal` counts every match, so one hit per page is enough. */
 export function blueskySearchUrl(q: string, fromSec: number, toSec: number, base = BLUESKY_API): string {
   return `${base}/xrpc/app.bsky.feed.searchPosts?${queryString({ q, since: iso(fromSec), until: iso(toSec), limit: 1 })}`;
+}
+
+/** A Bluesky search answers at most this many posts; an answer that carries a cursor has more in its slice. */
+export const BLUESKY_PAGE = 100;
+/** The shortest slice a window is split into (Bluesky's AppView refuses cursor paging without an account). */
+export const BLUESKY_MIN_SLICE_SEC = 60;
+/** At most this many searches per reading; a window that needs more counts the authors its searches saw. */
+export const BLUESKY_MAX_SEARCHES = 200;
+/** Counting stops at this many distinct authors, where the method's scale saturates. */
+export const BLUESKY_AUTHORS_CAP = 1_000;
+
+/** Whether a Bluesky reading whose window ends at `toSec` counts distinct authors (from the method's switch) or posts (before it). */
+export const blueskyCountsAuthors = (toSec: number) => toSec >= BLUESKY_AUTHORS_FROM_SEC;
+
+/** One page of the newest posts matching `q` in [fromSec, toSec) (Bluesky's `since` is inclusive, `until` exclusive). */
+export function blueskyPageUrl(q: string, fromSec: number, toSec: number, base = BLUESKY_API): string {
+  return `${base}/xrpc/app.bsky.feed.searchPosts?${queryString({ q, since: iso(fromSec), until: iso(toSec), limit: BLUESKY_PAGE, sort: "latest" })}`;
+}
+
+/** The authors (DIDs) of a page's posts, and whether its slice holds more posts than the page. */
+export function parseBlueskyPage(json: unknown): { authors: string[]; more: boolean } {
+  const j = json as { posts?: unknown; cursor?: unknown } | null;
+  if (!j || typeof j !== "object" || (j.posts !== undefined && !Array.isArray(j.posts))) throw new Error("bluesky: malformed searchPosts response");
+  const authors: string[] = [];
+  for (const p of (j.posts as unknown[] | undefined) ?? []) {
+    const did = (p as { author?: { did?: unknown } } | null)?.author?.did;
+    if (typeof did !== "string" || !did.startsWith("did:")) throw new Error("bluesky: a post without its author");
+    authors.push(did);
+  }
+  return { authors, more: typeof j.cursor === "string" && j.cursor.length > 0 };
+}
+
+/**
+ * Distinct authors of the posts matching `q` in [fromSec, toSec): one account counts once however
+ * many times it posts. A search answers one page of the newest posts and Bluesky refuses the cursor
+ * for the next page without an account, so a slice whose answer has more is split in two and each
+ * half searched, newest first, down to BLUESKY_MIN_SLICE_SEC; every post seen adds its author.
+ * Stops at BLUESKY_AUTHORS_CAP authors or BLUESKY_MAX_SEARCHES searches. The same answers give the
+ * same count, so a signer that searches the same window again counts the same authors, up to posts
+ * indexed or deleted since. `complete` is false when a slice of the shortest length still had more
+ * posts than a page (an account posting a hundred times a minute hides others' posts that minute) or
+ * the searches ran out first.
+ */
+export async function countBlueskyAuthors(
+  q: string,
+  fromSec: number,
+  toSec: number,
+  get: (url: string) => Promise<unknown>,
+  base = BLUESKY_API,
+): Promise<{ authors: number; searches: number; complete: boolean }> {
+  const seen = new Set<string>();
+  const slices: Array<[number, number]> = [[fromSec, toSec]];
+  let searches = 0;
+  let complete = true;
+  while (slices.length > 0) {
+    if (seen.size >= BLUESKY_AUTHORS_CAP) return { authors: BLUESKY_AUTHORS_CAP, searches, complete: true };
+    if (searches >= BLUESKY_MAX_SEARCHES) return { authors: seen.size, searches, complete: false };
+    const [a, b] = slices.pop()!;
+    searches++;
+    const page = parseBlueskyPage(await get(blueskyPageUrl(q, a, b, base)));
+    for (const did of page.authors) seen.add(did);
+    if (!page.more) continue;
+    if (b - a <= BLUESKY_MIN_SLICE_SEC) {
+      complete = false;
+      continue;
+    }
+    const mid = a + Math.floor((b - a) / 2);
+    // Popped last in, first out: the newer half is searched first.
+    slices.push([a, mid], [mid, b]);
+  }
+  return { authors: Math.min(seen.size, BLUESKY_AUTHORS_CAP), searches, complete };
 }
 
 export function parseBlueskyHits(json: unknown): number {

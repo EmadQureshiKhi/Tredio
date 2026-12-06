@@ -7,7 +7,7 @@ import { Avatar } from "@/components/shell/AppShell";
 import { BACK } from "@/components/shell/PageTransition";
 import { Badge, Button, ButtonLink, Card, CardHeader, cn, Delta, Empty, ErrorNote, ExplorerLink, Num, Reveal, Segmented, Sparkline } from "@/components/ui";
 import { Chart } from "@/components/ui/Chart";
-import { ApiError, history, type SourceName, type Trend, type TrendDetail } from "@/lib/api";
+import { ApiError, history, type Reading, type SourceName, type Trend, type TrendDetail } from "@/lib/api";
 import { Morph, morphName } from "@/features/home/TrendCard";
 import { appOrigin } from "@/features/share/share";
 import { ShareMenu } from "@/features/share/ShareActions";
@@ -15,7 +15,7 @@ import { DEPLOYMENT, explorerAddress } from "@/lib/config";
 import { ago, assetClassLabel, usdc, compact, countdown, integer, points, shortAddress } from "@/lib/format";
 import { useTrend, useTrends } from "@/lib/hooks/queries";
 import { useSheets } from "@/lib/sheets";
-import { atCap, baseIdentifier, CAP_NOTE, heldReading, inMethod, listingNumber, SOURCE_MAX_AGE_SEC, staleReading, trendName } from "@/lib/trends";
+import { atCap, baseIdentifier, blueskyUnit, CAP_NOTE, heldReading, inMethod, listingNumber, SOURCE_MAX_AGE_SEC, staleReading, trendName } from "@/lib/trends";
 import { AlertButton } from "@/features/alerts/AlertSheet";
 import { ReviewChip } from "./ReviewChip";
 import { indexState, useSeries } from "./data";
@@ -274,6 +274,9 @@ const SOURCES: Record<SourceName, { label: string; unit: string; note: string }>
   hn: { label: "Hacker News", unit: "mentions", note: "24h stories and comments" },
 };
 
+/** A source row's note: Bluesky says whether its reading counts people or posts. */
+const noteOf = (s: SourceName, r: Reading) => (s === "bluesky" ? blueskyUnit(r).note : SOURCES[s].note);
+
 /** "2h" or "2d", for a source's freshness window. */
 const window = (sec: number) => (sec >= 86_400 ? `${Math.round(sec / 86_400)}d` : `${Math.round(sec / 3_600)}h`);
 
@@ -375,17 +378,17 @@ function SourcesCard({ detail, relisted }: { detail: TrendDetail; relisted: stri
                   <p className="mt-0.5 text-[12.5px] leading-[18px] text-text-3">
                     {r
                       ? stale
-                        ? `${SOURCES[s].note}, ${ago(r.observedAt)}: past its ${window(SOURCE_MAX_AGE_SEC[s])} window, left out of the blend`
+                        ? `${noteOf(s, r)}, ${ago(r.observedAt)}: past its ${window(SOURCE_MAX_AGE_SEC[s])} window, left out of the blend`
                         : heldReading(s, r, nowSec)
-                          ? `${SOURCES[s].note}, ${ago(r.observedAt)}: held until ${SOURCES[s].label} sends a newer reading`
-                          : `${SOURCES[s].note}, ${ago(r.observedAt)}`
+                          ? `${noteOf(s, r)}, ${ago(r.observedAt)}: held until ${SOURCES[s].label} sends a newer reading`
+                          : `${noteOf(s, r)}, ${ago(r.observedAt)}`
                       : (trend.unmeasured?.[s] ?? "Not measured yet")}
                   </p>
                 </div>
                 <Sparkline values={spark} width={72} height={28} className="hidden shrink-0 sm:block" />
                 <div className="w-[92px] shrink-0 text-right">
                   <p className={cn("num font-strong text-[15px]", s === "nansen" && r ? (r.value >= 0 ? "text-up" : "text-down") : "text-text")}>{value}</p>
-                  <p className="text-[11.5px] text-text-3">{SOURCES[s].unit}</p>
+                  <p className="text-[11.5px] text-text-3">{s === "bluesky" && r ? blueskyUnit(r).many : SOURCES[s].unit}</p>
                 </div>
               </li>
             );

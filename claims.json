@@ -85,6 +85,28 @@
       "check": "Each signer fetches the public sources again over each reading's recorded window, with the search terms the trend's listing fixed on chain, and signs only when its own index is within one point and readings it could not count at that moment carry at most half of it; a reading that names nothing to count again is refused outright; an index needs two live sources, no source carries more than half, and a reading counts until its source sends a newer one, so an index changes only with a new reading, never with the clock alone. verify.test.ts refuses a fabricated reading, unbound terms and too little coverage, and method.test.ts shows the same readings give the same index at any later time; each signer's `/health` shows its counts."
     },
     {
+      "claim": "One Bluesky account cannot move an index; no signer goes back to an older reading",
+      "files": [
+        "packages/sdk/src/method.ts",
+        "packages/sdk/src/readings.ts",
+        "apps/oracle/src/signer-state.ts",
+        "packages/sdk/test/method.test.ts",
+        "packages/sdk/test/bluesky-authors.test.ts",
+        "apps/oracle/test/verify.test.ts",
+        "apps/oracle/test/signer-state.test.ts"
+      ],
+      "tests": [],
+      "testFiles": [
+        "packages/sdk/test/method.test.ts",
+        "packages/sdk/test/bluesky-authors.test.ts",
+        "apps/oracle/test/verify.test.ts",
+        "apps/oracle/test/signer-state.test.ts"
+      ],
+      "commands": [],
+      "transactions": [],
+      "check": "From 2026-12-06 14:00 UTC Bluesky counts distinct people (one search per slice of the window), in units of ten and at most a quarter of an index: method.test.ts checks that one account moves a trend nobody posts about under half a point (two posts moved it over three before) and the quarter cap beside a single other source, bluesky-authors.test.ts that a thousand posts from one account count once, verify.test.ts that a signer signs the author count and refuses a post count in its place, and signer-state.test.ts that a signer refuses a window older than one it signed for that trend and source, across restarts."
+    },
+    {
       "claim": "No signer can be asked by another",
       "files": [
         "apps/oracle/src/signer-server.ts",

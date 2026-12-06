@@ -28,16 +28,18 @@
 //
 // What a host keeps across restarts (STATE_DIR, a Docker volume; unset in the enclave, which keeps
 // memory only): its counts (counts.json, saved every 30 s and at shutdown) and the run ids it signed
-// with a hash of the exact bytes (signed-runs.json, written before each signature leaves). It never
-// signs different bytes under a run id it already signed (signer-state.ts).
+// with a hash of the exact bytes (signed-runs.json, written before each signature leaves), and the
+// newest reading window it signed for each trend's source (signed-windows.json). It never signs
+// different bytes under a run id it already signed, nor a window older than one it signed for that
+// trend and source (signer-state.ts); WINDOW_RULE=log only logs the second, for a rollout's first cycles.
 import { existsSync, readFileSync } from "node:fs";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf } from "@tredio/sdk";
 import { Hono } from "hono";
-import { checkListing, checkReport, type CheckContext, MAX_RUN_ID_LEAD, parseReport, type Proposal } from "./proposal";
+import { checkListing, checkReport, type CheckContext, MAX_RUN_ID_LEAD, parseReport, type Proposal, type ReportProposal } from "./proposal";
 import { enclaveSecret, keepReading } from "./enclave-secret";
-import { hashOf, readJson, SignedRuns, writeAtomic } from "./signer-state";
+import { hashOf, readJson, SignedRuns, SignedWindows, writeAtomic } from "./signer-state";
 import { INDEX_TOLERANCE_POINTS, MAX_UNVERIFIED_SHARE, Verifier, verifyProposal } from "./verify";
 
 const env = process.env;
@@ -85,6 +87,9 @@ const verifyWaitMs = Number(env.VERIFY_WAIT_MS ?? 6_000);
  */
 const verifyMode: "enforce" | "log" = env.VERIFY_MODE === "log" ? "log" : "enforce";
 const wouldRefuse = { count: 0, last: null as string | null };
+/** enforce (the default): a reading window older than one this signer signed for that trend and source refuses the item; log: it is only logged and counted. */
+const windowRule: "enforce" | "log" = env.WINDOW_RULE === "log" ? "log" : "enforce";
+const olderWindows = { count: 0, last: null as string | null };
 // The backend that serves the reviews listings recorded (anyone's copy works: each is checked against the chain's hashes). #mainnet
 const reviewsUrl = env.REVIEWS_URL || (cluster === "devnet" ? "https://api.tredio.bid" : null);
 const verifier = new Verifier({
@@ -100,8 +105,14 @@ const verifier = new Verifier({
 const stateDir = env.STATE_DIR?.trim() || null;
 const countsFile = stateDir ? `${stateDir}/counts.json` : null;
 const runsFile = stateDir ? `${stateDir}/signed-runs.json` : null;
+const windowsFile = stateDir ? `${stateDir}/signed-windows.json` : null;
 const state = { dir: stateDir, restoredCounts: 0, countsProblem: null as string | null, runsProblem: null as string | null, savedAt: null as number | null, saveError: null as string | null };
 const signedRuns = new SignedRuns(MAX_RUN_ID_LEAD, runsFile ? (json) => writeAtomic(runsFile, json) : null);
+const signedWindows = new SignedWindows(windowsFile ? (json) => writeAtomic(windowsFile, json) : null);
+if (windowsFile) {
+  const saved = readJson(windowsFile);
+  if (!saved.problem && !signedWindows.restore(saved.value)) log({ file: windowsFile }, "signed windows unreadable: starting with none");
+}
 if (countsFile) {
   const saved = readJson(countsFile);
   state.restoredCounts = saved.problem ? 0 : verifier.restore(saved.value);
@@ -185,15 +196,32 @@ export async function decideOn(p: Proposal, now = Math.floor(Date.now() / 1000))
     const run = signedRuns.problem(parseReport(bytes).runId, hashOf(bytes));
     if (run) return { reason: run, counting: [] };
   }
+  // A reading window older than one this signer already signed for that trend and source.
+  const older = p.kind === "report" ? olderWindowsIn(p) : [];
+  if (older.length > 0) {
+    olderWindows.count++;
+    olderWindows.last = older.join("; ");
+    log({ reason: olderWindows.last, mode: windowRule }, windowRule === "log" ? "older window would refuse" : "older window refused");
+  }
   // Every reading counted again at once, each source at its own polite pace, within the wait.
   const { reason: refused, counting } = await verifyProposal(p, chain, verifier, (n) => ids.listing(n), METHOD, deadline);
   if (refused && verifyMode === "log") {
     wouldRefuse.count++;
     wouldRefuse.last = refused;
     log({ kind: p.kind, reason: refused, mode: "log" }, "verification would refuse");
-    return { reason: null, counting: [] };
+    return { reason: windowRule === "enforce" && older.length > 0 ? older.join("; ") : null, counting: [] };
   }
-  return { reason: refused, counting };
+  const reasons = [...(refused ? [refused] : []), ...(windowRule === "enforce" ? older : [])];
+  return { reason: reasons.length > 0 ? reasons.join("; ") : null, counting };
+}
+
+/** Each update of a report whose readings include a window older than one this signer signed for that trend and source, named as the coordinator reads refusals. */
+export function olderWindowsIn(p: ReportProposal): string[] {
+  const r = parseReport(Buffer.from(p.bytes, "base64"));
+  return r.updates.flatMap((u, i) => {
+    const why = signedWindows.problem(u.number, (p.items[i]?.readings ?? {}) as Parameters<SignedWindows["problem"]>[1]);
+    return why ? [`update ${i}: ${why}`] : [];
+  });
 }
 
 /** What can be told before reading the body: the token, or a coordinator signature header with a fresh timestamp. */
@@ -246,6 +274,8 @@ app.get("/health", (c) =>
     verification: {
       mode: verifyMode,
       wouldRefuse,
+      windowRule,
+      olderWindows,
       lunarcrush: verifier.hasLunarcrush,
       lunarcrushKeys: secretKeys.source,
       lunarcrushKeyError: secretKeys.lastError,
@@ -262,7 +292,7 @@ app.get("/health", (c) =>
       lunarcrushKeyStats: verifier.lunarcrushKeyStats,
       cacheEntries: verifier.cacheSize,
     },
-    state: { ...state, signedRuns: signedRuns.size, refusesRunIdsUpTo: signedRuns.floor?.toString() ?? null },
+    state: { ...state, signedRuns: signedRuns.size, refusesRunIdsUpTo: signedRuns.floor?.toString() ?? null, signedWindows: signedWindows.size },
   }),
 );
 app.get("/attestation", async (c) => {
@@ -308,6 +338,10 @@ app.post("/v1/sign", async (c) => {
     return c.json({ reason, counting: decided.counting }, 422);
   }
   const signature = ed25519.sign(bytes, seed);
+  if (p.kind === "report") {
+    const r = parseReport(bytes);
+    for (const [i, u] of r.updates.entries()) signedWindows.record(u.number, (p.items[i]?.readings ?? {}) as Parameters<SignedWindows["record"]>[1]);
+  }
   stats.signed++;
   stats.lastSignedAt = Math.floor(Date.now() / 1000);
   return c.json({ address: me.address, signature: Buffer.from(signature).toString("base64") });

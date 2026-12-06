@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { KeyRing } from "../src/budget";
 import type { ChainReader, ChainTrend } from "../src/chain";
-import { SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
-import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC } from "../src/collector";
+import { BLUESKY_AUTHORS_FROM_SEC, SOURCE_MAX_AGE_SEC } from "@tredio/sdk";
+import { Collector, type CollectorConfig, GDELT_EMPTY_RETRY_SEC, WIKIPEDIA_POLL_SEC } from "../src/collector";
 import { rankQueue } from "../src/queue";
 import { applySchema, type Sql } from "../src/db";
 import { Bluesky } from "../src/sources/bluesky";
@@ -434,6 +434,58 @@ describe("Collector", () => {
     expect(f.calls.length).toBe(calls);
     expect((await c.tick(NOW + 1_801_000)).measured).toMatchObject({ bluesky: 1 });
     expect((await c.tick(NOW + 1_802_000)).measured.hn).toBeUndefined();
+  });
+
+  test("from the method's switch Bluesky counts distinct authors, and a count of posts from before it is read again at once", async () => {
+    const at = BLUESKY_AUTHORS_FROM_SEC * 1000 + 10 * 60_000;
+    await store.insertCandidate(candidate("topic:starlink", { keywords: ["Starlink"] }));
+    await store.addMeasurement("topic:starlink", "bluesky", "posts", 321, 86_400, new Date(at - 15 * 60_000), { keywords: ["Starlink"], from: at / 1000 - 900 - 86_400, to: at / 1000 - 900 });
+    // Fifty posts by twenty people, one page.
+    const f = fakeFetch([[/searchPosts/, () => json({ posts: Array.from({ length: 50 }, (_, i) => ({ author: { did: `did:plc:p${i % 20}` } })), hitsTotal: 50 })]]);
+    const s = sources();
+    const deps = { ...s.deps, lunarcrush: null, nansen: null, bluesky: new Bluesky("https://api.bsky.app", { fetchImpl: f.impl, sleep: async () => {} }) };
+    const c = new Collector(store, fakeChain([]), deps, { ...cfg, collectGdelt: false, blueskyRefreshSec: 1800 }, quietLog);
+    // The posts reading is fifteen minutes old, well inside its refresh, but the method in force no longer counts it.
+    expect((await c.tick(at)).measured).toMatchObject({ bluesky: 1 });
+    expect((await store.latest(["topic:starlink"])).get("topic:starlink")?.bluesky?.value).toBe(20);
+    const q = new URL(f.calls[0]!.url).searchParams;
+    expect([q.get("limit"), q.get("sort")]).toEqual(["100", "latest"]);
+    // Now it counts: the next refresh waits its turn.
+    expect((await c.tick(at + 60_000)).measured.bluesky).toBeUndefined();
+  });
+
+  test("Wikipedia asks for the newest day every few minutes until Wikimedia publishes it, then takes it at once", async () => {
+    const at = Date.parse("2026-10-10T01:00:00Z");
+    await store.insertCandidate(candidate("topic:starlink"));
+    await store.addMeasurement("topic:starlink", "wikipedia", "pageviews", 5_000, 86_400, new Date(Date.parse("2026-10-09T04:00:00Z")), {
+      article: "Starlink",
+      project: "en.wikipedia",
+      day: "2026-10-08",
+      from: Date.parse("2026-10-08T00:00:00Z") / 1000,
+      to: Date.parse("2026-10-09T00:00:00Z") / 1000,
+    });
+    let published = false;
+    const f = fakeFetch([[/pageviews\/per-article/, (url) => (url.includes("20261009") && published ? json({ items: [{ views: 7_000 }] }) : json({ type: "not found" }, 404))]]);
+    const s = sources();
+    const deps = { ...s.deps, lunarcrush: null, nansen: null, wikipedia: new Wikipedia("Bot/1.0 (https://example.org)", "en.wikipedia", f.impl, { sleep: async () => {} }) };
+    const c = new Collector(store, fakeChain([]), deps, { ...cfg, collectGdelt: false }, quietLog);
+    // Not published yet: asked once, nothing recorded; the day before holds.
+    expect((await c.tick(at)).measured.wikipedia).toBeUndefined();
+    expect(f.calls.filter((x) => x.url.includes("20261009"))).toHaveLength(1);
+    expect((await store.latest(["topic:starlink"])).get("topic:starlink")?.wikipedia?.value).toBe(5_000);
+    // Not asked again within the poll.
+    await c.tick(at + 60_000);
+    expect(f.calls).toHaveLength(1);
+    // Published: taken at the next poll, minutes after, not on a six-hour refresh.
+    published = true;
+    expect((await c.tick(at + WIKIPEDIA_POLL_SEC * 1000)).measured).toMatchObject({ wikipedia: 1 });
+    const latest = (await store.latest(["topic:starlink"])).get("topic:starlink")?.wikipedia;
+    expect(latest?.value).toBe(7_000);
+    expect((latest?.ref as { day?: string }).day).toBe("2026-10-09");
+    // A finished day's views do not change: not asked again until the next day can be published.
+    await c.tick(at + 2 * WIKIPEDIA_POLL_SEC * 1000);
+    await c.tick(at + 6 * 3_600_000);
+    expect(f.calls).toHaveLength(2);
   });
 
   test("marks a candidate live when the oracle lists it and carries its metadata over", async () => {

@@ -1,4 +1,4 @@
-import { BLUESKY_API, blueskyQuery, blueskySearchUrl, parseBlueskyHits } from "@tredio/sdk";
+import { BLUESKY_API, blueskyQuery, blueskySearchUrl, countBlueskyAuthors, parseBlueskyHits } from "@tredio/sdk";
 import { query } from "./http";
 import { Polite, type PoliteOptions, TtlCache } from "./polite";
 
@@ -7,8 +7,9 @@ export { BLUESKY_API, BLUESKY_HITS_CAP, blueskyQuery } from "@tredio/sdk";
 
 /**
  * Bluesky's public AppView (https://docs.bsky.app), keyless. Two reads:
- * - `app.bsky.feed.searchPosts`: posts matching a query in a window. `hitsTotal` counts every
- *   match (Bluesky caps it at 10,000), so one call with `limit=1` measures a trend's mentions.
+ * - `app.bsky.feed.searchPosts`: posts matching a query in a window. Readings count the distinct
+ *   authors of those posts (the SDK's countBlueskyAuthors, a search per slice of the window); before
+ *   the method's switch they counted `hitsTotal`, every match (capped at 10,000), in one call.
  *   Keywords are ORed with `|` in one query (the search ignores a literal "OR").
  * - `app.bsky.unspecced.getTrends`: the topics trending on Bluesky now, which the radar reads.
  * `public.api.bsky.app` refuses search (403), so both go to `api.bsky.app`. The AppView rate
@@ -52,6 +53,13 @@ export class Bluesky {
     const q = blueskyQuery(keywords);
     if (q === null) throw new Error("bluesky: no keyword to search");
     return parseBlueskyHits(await this.http.json(blueskySearchUrl(q, fromSec, toSec, this.baseUrl)));
+  }
+
+  /** Distinct authors of the posts matching any keyword in [fromSec, toSec), with the searches it took. */
+  async authors(keywords: readonly string[], fromSec: number, toSec: number): Promise<{ authors: number; searches: number; complete: boolean }> {
+    const q = blueskyQuery(keywords);
+    if (q === null) throw new Error("bluesky: no keyword to search");
+    return countBlueskyAuthors(q, fromSec, toSec, (url) => this.http.json(url), this.baseUrl);
   }
 
   /** Topics trending on Bluesky now, fetched at most once every ten minutes. */

@@ -15,6 +15,16 @@ export interface CountSource {
   clip: number;
   saturation: number;
   maxAgeSec: number;
+  /**
+   * Counts are divided by this before the log scale (1 when unset): with 10, the first ten in a window
+   * weigh about as much as the next ninety, instead of the first one as much as the next thousand,
+   * so a few posts on a trend nobody discusses move it little.
+   */
+  scale?: number;
+  /** The largest share of an index this source may carry, below the method's `maxShare` (unset: that one), even beside a single other source. */
+  maxShare?: number;
+  /** Readings whose window ended before this time (unix seconds) counted something else and never count under this method. */
+  fromSec?: number;
 }
 
 export interface Method {
@@ -106,7 +116,7 @@ export const HELD_READINGS_FROM_SEC = Date.UTC(2026, 11, 6, 10, 0, 0) / 1000;
  * on no change in attention. The weights are otherwise METHOD_LUNARCRUSH's; at the switch the index
  * steps from that method's value to this one's in one report.
  */
-export const METHOD: Method = {
+export const METHOD_HELD: Method = {
   lunarcrush: { weight: 0.6, clip: 200_000, saturation: 20_000, maxAgeSec: AGE.lunarcrush },
   bluesky: { weight: 0.2, clip: 10_000, saturation: 1_000, maxAgeSec: AGE.bluesky },
   gdelt: { weight: 0, clip: 20_000, saturation: 3_000, maxAgeSec: AGE.gdelt },
@@ -118,6 +128,23 @@ export const METHOD: Method = {
   fadeShare: 0.25,
   heldFromSec: HELD_READINGS_FROM_SEC,
   transition: { fromSec: HELD_READINGS_FROM_SEC, toSec: HELD_READINGS_FROM_SEC, previous: METHOD_LUNARCRUSH },
+};
+
+/** When Bluesky readings start to count distinct authors instead of posts (unix seconds): one report switches, with trading paused across it. */
+export const BLUESKY_AUTHORS_FROM_SEC = Date.UTC(2026, 11, 6, 14, 0, 0) / 1000;
+
+/**
+ * The method in force. Readings are held until their source sends a newer one, as in METHOD_HELD.
+ * Bluesky counts distinct authors, not posts (readings.ts `countBlueskyAuthors`): until then one
+ * account posting twice moved a trend nobody posts about by two to four points, and a hundred posts
+ * by fifteen (review of 2026-12-06). Its counts are taken in units of ten authors, so a first few
+ * authors weigh little, and it carries at most a quarter of any index, also beside a single other
+ * source. Bluesky readings from before the switch counted posts and do not count under it.
+ */
+export const METHOD: Method = {
+  ...METHOD_HELD,
+  bluesky: { weight: 0.2, clip: 1_000, saturation: 1_000, scale: 10, maxShare: 0.25, fromSec: BLUESKY_AUTHORS_FROM_SEC, maxAgeSec: AGE.bluesky },
+  transition: { fromSec: BLUESKY_AUTHORS_FROM_SEC, toSec: BLUESKY_AUTHORS_FROM_SEC, previous: METHOD_HELD },
 };
 
 /** One source's latest reading as the backend's /v1/oracle/measurements reports it. */
@@ -151,10 +178,10 @@ export const MAX_POINTS = 100;
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
-/** Normalizes a non-negative count: clip outliers at `clip`, then log-scale so `saturation` maps to 1. */
-export function normalizeCount(x: number, clip: number, saturation: number): number {
+/** Normalizes a non-negative count: clip outliers at `clip`, then log-scale (counts in units of `scale`) so `saturation` maps to 1. */
+export function normalizeCount(x: number, clip: number, saturation: number, scale = 1): number {
   if (!Number.isFinite(x) || x <= 0) return 0;
-  return clamp01(Math.log1p(Math.min(x, clip)) / Math.log1p(saturation));
+  return clamp01(Math.log1p(Math.min(x, clip) / scale) / Math.log1p(saturation / scale));
 }
 
 /** Normalizes a signed USD flow to [0, 1] around 0.5 with a tanh response of width `scaleUsd`. */
@@ -180,6 +207,8 @@ export interface Component {
   /** Normalized value in [0, 1]. */
   value: number;
   weight: number;
+  /** This component's own cap on its share, below the method's (CountSource.maxShare). */
+  maxShare?: number;
 }
 
 /**
@@ -212,11 +241,29 @@ export function cappedShares(weights: readonly number[], maxShare: number): numb
   }
 }
 
+/**
+ * Shares after each component's own cap (`caps[i]`, undefined for none): a component over its cap
+ * keeps the cap and its excess goes to the uncapped components in proportion to their shares, even
+ * past the method's cap (with two components that cap cannot hold anyway). Continuous in every share.
+ */
+export function ownCaps(shares: readonly number[], caps: ReadonlyArray<number | undefined>): number[] {
+  const out = [...shares];
+  const held = out.map((x, i) => caps[i] !== undefined && x > caps[i]!);
+  if (!held.some(Boolean)) return out;
+  const free = out.reduce((a, x, i) => (held[i] ? a : a + x), 0);
+  if (free <= 0) return out;
+  const excess = out.reduce((a, x, i) => (held[i] ? a + x - caps[i]! : a), 0);
+  return out.map((x, i) => (held[i] ? caps[i]! : x + (excess * x) / free));
+}
+
 /** The capped weighted mean in points (0 to 100), with each component's share. */
 export function cappedMean(components: readonly Component[], maxShare: number): { points: number; shares: number[] } {
-  const shares = cappedShares(
-    components.map((c) => c.weight),
-    maxShare,
+  const shares = ownCaps(
+    cappedShares(
+      components.map((c) => c.weight),
+      maxShare,
+    ),
+    components.map((c) => c.maxShare),
   );
   return { points: MAX_POINTS * components.reduce((a, c, i) => a + shares[i]! * clamp01(c.value), 0), shares };
 }
@@ -262,7 +309,8 @@ export function measure(readings: Readings, crypto: boolean, observedAt: number,
  * A reading's weight factor under method `m` at `observedAt`: with held readings, 1 for a reading that
  * was still inside its window when holding began and 0 for one that had left it; otherwise its fade.
  */
-export function readingFactor(m: Method, maxAgeSec: number, r: Pick<Reading, "observedAt">, observedAt: number): number {
+export function readingFactor(m: Method, maxAgeSec: number, r: Pick<Reading, "observedAt">, observedAt: number, fromSec?: number): number {
+  if (fromSec !== undefined && r.observedAt < fromSec) return 0;
   if (m.heldFromSec !== null) return r.observedAt + maxAgeSec >= m.heldFromSec ? 1 : 0;
   return fadeFactor(observedAt - r.observedAt, maxAgeSec, m.fadeShare);
 }
@@ -279,7 +327,7 @@ export function readingCounts(source: SourceName, r: Pick<Reading, "observedAt">
     if (observedAt <= t.fromSec || before) return before;
   }
   const s = m[source];
-  return s.weight > 0 && readingFactor(m, s.maxAgeSec, r, observedAt) > 0;
+  return s.weight > 0 && readingFactor(m, s.maxAgeSec, r, observedAt, "fromSec" in s ? s.fromSec : undefined) > 0;
 }
 
 /** The method in force at `observedAt`: an earlier one before its successor's switch (during a blend, the newer one). */
@@ -293,8 +341,8 @@ function measureWith(readings: Readings, crypto: boolean, observedAt: number, m:
   for (const name of ATTENTION_SOURCES) {
     const s = m[name];
     const r = fresh(readings[name]);
-    const f = r && s.weight > 0 ? readingFactor(m, s.maxAgeSec, r, observedAt) : 0;
-    if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, s.saturation), weight: s.weight * f });
+    const f = r && s.weight > 0 ? readingFactor(m, s.maxAgeSec, r, observedAt, s.fromSec) : 0;
+    if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, s.saturation, s.scale), weight: s.weight * f, ...(s.maxShare === undefined ? {} : { maxShare: s.maxShare }) });
   }
   const flowReading = crypto ? fresh(readings.nansen) : null;
   const flowFactor = flowReading ? readingFactor(m, m.nansen.maxAgeSec, flowReading, observedAt) : 0;
@@ -305,7 +353,7 @@ function measureWith(readings: Readings, crypto: boolean, observedAt: number, m:
   const hn = fresh(readings.hn);
   const hnFactor = hn ? readingFactor(m, m.hn.maxAgeSec, hn, observedAt) : 0;
   if (hn && hnFactor > 0) {
-    const all = [...components, { source: "hn" as const, value: normalizeCount(hn.value, m.hn.clip, m.hn.saturation), weight: m.hn.weight * hnFactor }];
+    const all = [...components, { source: "hn" as const, value: normalizeCount(hn.value, m.hn.clip, m.hn.saturation, m.hn.scale), weight: m.hn.weight * hnFactor }];
     const boosted = cappedMean(all, m.maxShare);
     if (boosted.points > best.points) best = { all, ...boosted };
   }

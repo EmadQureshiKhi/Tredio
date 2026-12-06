@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_RUN_ID_LEAD, runIdClock } from "../src/proposal";
-import { hashOf, readJson, SignedRuns, writeAtomic } from "../src/signer-state";
+import { hashOf, readJson, SignedRuns, SignedWindows, windowEnd, writeAtomic } from "../src/signer-state";
 
 const dir = mkdtempSync(join(tmpdir(), "signer-state-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -86,5 +86,55 @@ describe("a signer's record of the run ids it signed", () => {
     writeFileSync(file, '{"v":1,"cou');
     expect(readJson(file).problem).toContain("unreadable");
     expect(readJson(join(dir, "none.json")).problem).toBe("missing");
+  });
+});
+
+describe("a signer never signs a reading window older than one it signed for that trend and source", () => {
+  const DAY = 86_400;
+  const T = 1_797_000_000;
+  const lc = (to: number) => ({ value: 1_000, windowSec: DAY, observedAt: to, ref: { topic: "gta", from: to - DAY, to } });
+  const wiki = (dayEnd: number) => ({ value: 30_000, windowSec: DAY, observedAt: dayEnd, ref: { article: "GTA", project: "en.wikipedia", from: dayEnd - DAY, to: dayEnd } });
+
+  test("refuses an older window, signs the same one again and newer ones", () => {
+    const w = new SignedWindows();
+    expect(w.problem(7, { lunarcrush: lc(T), wikipedia: wiki(T - 3_600) })).toBeNull();
+    w.record(7, { lunarcrush: lc(T), wikipedia: wiki(T - 3_600) });
+    // The same windows again (a LunarCrush window read once more, the same Wikipedia day): signed.
+    expect(w.problem(7, { lunarcrush: lc(T), wikipedia: wiki(T - 3_600) })).toBeNull();
+    // A week-old window the coordinator could still carry under held readings: refused.
+    expect(w.problem(7, { lunarcrush: lc(T - 7 * DAY) })).toContain("lunarcrush");
+    expect(w.problem(7, { wikipedia: wiki(T - 3_600 - DAY) })).toContain("wikipedia");
+    // Other trends and sources have their own record; an absent reading is no problem.
+    expect(w.problem(8, { lunarcrush: lc(T - 7 * DAY) })).toBeNull();
+    expect(w.problem(7, { bluesky: lc(T - DAY), lunarcrush: null })).toBeNull();
+    w.record(7, { lunarcrush: lc(T + 6 * 3_600) });
+    expect(w.problem(7, { lunarcrush: lc(T) })).not.toBeNull();
+    // Recording an older window never lowers the record.
+    w.record(7, { lunarcrush: lc(T - DAY) });
+    expect(w.problem(7, { lunarcrush: lc(T) })).not.toBeNull();
+  });
+
+  test("the window's end is its ref's, a Wikipedia day's end, else the reading's time", () => {
+    expect(windowEnd(wiki(T))).toBe(T);
+    expect(windowEnd({ observedAt: T })).toBe(T);
+    expect(windowEnd({ observedAt: T, ref: { to: T - 60 } })).toBe(T - 60);
+  });
+
+  test("a host keeps the record across restarts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "windows-"));
+    try {
+      const file = join(dir, "signed-windows.json");
+      const w = new SignedWindows((json) => writeAtomic(file, json));
+      w.record(7, { lunarcrush: lc(T) });
+      const again = new SignedWindows();
+      const saved = readJson(file);
+      expect(saved.problem).toBeNull();
+      expect(again.restore(saved.value)).toBe(true);
+      expect(again.problem(7, { lunarcrush: lc(T - 3_600) })).not.toBeNull();
+      expect(new SignedWindows().restore({ v: 1, ends: [["7:lunarcrush", "x"]] })).toBe(false);
+      expect(new SignedWindows().restore({ v: 2, ends: [] })).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { address } from "@solana/kit";
-import { listingBytes, METHOD as METHOD_NOW, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
+import { listingBytes, METHOD_HELD as METHOD_NOW, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
 import { type CheckContext, checkListing, checkReport, MAX_RUN_ID_LEAD, parseListing, parseReport } from "../src/proposal";

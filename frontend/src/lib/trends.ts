@@ -1,6 +1,6 @@
 import type { Reading, SourceName, Trend } from "@/lib/api";
 import { compact } from "@/lib/format";
-import { methodAt, readingCounts, SOURCE_MAX_AGE_SEC as AGE } from "@tredio/sdk/browser";
+import { BLUESKY_AUTHORS_FROM_SEC, methodAt, readingCounts, SOURCE_MAX_AGE_SEC as AGE } from "@tredio/sdk/browser";
 
 /**
  * Listings: a topic that retired and came back lists again as `<base>.2` up to `<base>.9`. People
@@ -75,6 +75,14 @@ export const heldReading = (source: SourceName, reading: Pick<Reading, "observed
 /** Whether the method in force at `atSec` weighs `source` at all (GDELT left the blend when readings started to be held). */
 export const inMethod = (source: SourceName, atSec: number) => methodAt(atSec)[source].weight > 0;
 
+/**
+ * What a Bluesky reading counts: distinct people posting from the method's switch (one account
+ * counts once however often it posts), posts before it.
+ */
+export function blueskyUnit(r: Pick<Reading, "observedAt"> | null | undefined): { one: string; many: string; note: string } {
+  return r && r.observedAt >= BLUESKY_AUTHORS_FROM_SEC ? { one: "person", many: "people", note: "24h, distinct people posting" } : { one: "post", many: "posts", note: "24h public posts" };
+}
+
 /** "1 post", "1.2K posts". */
 const count = (n: number, one: string, many: string) => `${compact(n)} ${n === 1 ? one : many}`;
 
@@ -82,7 +90,7 @@ export function attentionStory(t: Trend): string[] {
   const out: string[] = [];
   const { lunarcrush, bluesky, gdelt, wikipedia, nansen, hn } = t.readings;
   if (lunarcrush) out.push(count(lunarcrush.value, "creator", "creators"));
-  else if (bluesky) out.push(count(bluesky.value, "post", "posts"));
+  else if (bluesky) out.push(count(bluesky.value, blueskyUnit(bluesky).one, blueskyUnit(bluesky).many) + (blueskyUnit(bluesky).one === "person" ? " on Bluesky" : ""));
   if (gdelt && gdelt.value > 0 && inMethod("gdelt", t.updatedAt)) out.push(count(gdelt.value, "article", "articles"));
   if (wikipedia) out.push(count(wikipedia.value, "reader", "readers"));
   if (nansen) out.push(`smart money ${nansen.value >= 0 ? "+" : "-"}$${compact(Math.abs(nansen.value))}`);

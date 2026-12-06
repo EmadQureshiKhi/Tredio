@@ -140,3 +140,77 @@ export class SignedRuns {
     this.save?.(JSON.stringify(this.toJSON()));
   }
 }
+
+/** How many (trend, source) windows a signer remembers at most; the oldest entries go first. */
+export const MAX_SIGNED_WINDOWS = 5_000;
+
+/** Where a reading's counted window ends: its ref's `to` (a Wikipedia day's end), else its time. */
+export function windowEnd(r: { observedAt: number; ref?: Record<string, unknown> | null }): number {
+  const to = r.ref?.to;
+  return typeof to === "number" && Number.isFinite(to) ? to : r.observedAt;
+}
+
+/**
+ * The newest window this signer has signed for each trend's source. A reading counts until its source
+ * sends a newer one, so a reading the coordinator carries could be any past window this signer would
+ * count the same; refusing a window that ends before one already signed for that trend and source
+ * keeps a coordinator from stepping an index back to an older reading, or choosing among them for a
+ * settlement (review of 2026-12-06). The same window again is fine: the collector reads a LunarCrush
+ * window once more when its count is in doubt, and a Wikipedia day is the same day until the next.
+ * A host keeps the record on disk (STATE_DIR); the enclave keeps it in memory since its boot.
+ */
+export class SignedWindows {
+  private readonly ends = new Map<string, number>();
+
+  constructor(private readonly save: ((json: string) => void) | null = null) {}
+
+  get size(): number {
+    return this.ends.size;
+  }
+
+  private static key(trend: number, source: string): string {
+    return `${trend}:${source}`;
+  }
+
+  /** Null when every reading's window ends no earlier than the newest this signer signed for that trend and source, else why not. */
+  problem(trend: number, readings: Record<string, { observedAt: number; ref?: Record<string, unknown> | null } | null | undefined>): string | null {
+    for (const [source, r] of Object.entries(readings)) {
+      if (!r) continue;
+      const newest = this.ends.get(SignedWindows.key(trend, source));
+      const end = windowEnd(r);
+      if (newest !== undefined && end < newest)
+        return `its ${source} reading's window ends at ${new Date(end * 1000).toISOString()}, before the one this signer already signed for the trend (${new Date(newest * 1000).toISOString()})`;
+    }
+    return null;
+  }
+
+  /** Raises each source's newest signed window for `trend` to these readings'. */
+  record(trend: number, readings: Record<string, { observedAt: number; ref?: Record<string, unknown> | null } | null | undefined>): void {
+    let changed = false;
+    for (const [source, r] of Object.entries(readings)) {
+      if (!r) continue;
+      const key = SignedWindows.key(trend, source);
+      const end = windowEnd(r);
+      const newest = this.ends.get(key);
+      if (newest !== undefined && end <= newest) continue;
+      this.ends.delete(key);
+      this.ends.set(key, end);
+      changed = true;
+    }
+    while (this.ends.size > MAX_SIGNED_WINDOWS) this.ends.delete(this.ends.keys().next().value!);
+    if (changed) this.save?.(JSON.stringify(this.toJSON()));
+  }
+
+  /** Takes back a saved record; false when it is not one (the signer then starts with none). */
+  restore(raw: unknown): boolean {
+    const r = raw as { v?: unknown; ends?: unknown } | null;
+    if (!r || typeof r !== "object" || r.v !== 1 || !Array.isArray(r.ends)) return false;
+    for (const e of r.ends) if (!Array.isArray(e) || typeof e[0] !== "string" || !/^\d{1,10}:[a-z]{2,12}$/.test(e[0]) || typeof e[1] !== "number" || !Number.isFinite(e[1])) return false;
+    for (const [key, end] of (r.ends as Array<[string, number]>).slice(-MAX_SIGNED_WINDOWS)) this.ends.set(key, end);
+    return true;
+  }
+
+  toJSON(): { v: 1; ends: Array<[string, number]> } {
+    return { v: 1, ends: [...this.ends.entries()] };
+  }
+}
