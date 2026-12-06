@@ -1,5 +1,6 @@
 // What a persona does next and how much, and when the next turn comes: pure, so it is tested
 // without a chain. Amounts are USDC (or tokens) as numbers; the trader turns them into raw units.
+import { PAUSE } from "@tredio/sdk";
 
 export type Rng = () => number;
 export type Side = "up" | "down";
@@ -83,6 +84,8 @@ export interface State {
   holdings: Holding[];
   coins: CoinHolding[];
   perps: PerpView[];
+  /** The program's paused areas (`PAUSE` bits): an action they stop is not chosen. */
+  paused: number;
 }
 
 export interface Sizing {
@@ -203,14 +206,16 @@ export function nextAction(style: Style, s: State, z: Sizing, rng: Rng): Action 
   const pending = s.perps.filter((p) => p.state !== 1).length;
   const coinsHeld = s.coins.filter((c) => c.coins > 0);
   const spend = s.capLeft >= z.minTradeUsdc && s.usdc >= z.minTradeUsdc;
+  // What a pause stops (the program answers Paused): sets and coin buys with series, orders with the book, perp opens with perps.
+  const open = (area: number) => (s.paused & area) === 0;
   const kind = weighted(
     [
-      ["mint", spend && withSeries.length ? w.mint : 0],
-      ["buy", spend && withSeries.length ? w.buy : 0],
-      ["sell", sellable.length ? w.sell : 0],
-      ["perpOpen", spend && tradable.length && s.perps.length < MAX_PERPS && pending === 0 ? w.perpOpen : 0],
+      ["mint", spend && withSeries.length && open(PAUSE.SERIES) ? w.mint : 0],
+      ["buy", spend && withSeries.length && open(PAUSE.BOOK) ? w.buy : 0],
+      ["sell", sellable.length && open(PAUSE.BOOK) ? w.sell : 0],
+      ["perpOpen", spend && tradable.length && s.perps.length < MAX_PERPS && pending === 0 && open(PAUSE.PERPS) ? w.perpOpen : 0],
       ["perpClose", closable.length ? w.perpClose : 0],
-      ["coinBuy", spend && withCoins.length ? w.coinBuy : 0],
+      ["coinBuy", spend && withCoins.length && open(PAUSE.SERIES) ? w.coinBuy : 0],
       ["coinSell", coinsHeld.length ? w.coinSell : 0],
     ] as const,
     rng,

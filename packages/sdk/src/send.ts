@@ -77,3 +77,19 @@ export async function send(rpc: Rpc<SolanaRpcApi>, feePayer: KeyPairSigner | Tra
   }
   throw last ?? new Error("send failed");
 }
+
+/**
+ * A failed send or simulation as one short line for logs and health pages: the program's error name
+ * (Anchor logs `Error Code: <Name>`), or else its failing log lines, then the message. A production
+ * build of @solana/kit puts the error's whole context, base64-encoded, in its message ("Decode this
+ * error by running ..."), which once pushed the name past a line's length; that part is dropped, since
+ * the logs it encodes are read from the error's context.
+ */
+export function failureLine(e: unknown, max = 400): string {
+  const err = e as { message?: string; logs?: readonly string[]; context?: { logs?: readonly string[] | null } } | null;
+  const logs = err?.logs ?? err?.context?.logs ?? [];
+  const named = logs.map((l) => /Error Code: (\w+)/.exec(l)?.[1]).find(Boolean);
+  const detail = named ?? logs.filter((l) => /Error|failed|insufficient/i.test(l)).slice(-2).join(" | ");
+  const message = (err?.message ?? String(e)).replace(/;?\s*Decode this error by running[\s\S]*$/, "");
+  return (detail ? `${detail}: ${message}` : message).slice(0, max);
+}

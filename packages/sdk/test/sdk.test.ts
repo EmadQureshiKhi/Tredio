@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { address } from "@solana/kit";
-import { endpoints, poolTransport, listingBytes, pdas, reportBytes, ResponseTooLarge, thresholdSignaturesInstruction, ticketMessage, TREDIO_PROGRAM_ADDRESS, UpstreamHttpError } from "../src";
+import { address, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE, SolanaError } from "@solana/kit";
+import { endpoints, failureLine, poolTransport, listingBytes, pdas, reportBytes, ResponseTooLarge, thresholdSignaturesInstruction, ticketMessage, TREDIO_PROGRAM_ADDRESS, TxError, UpstreamHttpError } from "../src";
 
 const registry = address("11111111111111111111111111111111");
 
@@ -323,5 +323,27 @@ describe("accounts of an older layout", () => {
     const rpc = { getProgramAccounts: (_: unknown, o: { filters: typeof filters }) => ({ send: async () => ((filters = o.filters), []) }) } as never;
     await programAccounts(rpc, tredio.POSITION_DISCRIMINATOR as Uint8Array, tredio.getPositionDecoder());
     expect(filters).toContainEqual({ dataSize: BigInt(size) });
+  });
+});
+
+describe("failureLine", () => {
+  const logs = ["Program ComputeBudget111111111111111111111111111111 invoke [1]", "Program log: AnchorError occurred. Error Code: Paused. Error Number: 6012. Error Message: That area is paused.", "Program HLQE failed: custom program error: 0x177c"];
+
+  test("names the program's error first, however long the message a production build of @solana/kit wrote", () => {
+    const encoded = "X19jb2RlPS0zMjAwMiZhY2NvdW50cz1udWxs".repeat(40);
+    const e = Object.assign(new Error(`Solana error #-32002; Decode this error by running \`npx @solana/errors decode -- -32002 '${encoded}'\``), { context: { logs } });
+    expect(failureLine(e)).toBe("Paused: Solana error #-32002");
+  });
+
+  test("reads a real simulation failure's context, and a landed failure's logs", () => {
+    const sim = new SolanaError(SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE, { accounts: null, logs, unitsConsumed: 1000n } as never);
+    expect(failureLine(sim).startsWith("Paused: ")).toBe(true);
+    expect(failureLine(new TxError("transaction failed", "sig", logs)).startsWith("Paused: transaction failed")).toBe(true);
+  });
+
+  test("falls back to failing log lines, then to the message alone, within the length", () => {
+    expect(failureLine({ message: "simulation failed", context: { logs: ["Program X failed: insufficient funds"] } })).toBe("Program X failed: insufficient funds: simulation failed");
+    expect(failureLine(new Error("blockhash expired"))).toBe("blockhash expired");
+    expect(failureLine("x".repeat(900)).length).toBe(400);
   });
 });

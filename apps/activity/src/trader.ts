@@ -118,6 +118,7 @@ export class Trader {
         }),
       coins: holdings.map((h) => ({ trend: h.trendNumber, coins: num(h.coins) })),
       perps: perps.map((p) => ({ seq: p.seq, trend: p.trendNumber, state: p.state, isLong: p.isLong, openedAt: Number(p.openedAt) })),
+      paused: world.paused,
     };
   }
 

@@ -4,7 +4,7 @@
 // drift from the ladder around the attention-implied value. Series it stops quoting have their
 // quotes pulled; every few cycles it redeems what it holds in ended series.
 import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
-import { fetchCurrent, pdas, programAccounts, seatTakingAccounts, send, tredio, upProbability, withRemainingAccounts } from "@tredio/sdk";
+import { fetchCurrent, PAUSE, pdas, programAccounts, seatTakingAccounts, send, tredio, upProbability, withRemainingAccounts } from "@tredio/sdk";
 import { bestOther, BUY, ladderOf, ordersOf, POST_ONLY, type RestingOrder, seatOf, SELL, SIDE_DOWN, SIDE_UP, type Side } from "./book";
 import { explain } from "./config";
 import { bidCost, type Candidate, halfSpreadAt, ladders, type Ladder, needsRequote, pickSeries, type QuoteParams, setsToMint, TOKEN, withoutCrossing } from "./quote";
@@ -110,19 +110,27 @@ export class Engine {
   }
 
   private async read() {
-    const [reg, series, acct] = await Promise.all([
+    const [reg, series, acct, config] = await Promise.all([
       tredio.fetchRegistry(this.rpc, this.registry),
       programAccounts(this.rpc, tredio.SERIES_DISCRIMINATOR, tredio.getSeriesDecoder()),
       tredio.fetchTradingAccount(this.rpc, this.account),
+      pdas.config().then((a) => tredio.fetchConfig(this.rpc, a)),
     ]);
-    return { reg: reg.data, series, acct: acct.data };
+    return { reg: reg.data, series, acct: acct.data, paused: config.data.paused };
   }
 
   /** One quoting cycle. */
   async cycle(): Promise<void> {
     const now = this.now();
-    const { reg, series, acct } = await this.read();
+    const { reg, series, acct, paused } = await this.read();
     const listed = series.filter((s) => s.data.market !== NO_MARKET && s.data.outcome === 0 && Number(s.data.expiry) > now);
+    // While the book is paused no order can be placed (the program answers Paused), so the house waits:
+    // its resting quotes stay, and nobody can take them until the book resumes.
+    if (paused & PAUSE.BOOK) {
+      this.quotes = [];
+      this.lastCycle = { at: now, listed: listed.length, quoted: 0, requotes: 0, openOrders: this.lastCycle?.openOrders ?? 0, idle: "the book is paused; quotes resume with it" };
+      return;
+    }
     const staleness = Number(reg.params.stalenessLimit);
     const candidates: Array<Candidate & { s: SeriesAccount; index: number }> = listed.map((s) => {
       const slot = reg.slots[s.data.slot];
@@ -187,7 +195,8 @@ export class Engine {
         const collect = seat !== null && (seat.usdc >= min || seat.up >= min || seat.down >= min);
         if (collect) prep.push(tredio.getCollectInstruction({ series: s.address, market: s.data.market, account: this.account, position: v.position, payer: this.wallet }));
         const spare = units(free + (collect ? seat!.usdc : 0n)) - perSeries;
-        const mint = setsToMint({ up: units(up + (collect ? seat!.up : 0n)), down: units(down + (collect ? seat!.down : 0n)) }, this.cfg.setsPerSeries, spare);
+        // Complete sets mint only while series are not paused (the program answers Paused).
+        const mint = paused & PAUSE.SERIES ? 0n : setsToMint({ up: units(up + (collect ? seat!.up : 0n)), down: units(down + (collect ? seat!.down : 0n)) }, this.cfg.setsPerSeries, spare);
         if (mint > 0n) prep.push(await tredio.getMintSetsInstructionAsync({ registry: this.registry, series: s.address, account: this.account, position: v.position, signer: this.wallet, payer: this.wallet, amount: mint }));
         if (prep.length && (await this.sendAll(mint > 0n ? "mint" : "collect", p.id, prep))) {
           if (collect) {

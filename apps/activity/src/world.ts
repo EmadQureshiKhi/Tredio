@@ -1,7 +1,7 @@
 // What every persona sees, read once for all of them and kept for a few seconds: the registry's
 // trends, each trend's newest series with a market and its best prices, and the coin curves.
 import { type Address, type Decoder, getAddressEncoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
-import { programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
+import { pdas, programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
 import type { Book, SeriesView, TrendView } from "./plan";
 
 const NO_MARKET = "11111111111111111111111111111111";
@@ -18,6 +18,8 @@ export interface World {
   /** Every series by id, for holdings outside the trends' newest ones. */
   series: Map<bigint, { address: Address; data: tredio.Series }>;
   stalenessLimit: number;
+  /** The program's paused areas (`PAUSE` bits). */
+  paused: number;
 }
 
 type MarketBooks = Pick<tredio.Market, "books" | "len">;
@@ -50,10 +52,11 @@ export class WorldReader {
 
   async read(now: number): Promise<World> {
     if (this.cached && now - this.cached.at < this.ttlSec) return this.cached;
-    const [reg, series, curves] = await Promise.all([
+    const [reg, series, curves, config] = await Promise.all([
       tredio.fetchRegistry(this.rpc, this.registry),
       programAccounts(this.rpc, tredio.SERIES_DISCRIMINATOR, tredio.getSeriesDecoder()),
       programAccounts(this.rpc, tredio.CURVE_DISCRIMINATOR, tredio.getCurveDecoder()),
+      pdas.config().then((a) => tredio.fetchConfig(this.rpc, a)),
     ]);
     const stalenessLimit = Number(reg.data.params.stalenessLimit);
     const live = reg.data.slots.map((s, slot) => ({ s, slot })).filter(({ s }) => s.number > 0 && s.status === STATUS_ACTIVE);
@@ -81,7 +84,7 @@ export class WorldReader {
       }
       return { number: s.number, slot, index: index / 1e6, tradable: now - Number(s.updatedAt) <= stalenessLimit - FRESH_MARGIN_SEC, series: view, coin: coins.has(s.number) };
     });
-    this.cached = { at: now, trends, series: new Map(series.map((x) => [x.data.id, x])), stalenessLimit };
+    this.cached = { at: now, trends, series: new Map(series.map((x) => [x.data.id, x])), stalenessLimit, paused: config.data.paused };
     return this.cached;
   }
 }

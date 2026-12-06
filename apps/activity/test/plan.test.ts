@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PAUSE } from "@tredio/sdk";
 import { anchorTick, isAwake, nextAction, nextDelaySec, type SeriesView, type State, takeable, tradeSize, type TrendView, untilSec, weighted } from "../src/plan";
 
 /** A repeatable random sequence. */
@@ -15,7 +16,7 @@ const series = (o: Partial<SeriesView> = {}): SeriesView => ({
   ...o,
 });
 const trend = (o: Partial<TrendView> = {}): TrendView => ({ number: 1, slot: 0, index: 50, tradable: true, series: series(), coin: true, ...o });
-const state = (o: Partial<State> = {}): State => ({ nowSec: 1_000_000, usdc: 100, capLeft: 100, trends: [trend()], holdings: [], coins: [], perps: [], ...o });
+const state = (o: Partial<State> = {}): State => ({ nowSec: 1_000_000, usdc: 100, capLeft: 100, trends: [trend()], holdings: [], coins: [], perps: [], paused: 0, ...o });
 const Z = { minTradeUsdc: 2, maxTradeUsdc: 20, faucetBelow: 20 };
 
 describe("schedule", () => {
@@ -93,6 +94,22 @@ describe("nextAction", () => {
       const a = nextAction("swing", state({ capLeft: 0.5, holdings: [held], coins: [{ trend: 1, coins: 50 }] }), Z, rng);
       if (a) expect(["sell", "coinSell", "perpClose"]).toContain(a.kind);
     }
+  });
+
+  test("while areas are paused, it chooses nothing they stop", () => {
+    const rng = seq(0.11, 0.53, 0.97, 0.31, 0.77, 0.02, 0.64, 0.45);
+    const held = { series: 7n, trading: true, settled: false, up: 10, down: 0 };
+    const open = { seq: 1n, trend: 1, state: 1, isLong: true, openedAt: 0 };
+    const all = PAUSE.SERIES | PAUSE.BOOK | PAUSE.PERPS;
+    for (const style of ["momentum", "contrarian", "perps", "coins", "swing"] as const) {
+      for (let i = 0; i < 200; i++) {
+        const a = nextAction(style, state({ paused: all, holdings: [held], coins: [{ trend: 1, coins: 50 }], perps: [open] }), Z, rng);
+        // A coin sale and a perp close are never paused, so something is still chosen.
+        expect(["coinSell", "perpClose"]).toContain(a?.kind ?? "none");
+      }
+    }
+    // The book alone: sets and coins still trade, orders do not.
+    for (let i = 0; i < 300; i++) expect(["buy", "sell"]).not.toContain(nextAction("swing", state({ paused: PAUSE.BOOK, holdings: [held] }), Z, rng)?.kind ?? "none");
   });
 
   test("leaves stale trends alone", () => {

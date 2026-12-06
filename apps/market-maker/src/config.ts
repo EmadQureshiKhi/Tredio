@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Address } from "@solana/kit";
-import { keysFrom } from "@tredio/sdk";
+import { failureLine, keysFrom } from "@tredio/sdk";
 import { z } from "zod";
 import type { QuoteParams } from "./quote";
 
@@ -85,14 +85,5 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 /** Removes anything that looks like an API key from text bound for logs or /health. */
 export const redact = (s: string) => s.replace(/(api-key=|apikey=|key=)[^&\s"']+/gi, "$1***");
 
-/**
- * A failure as one line: the message, plus the program's error name or failing log lines from a
- * landed transaction (`TxError`) or from a rejected simulation (the error's context).
- */
-export function explain(e: unknown): string {
-  const err = e as { message?: string; logs?: string[]; context?: { logs?: string[] } };
-  const logs = err?.logs ?? err?.context?.logs ?? [];
-  const named = logs.map((l) => /Error Code: (\w+)/.exec(l)?.[1]).find(Boolean);
-  const detail = named ?? logs.filter((l) => /Error|failed|insufficient/i.test(l)).slice(-2).join(" | ");
-  return redact(`${err?.message ?? String(e)}${detail ? ` (${detail})` : ""}`).slice(0, 400);
-}
+/** A failure as one line for logs and /health (the program's error name first: `failureLine`), keys removed. */
+export const explain = (e: unknown): string => redact(failureLine(e));
