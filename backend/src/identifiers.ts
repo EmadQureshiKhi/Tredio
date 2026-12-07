@@ -43,6 +43,23 @@ export function baseOf(identifier: string): string {
   return identifier.replace(VERSION_RE, "");
 }
 
+type Listed = { identifier: string; status: string; number: number };
+const isLive = (t: Listed) => t.status === "Active" || t.status === "Cooling";
+
+/** The live listing of an identifier's topic (`<base>` or any `<base>.<n>`), the newest if several; null when none is live. */
+export function liveListingOf<T extends Listed>(trends: readonly T[], identifier: string): T | null {
+  const base = baseOf(identifier);
+  return trends.filter((t) => baseOf(t.identifier) === base && isLive(t)).sort((a, b) => b.number - a.number)[0] ?? null;
+}
+
+/** The listing an identifier names: itself, else (a topic that listed again) its newest listing, a live one first. */
+export function listingOf<T extends Listed>(trends: readonly T[], identifier: string): T | null {
+  const exact = trends.find((t) => t.identifier === identifier);
+  if (exact) return exact;
+  const base = baseOf(identifier);
+  return trends.filter((t) => baseOf(t.identifier) === base).sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.number - a.number)[0] ?? null;
+}
+
 export function assetClassOf(identifier: string): number {
   const prefix = identifier.split(":")[0] ?? "";
   const i = (ASSET_CLASSES as readonly string[]).indexOf(prefix);

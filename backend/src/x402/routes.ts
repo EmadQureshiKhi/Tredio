@@ -12,7 +12,7 @@ import type { Config } from "../config";
 import type { Sql } from "../db";
 import { X402_NETWORK } from "../deployment";
 import type { IndexHistory } from "../history";
-import { baseOf, isNormalized } from "../identifiers";
+import { baseOf, isNormalized, listingOf } from "../identifiers";
 import type { Log } from "../log";
 
 /**
@@ -97,7 +97,7 @@ export function x402Routes(d: X402Deps): Hono {
     const q = range.safeParse({ from: c.req.query("from"), to: c.req.query("to") });
     if (!q.success) return c.json({ error: "from and to are unix seconds" }, 400);
     if ((q.data.to ?? Infinity) < (q.data.from ?? 0)) return c.json({ error: "to is before from" }, 400);
-    if (!(await d.trends()).some((t) => t.identifier === id)) return c.json({ error: "no such trend" }, 404);
+    if (!listingOf(await d.trends(), id)) return c.json({ error: "no such trend" }, 404);
     await next();
   };
   const backtestCheck: MiddlewareHandler = async (c, next) => {
@@ -148,9 +148,10 @@ export function x402Routes(d: X402Deps): Hono {
     const q = range.parse({ from: c.req.query("from"), to: c.req.query("to") });
     const from = q.from ?? 0;
     const to = q.to ?? Math.floor(now() / 1000);
-    const trend = (await d.trends()).find((t) => t.identifier === id);
+    // A topic that listed again (`<base>.2`) answers for its base name too, as the trend page does.
+    const trend = listingOf(await d.trends(), id);
     if (!trend) return c.json({ error: "no such trend" }, 404);
-    const base = baseOf(id);
+    const base = baseOf(trend.identifier);
     const [index, rows] = await Promise.all([
       d.history.points(trend.id, from, to),
       // Like the free routes (store.latestAsOf), only readings taken by the trend's last report: a later

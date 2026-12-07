@@ -27,7 +27,7 @@ import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
 import { type AccountReader, isSolanaAddress } from "./solana-auth";
 import type { Config } from "../config";
-import { ASSET_CLASSES, assetClassOf, baseOf, defaultName, isNormalized, tickerOf } from "../identifiers";
+import { ASSET_CLASSES, assetClassOf, baseOf, defaultName, isNormalized, liveListingOf, tickerOf } from "../identifiers";
 import { type BlinkChain, blinkRoutes, SolanaBlinkChain } from "./blinks";
 import { LinkError, resolveLink } from "../links";
 import type { Log } from "../log";
@@ -1011,8 +1011,9 @@ export function createApp(d: AppDeps): Hono {
   // How USDC reaches an account (the faucet's test USDC on devnet).
   app.route("/v1", depositRoutes({ deployment: d.cfg.deployment }));
   app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), used, activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, now }));
-  // A signal's price is its attention perp's mark: the live trend's index.
-  const signalMark = async (market: string) => (await d.chain.trends().catch(() => [])).find((t) => t.identifier === market && (t.status === "Active" || t.status === "Cooling"))?.index ?? null;
+  // A signal's price is its attention perp's mark: the index of its topic's live listing (signals name the
+  // topic, so a trend that listed again as `<base>.2` keeps its signals).
+  const signalMark = async (market: string) => liveListingOf(await d.chain.trends().catch(() => []), market)?.index ?? null;
   app.route(
     "/v1",
     signalsRoutes({ sql: d.store.sql, secret: signalsSecret, memo: d.memo ?? null, readTx: (sig) => readTransaction(d.chain.rpc, sig), signedIn, used, mark: signalMark, now }),
