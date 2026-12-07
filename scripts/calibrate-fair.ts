@@ -13,6 +13,8 @@
  * otherwise its log diffuses with the variance rate and drift; so the variance and drift are measured
  * over all time (moving or not) and the change rate from the points where the index changed.
  */
+export {};
+
 const API = process.env.TREDIO_API?.trim() || "https://api.tredio.bid";
 const arg = (name: string) => {
   const i = process.argv.indexOf(name);
