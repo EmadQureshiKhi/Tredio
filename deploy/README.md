@@ -91,7 +91,7 @@ bun scripts/set-signers.ts --enclave
 pnpm verify:enclave
 ```
 
-A restart gives the enclave a new key: run `bun scripts/set-signers.ts --enclave` again, which adds the new key only after its attestation verifies.
+A restart gives the enclave a new key: run `bun scripts/set-signers.ts --enclave` again, which adds the new key only after its attestation verifies and, with the enclave rule on, moves the rule to it in the same proposal (rule off, new set, rule on). Listings need the enclave, so they wait until it runs (93 s from the restart when it was run live on 2026-12-07); reports go on meanwhile. Google's host maintenance does not restart the VM (its maintenance policy keeps it running), so a restart comes from a new image or a failure.
 The enclave reads its LunarCrush keys at start and again every hour, so a key added to `tredio-lunarcrush-keys` is used without a reboot.
 
 The enclave keeps no disk, so a Caddy that asks Let's Encrypt asks again at every boot, and Let's Encrypt issues at most five certificates for one hostname in a week.
