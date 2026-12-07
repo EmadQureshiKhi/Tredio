@@ -89,7 +89,7 @@ The listing time is the listing's own observation time, which the program keeps 
 A listing is measured at its own observation time, which becomes its listing time, so a listing and every report after it share one scale.
 Going by listing time rather than by observation time means the scale never moves an open position: an existing trend, its series and its perps keep the scale they were opened on, and a trend reaches the wider scale only by listing again (a new version, `<base>.2`, whose markets start from its first value).
 So the switch needs no trading pause, but every signer and the coordinator must run the method before `WIDE_SCALE_FROM_SEC`: a signer that does not know the wider scale would refuse every listing after it (reports on earlier trends are the same either way).
-The SDK sets `WIDE_SCALE_FROM_SEC` far in the future until the rollout names the date; each signer's and the coordinator's `/health` shows it (`wideScaleFromSec`).
+`WIDE_SCALE_FROM_SEC` is 2026-12-07 12:00 UTC; each signer's and the coordinator's `/health` shows it (`wideScaleFromSec`).
 
 The points come from the live trends of 2026-12-07 (`packages/sdk/test/fixtures/live-trends-2026-12-07.json`, pinned in `packages/sdk/test/wide-scale.test.ts`).
 Of the eleven trends above 88, five read LunarCrush at or past its saturation of 20,000 creators (Fortnite 59,633, Donald Trump 45,671) and five more at 11,900 to 18,200, 0.95 to 0.99 of the way up its log scale; over the week before, LunarCrush's busiest reading was 61,168.

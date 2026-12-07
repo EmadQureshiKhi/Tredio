@@ -144,10 +144,10 @@ export const BLUESKY_AUTHORS_FROM_SEC = Date.UTC(2026, 11, 6, 14, 0, 0) / 1000;
 
 /**
  * Trends listed at or after this time (unix seconds, compared with a listing's observation time) are
- * measured on the wider scale (`WIDE_SCALE`). A placeholder far ahead until the rollout sets the date:
- * the coordinator, every signer host and the enclave must all run it before then.
+ * measured on the wider scale (`WIDE_SCALE`): 2026-12-07 12:00 UTC. The coordinator, every signer host
+ * and the enclave run it from before then.
  */
-export const WIDE_SCALE_FROM_SEC = Date.UTC(2099, 0, 1) / 1000;
+export const WIDE_SCALE_FROM_SEC = Date.UTC(2026, 11, 7, 12, 0, 0) / 1000;
 
 /**
  * The wider scale's saturation points, calibrated on the 25 live trends of 2026-12-07 (index-method.md):
