@@ -129,7 +129,8 @@ Hacker News, a boost, keeps 300: a higher point moved no trend's place.
 | `topic:jensen-huang-s-congressional-testimony.2` | 1 | - | 5 | 0 | 7.45 | 6.71 |
 
 Every signed index in the table recomputes exactly on today's scale from these readings (the test checks it), and so does any trend listed before the switch, at any later time.
-While trends on both scales are live, a trend on the wider scale reads lower than one on today's scale with the same attention (by the ratio above), so the board mixes two scales until the earlier trends retire or list again.
+While trends on both scales are live, a trend on the wider scale reads lower than one on today's scale with the same attention (by the ratio above), so the board would mix two scales until the earlier trends retired or listed again.
+So the whole board listed again at the switch: at 12:01 UTC on 2026-12-07 the admin retired all 25 live trends (`retire_trend`, Squads proposals 24 to 26; their series and perps settled at their last signed index), and the oracle listed them again as new versions (`<base>.2`), two a minute, from 12:02 UTC, every listing signed by the enclave. The top of the board went from 88 to 96 to 81 to 91 (Donald Trump 95.69 to 91.39, Jensen Huang 96.28 to 89.28), and `pnpm recompute` found every new listing equal to the method on the wider scale. Uber listed again with the keywords people use ("Uber", "$UBER" instead of "Uber Technologies", which nobody wrote on Bluesky), so its Bluesky reading counts again. The board's cap of 24 left one trend, Star Wars: Starfighter, waiting first in the queue for the next free slot.
 
 ### Why these weights
 

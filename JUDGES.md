@@ -14,7 +14,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 - Anyone counting a raw source can estimate a new reading before the index takes it: about two hours for LunarCrush (with their own key), minutes for a Wikipedia day.
 - One perps pool backs every trend. Since 2026-12-07 an insurance fund stands in front of it (5,000 test USDC and a tenth of each perp fee), and a close the pool cannot pay in full is paid pro rata, the same in any order (a Lean theorem and a fuzz property; a position under water that nobody liquidated is the exception). The open-interest caps keep a shortfall out of reach on devnet, so the haircut is tested in LiteSVM.
 - The program's fair-value model assumes an index can move every ten minutes; held readings move it less often.
-- The most-discussed trends sit near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88), where the method's sources saturate, which leaves Up series and longs on them little room; a wider scale would be a method change.
+- The most-discussed trends sat near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88). Trends listed from 2026-12-07 12:00 UTC are measured on a wider scale (LunarCrush saturates at 100,000 creators instead of 20,000, Wikipedia at 300,000 views instead of 150,000), and the whole board listed again then (its markets settled at their last index first), so the top now spreads from about 81 to 91. Bluesky's count still stops at 1,000 people, which the busiest trends reach.
 - No independent audit of the program yet; [SECURITY.md](SECURITY.md) lists every review round's findings and what was fixed.
 
 ## In five minutes
