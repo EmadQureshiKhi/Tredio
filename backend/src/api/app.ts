@@ -831,7 +831,8 @@ export function createApp(d: AppDeps): Hono {
         b.decision === "approve" ? "approved" : "rejected",
         c.get("admin"),
         { identifier: b.identifier, displayName: b.displayName, keywords: b.keywords, article: b.article, summary: b.summary },
-        terms.drop,
+        // Only a listing binds the terms, so only an approval drops the review; a rejection keeps it.
+        b.decision === "approve" && terms.drop,
       )
       .catch((e: Error) => {
         if (/unique/i.test(e.message)) return "duplicate" as const;

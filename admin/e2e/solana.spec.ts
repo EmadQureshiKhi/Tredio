@@ -75,8 +75,9 @@ test("retires a live trend from the trends page, and calling the rotation off br
   // A rotation already running is a real one (the board's weakest trend making room): calling it off would
   // keep that trend on the board, so the spec waits for another run instead of cancelling it.
   test.skip(board.active !== null, `a rotation is running (${board.active?.identifier}); calling it off would cancel it`);
-  const target = board.live.find((t) => !t.rotatingOut);
-  test.skip(!target, "no live trend to retire");
+  // Retiring a kept (pinned) trend unpins it, and calling the rotation off does not pin it again: only an unpinned one.
+  const target = board.live.find((t) => !t.rotatingOut && !t.pinned);
+  test.skip(!target, "no live trend that is not kept");
   await signInAsAdmin(page, "/trends");
   await expect(page.getByRole("heading", { name: "Trends", level: 1 })).toBeVisible();
   const row = page.locator('[data-testid="board-row"]').filter({ hasText: target!.identifier }).first();
