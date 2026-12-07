@@ -72,7 +72,9 @@ test("the fleet page lists every service key with its SOL and the sponsor's budg
 
 test("retires a live trend from the trends page, and calling the rotation off brings it back", async ({ page }) => {
   const board = await api.board();
-  if (board.active) await api.cancelRotation();
+  // A rotation already running is a real one (the board's weakest trend making room): calling it off would
+  // keep that trend on the board, so the spec waits for another run instead of cancelling it.
+  test.skip(board.active !== null, `a rotation is running (${board.active?.identifier}); calling it off would cancel it`);
   const target = board.live.find((t) => !t.rotatingOut);
   test.skip(!target, "no live trend to retire");
   await signInAsAdmin(page, "/trends");
