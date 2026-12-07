@@ -18,7 +18,7 @@ use anchor_lang::prelude::*;
 
 use crate::error::TredioError;
 use crate::instructions::series::{init_position, Position, Series, OPEN};
-use crate::math::{fair_up_usdc, mul_div_ceil};
+use crate::math::{fair_up_usdc_with, mul_div_ceil, FairParams};
 use crate::registry::{Registry, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
 
@@ -582,12 +582,15 @@ pub fn place(ctx: Context<Place>, o: OrderArgs) -> Result<()> {
     a.authorize(&signer, action::PLACE_ORDER, outflow, now)
 }
 
-/// The attention-implied value of `side` (USDC per token) from a fresh index of a live trend.
+/// The attention-implied value of `side` (USDC per token) from a fresh index of a live trend, under the
+/// registry's fair-value parameters (today's constants until the admin sets them).
 fn fair_value(registry: &AccountLoader<Registry>, series: &Series, side: u8, now: i64) -> Result<u64> {
-    let r = registry.load()?;
+    let info = registry.to_account_info();
+    let (r, ext) = crate::ext::registry_parts(&info)?;
+    let f = ext.map_or(FairParams::DEFAULT, |e| e.fair());
     let t = r.slot_of(series.slot, series.trend_number)?;
     require!(t.status != STATUS_RETIRED && t.is_fresh(r.params.staleness_limit, now), TredioError::IndexStale);
-    let up = u64::try_from(fair_up_usdc(t.index, series.opening_index, (series.expiry - now) as u64)?).map_err(|_| TredioError::Overflow)?;
+    let up = u64::try_from(fair_up_usdc_with(t.index, series.opening_index, (series.expiry - now) as u64, &f)?).map_err(|_| TredioError::Overflow)?;
     Ok(if side == SIDE_UP { up } else { ONE_USDC - up })
 }
 

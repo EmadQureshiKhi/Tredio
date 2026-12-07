@@ -1,6 +1,9 @@
 //! The attention index: trend listings and index reports, accepted only with signatures from at
 //! least `threshold` of the registry's signer set; per-trend clamps, staleness, lifecycle
 //! (Active, Cooling, Retired) and settlement capture at the first observation after an expiry.
+//! A report's run id may not run more than `RUN_ID_LEAD_MS` ahead of the chain's clock. With the
+//! enclave rule on (the registry's extension, `ext.rs`), a report without the attested signer is a
+//! fallback report: accepted only after its silence, each update held near the trend's anchor.
 //!
 //! Live values sit in one zero-copy account with a fixed number of trend slots, so a report
 //! updating every live trend names one account and fits one transaction. That account is too large
@@ -42,6 +45,11 @@ pub const ASSET_CLASSES: u8 = 7;
 /// series it opened (at most 7 days after retirement) and that series' 2-day void grace, so every
 /// series and perp position of the trend can still settle from the slot.
 pub const SLOT_REUSE_AFTER: i64 = 10 * 86_400;
+
+/// How far a report's run id may run ahead of the chain's clock in milliseconds: the coordinator's
+/// run ids follow its clock in milliseconds, so an id beyond this was not made by its clock, and an id
+/// near the largest number (which would stop every later report) is refused.
+pub const RUN_ID_LEAD_MS: u64 = 600_000;
 
 #[zero_copy]
 #[repr(C)]
@@ -307,6 +315,18 @@ pub struct ReportProcessed {
     pub signers: u8,
 }
 
+/// A report accepted without the attested signer, after it had signed nothing for the fallback window;
+/// each of its updates stayed within the fallback bound of the trend's anchor.
+#[event]
+pub struct FallbackReport {
+    pub run_id: u64,
+    pub observed_at: i64,
+    pub signers: u8,
+    /// When the attested signer last signed an accepted report or listing.
+    pub attested_signed_at: i64,
+    pub updated: u8,
+}
+
 pub const REJECT_UNKNOWN: u8 = 1;
 pub const REJECT_RETIRED: u8 = 2;
 pub const REJECT_NOT_NEWER: u8 = 3;
@@ -522,31 +542,82 @@ impl Registry {
         Ok(s)
     }
 
-    /// Applies a report's updates. Whole-report refusals: an old run id, or an observation time
-    /// outside `[now - max_report_age, now + max_future_skew]`; a failing item is skipped and logged.
-    pub fn apply_report(&mut self, r: &Report, now: i64, signers: u8) -> Result<()> {
+    /// Applies a report's updates. Whole-report refusals: an old run id, a run id further ahead of the
+    /// chain's clock than `RUN_ID_LEAD_MS`, or an observation time outside
+    /// `[now - max_report_age, now + max_future_skew]`; a failing item is skipped and logged.
+    ///
+    /// With the enclave rule on (`ext.attested` set), a report the attested signer signed is normal
+    /// and records, per trend it updates, the index it signed (the trend's anchor). A report without
+    /// it is accepted only once the attested signer has signed nothing for the fallback window, and
+    /// each of its updates is also held within the fallback bound of the trend's anchor.
+    pub fn apply_report(&mut self, r: &Report, now: i64, signers: u8, ext: Option<&mut crate::ext::RegistryExt>, attested_signed: bool) -> Result<()> {
         require!(r.run_id > self.last_run_id, TredioError::StaleRun);
+        let clock_ms = u64::try_from(now).unwrap_or(0).saturating_mul(1_000);
+        require!(r.run_id <= clock_ms.saturating_add(RUN_ID_LEAD_MS), TredioError::RunIdAhead);
         let p = self.params;
         require!(
             r.observed_at.saturating_add(p.max_report_age) >= now && r.observed_at <= now.saturating_add(p.max_future_skew),
             TredioError::BadObservationTime
         );
+        let mut ext = ext.filter(|e| e.rule_on());
+        let fallback = match ext.as_deref() {
+            Some(e) if !attested_signed => {
+                require!(now.saturating_sub(e.attested_signed_at) >= e.fallback_after(), TredioError::EnclaveRequired);
+                true
+            }
+            _ => false,
+        };
         self.last_run_id = r.run_id;
         let (mut updated, mut rejected) = (0u8, 0u8);
         for u in &r.updates {
-            let reason = self.update(u, r.observed_at, now, r.run_id, &p)?;
+            let bound = match ext.as_deref_mut() {
+                Some(e) if fallback => self.fallback_bound(e, u.slot, u.number)?,
+                _ => None,
+            };
+            let reason = self.update(u, r.observed_at, now, r.run_id, &p, bound)?;
             if reason == 0 {
                 updated += 1;
+                if let Some(e) = ext.as_deref_mut().filter(|_| !fallback) {
+                    e.anchor_index[u.slot as usize] = self.slots[u.slot as usize].index;
+                    e.anchor_number[u.slot as usize] = u.number;
+                }
             } else {
                 rejected += 1;
                 emit!(ItemRejected { slot: u.slot, number: u.number, reason });
+            }
+        }
+        if let Some(e) = ext {
+            if fallback {
+                e.fallback_reports = e.fallback_reports.saturating_add(1);
+                emit!(FallbackReport { run_id: r.run_id, observed_at: r.observed_at, signers, attested_signed_at: e.attested_signed_at, updated });
+            } else {
+                e.attested_signed_at = now;
             }
         }
         emit!(ReportProcessed { run_id: r.run_id, observed_at: r.observed_at, updated, rejected, signers });
         Ok(())
     }
 
-    fn update(&mut self, u: &Update, observed_at: i64, now: i64, run: u64, p: &Params) -> Result<u8> {
+    /// The range a fallback report may move trend `number` in `slot` to: within the fallback bound of
+    /// the trend's anchor, the last index the attested signer signed for it. With none recorded, the
+    /// first fallback report records the current index as the anchor, so later ones cannot walk away
+    /// from it step by step. None for an update the report will refuse anyway.
+    fn fallback_bound(&self, e: &mut crate::ext::RegistryExt, slot: u8, number: u32) -> Result<Option<(u64, u64)>> {
+        let Some(t) = self.slots.get(slot as usize) else { return Ok(None) };
+        if t.number != number || t.status == STATUS_EMPTY || t.status == STATUS_RETIRED {
+            return Ok(None);
+        }
+        let i = slot as usize;
+        if e.anchor_number[i] != number || e.anchor_index[i] == 0 {
+            e.anchor_index[i] = t.index;
+            e.anchor_number[i] = number;
+        }
+        let anchor = e.anchor_index[i];
+        let room = u64::try_from((anchor as u128).checked_mul(e.fallback_max_move_bps() as u128).ok_or(TredioError::Overflow)? / BPS).map_err(|_| TredioError::Overflow)?;
+        Ok(Some((anchor.saturating_sub(room).max(MIN_INDEX), anchor.saturating_add(room).min(MAX_INDEX))))
+    }
+
+    fn update(&mut self, u: &Update, observed_at: i64, now: i64, run: u64, p: &Params, bound: Option<(u64, u64)>) -> Result<u8> {
         let Some(t) = self.slots.get_mut(u.slot as usize) else { return Ok(REJECT_UNKNOWN) };
         if t.number != u.number || t.status == STATUS_EMPTY {
             return Ok(REJECT_UNKNOWN);
@@ -560,7 +631,10 @@ impl Registry {
         if u.index < MIN_INDEX || u.index > MAX_INDEX {
             return Ok(REJECT_OUT_OF_BOUNDS);
         }
-        let applied = clamp_move(t.index, u.index, p.max_move_bps as u64)?;
+        let mut applied = clamp_move(t.index, u.index, p.max_move_bps as u64)?;
+        if let Some((lo, hi)) = bound {
+            applied = applied.clamp(lo, hi);
+        }
         t.index = applied;
         t.raw = u.index;
         t.updated_at = observed_at;
@@ -611,6 +685,17 @@ impl Registry {
         s.push_history(l.observed_at, l.index, 0);
         emit!(StatusChanged { number: l.number, from: STATUS_EMPTY, to: STATUS_ACTIVE, at: l.observed_at });
         self.next_number = self.next_number.checked_add(1).ok_or(TredioError::Overflow)?;
+        Ok(())
+    }
+
+    /// The admin retires a live (Active or Cooling) trend now, as a stale retirement does: at its last
+    /// signed index, from now, every expiry still waiting settled at that index from now on (missed
+    /// before it); its perp positions settle at that index with funding up to now, and the slot waits
+    /// `SLOT_REUSE_AFTER` before a listing may take it.
+    pub fn retire_now(&mut self, slot: u8, number: u32, now: i64) -> Result<()> {
+        let t = self.slot_of_mut(slot, number)?;
+        require!(t.status == STATUS_ACTIVE || t.status == STATUS_COOLING, TredioError::RetiredTrend);
+        t.retire(now, now);
         Ok(())
     }
 

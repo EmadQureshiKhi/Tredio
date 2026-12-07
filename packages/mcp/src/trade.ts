@@ -225,7 +225,7 @@ export function registerTradeTools(server: McpServer, chain: Chain, t: TradingDe
     if (s.market === NO_ADDRESS) throw new Error(`series ${s.id} has no order book yet`);
     const [reg, m, cfg] = await Promise.all([chain.registry(), chain.market(s.market), chain.config()]);
     if (!m) throw new Error(`the order book ${s.market} of series ${s.id} is gone`);
-    const band = sessionBand(reg, s, now());
+    const band = sessionBand(reg, s, now(), chain.fair);
     if (!band.tradable) throw new Error(`a session key cannot trade series ${s.id} now: ${band.reason}`);
     const size = toUnits(a.amount);
     if (size === 0n || size % LOT !== 0n) throw new Error("amount is in tokens, above 0, in steps of 0.001");

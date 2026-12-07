@@ -19,6 +19,7 @@ export * from "./pause";
 export * from "./fair";
 export * from "./audit";
 export * from "./fair-exact";
+export * from "./extension";
 export * from "./owner";
 export * from "./coordinator";
 export * from "./enclave";

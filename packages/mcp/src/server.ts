@@ -215,7 +215,7 @@ export function createServer(d: ServerDeps): McpServer {
         markets: {
           series: series.flatMap((s) => {
             if (!s) return [];
-            const band = sessionBand(r, s, ts);
+            const band = sessionBand(r, s, ts, chain.fair);
             return [{ ...seriesJson(s, ts), sessionBand: band.tradable ? { up: band.up, down: band.down } : { closed: band.reason } }];
           }),
           perp: await perpMarketJson(t.number, t.slotData.index),
@@ -279,7 +279,7 @@ export function createServer(d: ServerDeps): McpServer {
       if (!s) throw new Error("no such series");
       const ts = now();
       const [r, cfg, m] = await Promise.all([chain.registry(), chain.config(), chain.market(s.market)]);
-      const band = sessionBand(r, s, ts);
+      const band = sessionBand(r, s, ts, chain.fair);
       const side = (x: "up" | "down") => {
         if (!m) return null;
         const bid = bestTick(m, x, "bids");

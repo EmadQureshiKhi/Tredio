@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AnimatePresence, m } from "framer-motion";
 import { useState } from "react";
 import { Badge, Button, Delta, Field, listItem, Row, Sheet, TxStatus } from "@/components/ui";
-import { indexState, useBook } from "@/features/trend/data";
+import { indexState, useBook, useFairParams } from "@/features/trend/data";
 import { confirmNote } from "@/features/trend/ticket";
 import { useAccount } from "@/lib/account/AccountProvider";
 import { DEPLOYMENT } from "@/lib/config";
@@ -212,7 +212,8 @@ function SellOutcomeBody({ h, side, onDone }: { h: OutcomeHolding; side: "up" | 
   const now = useNow();
   const idx = h.trendInfo ? indexState(h.trendInfo, Math.floor(now / 1000)) : null;
   // Session sales fill only within 0.10 USDC of the attention-implied price.
-  const b = idx ? band(side, idx.raw, h.openingIndex, h.expiry - Math.floor(now / 1000)) : null;
+  const fairParams = useFairParams();
+  const b = idx ? band(side, idx.raw, h.openingIndex, h.expiry - Math.floor(now / 1000), fairParams) : null;
   const fair = b ? Number(b.fair) / 1e6 : null;
   const quote = book.data && amount && b ? sweep(book.data.orders[side].bids, "sell", amount, b.sellMin, FEE_BPS) : null;
   const tooMuch = amount !== null && amount > balance;

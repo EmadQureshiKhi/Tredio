@@ -1,6 +1,8 @@
 // The registry as the oracle reads it: live trends with their identifiers, the last run id, the
 // next trend number and the free slots.
-import type { Address, ReadonlyUint8Array, Rpc, SolanaRpcApi } from "@solana/kit";
+import { type Address, assertAccountExists, fetchEncodedAccount, type GetAccountInfoApi, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { type RegistryExtension, registryExtensionOf } from "./extension";
+import { DEFAULT_FAIR_PARAMS_WAD, fairParamsFloat } from "./fair-exact";
 import { pdas } from "./pdas";
 import * as tredio from "./generated/tredio";
 
@@ -76,6 +78,11 @@ export interface RegistryView {
   freeSlots: number[];
   /** The decoded account, for anything else (history, settlements). */
   raw: tredio.Registry;
+  /**
+   * The registry's extension (the enclave rule, the fair-value parameters, each trend's anchor), or null
+   * before `resize_registry`: then the rule is off and the model runs on today's constants.
+   */
+  ext?: RegistryExtension | null;
 }
 
 /** What a trend's listing recorded and never changes: its identifier, the asset's ticker and the AI review's hashes. */
@@ -124,11 +131,24 @@ export class Identifiers {
 }
 
 /**
+ * The registry account and its extension (null before `resize_registry`), from one read; `fair` is the
+ * fair-value model's parameters in force, for the floating-point model (`upProbability`), and
+ * `fairWad` for the exact one (`fairUpUsdc`).
+ */
+export async function fetchRegistryWithExtension(rpc: Rpc<GetAccountInfoApi>, registry: Address, commitment: "processed" | "confirmed" | "finalized" = "confirmed") {
+  const encoded = await fetchEncodedAccount(rpc, registry, { commitment });
+  assertAccountExists(encoded);
+  const ext = registryExtensionOf(encoded.data as Uint8Array);
+  const fairWad = ext?.fair ?? DEFAULT_FAIR_PARAMS_WAD;
+  return { data: tredio.decodeRegistry(encoded).data, ext, fairWad, fair: fairParamsFloat(fairWad) };
+}
+
+/**
  * Reads the registry at `confirmed`, so a listing or report that just landed counts at once (a
  * second listing in the same run needs the next number the first one took).
  */
 export async function readRegistry(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: Identifiers, now: number): Promise<RegistryView> {
-  const r = (await tredio.fetchRegistry(rpc, registry, { commitment: "confirmed" })).data;
+  const { data: r, ext } = await fetchRegistryWithExtension(rpc, registry);
   await ids.prefetch(r.slots.filter((s) => STATUS[s.status]).map((s) => s.number));
   const trends: LiveTrend[] = [];
   const freeSlots: number[] = [];
@@ -159,5 +179,5 @@ export async function readRegistry(rpc: Rpc<SolanaRpcApi>, registry: Address, id
       maxFutureSkew: Number(p.maxFutureSkew),
       maxReportAge: Number(p.maxReportAge),
     },
-    raw: r, lastRunId: r.lastRunId, nextNumber: r.nextNumber, signers: r.signers.slice(0, r.signerCount), threshold: r.threshold, trends, freeSlots };
+    raw: r, ext, lastRunId: r.lastRunId, nextNumber: r.nextNumber, signers: r.signers.slice(0, r.signerCount), threshold: r.threshold, trends, freeSlots };
 }

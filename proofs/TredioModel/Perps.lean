@@ -75,4 +75,82 @@ theorem late_close_no_better (isLong : Bool) (oldest latest : Nat) :
   unfold lateCloseIndex
   cases isLong <;> simp only [Nat.min_def, Nat.max_def] <;> (repeat' split) <;> simp_all <;> omega
 
+/-!
+The pro-rata haircut (`instructions/pool.rs`): a close with claim `c`, when the pool's assets are `A`
+and every counted claim, this one included, sums to `C`, is paid the whole claim while the assets
+cover the claims, else `c * A / C`, rounded down (`haircut_payout`).
+-/
+
+/-- What a close is paid on claim `c` against assets `A` and claims `C`. -/
+def haircutPay (A C c : Nat) : Nat := if C ≤ A then c else c * A / C
+
+/-- A close is never paid more than its claim, nor more than the assets when they fall short. -/
+theorem haircut_pay_bounded (A C c : Nat) (hc : c ≤ C) :
+    haircutPay A C c ≤ c ∧ (A < C → haircutPay A C c ≤ A) := by
+  unfold haircutPay
+  constructor
+  · split
+    · exact Nat.le_refl c
+    · rename_i h
+      exact Nat.div_le_of_le_mul (by rw [Nat.mul_comm C c]; exact Nat.mul_le_mul_left c (Nat.le_of_lt (Nat.lt_of_not_le h)))
+  · intro hlt
+    split
+    · rename_i h
+      exact absurd h (Nat.not_le_of_lt hlt)
+    · exact Nat.div_le_of_le_mul (Nat.mul_le_mul_right A hc)
+
+/-- Paying a claim exactly at the ratio (`p * C = c * A`) leaves the same ratio for the claims still
+open: `(A - p) / (C - c) = A / C`, as a product. -/
+theorem haircut_keeps_ratio (A C c p : Nat) (h : p * C = c * A) :
+    (A - p) * C = A * (C - c) := by
+  rw [Nat.sub_mul, Nat.mul_sub, h, Nat.mul_comm c A]
+
+/-- Closes paid one after another at the exact ratio of what is left: from assets `A` and claims `C`,
+the claims `cs` in this order were paid `ps`. -/
+inductive Paid : Nat → Nat → List Nat → List Nat → Prop
+  | nil (A C : Nat) : Paid A C [] []
+  | cons (A C c p : Nat) (cs ps : List Nat) :
+      p * C = c * A → p ≤ c → c ≤ C → Paid (A - p) (C - c) cs ps → Paid A C (c :: cs) (p :: ps)
+
+/-- Each claim in `cs` was paid the matching amount in `ps` at the ratio `A0 / C0`. -/
+inductive AtRatio (A0 C0 : Nat) : List Nat → List Nat → Prop
+  | nil : AtRatio A0 C0 [] []
+  | cons {c p : Nat} {cs ps : List Nat} : p * C0 = c * A0 → AtRatio A0 C0 cs ps → AtRatio A0 C0 (c :: cs) (p :: ps)
+
+/-- Whatever the order, every close is paid at the first close's ratio: each payment `p` on a claim
+`c` satisfies `p * C0 = c * A0`, so what a claim is paid depends on the claim alone, not on the
+order of the closes. -/
+theorem haircut_order_independent {A C : Nat} {cs ps : List Nat} (h : Paid A C cs ps) :
+    ∀ A0 C0 : Nat, A * C0 = A0 * C → AtRatio A0 C0 cs ps := by
+  induction h with
+  | nil => intro _ _ _; exact AtRatio.nil
+  | cons A C c p cs ps hpay hpc hcC _ ih =>
+    intro A0 C0 hinv
+    have hp : p * C0 = c * A0 := by
+      cases Nat.eq_zero_or_pos C with
+      | inl hz =>
+        have hc0 : c = 0 := by omega
+        have hp0 : p = 0 := by omega
+        rw [hc0, hp0, Nat.zero_mul, Nat.zero_mul]
+      | inr hpos =>
+        apply Nat.eq_of_mul_eq_mul_right hpos
+        calc p * C0 * C = p * C * C0 := by rw [Nat.mul_right_comm]
+          _ = c * A * C0 := by rw [hpay]
+          _ = c * (A * C0) := by rw [Nat.mul_assoc]
+          _ = c * (A0 * C) := by rw [hinv]
+          _ = c * A0 * C := by rw [Nat.mul_assoc]
+    refine AtRatio.cons hp (ih A0 C0 ?_)
+    rw [Nat.sub_mul, Nat.mul_sub, hinv, hp, Nat.mul_comm c A0]
+
+/-- The payment a claim gets at the first ratio is determined by the claim: `c * A0 / C0`. -/
+theorem haircut_pay_determined (A0 C0 c p : Nat) (hC : 0 < C0) (h : p * C0 = c * A0) : p = c * A0 / C0 := by
+  rw [← h, Nat.mul_div_cancel _ hC]
+
+/-- With the program's rounding down, a close never lowers the ratio for the claims still open: what it
+leaves over what is still claimed is at least what was there before. -/
+theorem haircut_floor_never_lowers_ratio (A C c : Nat) :
+    A * (C - c) ≤ (A - c * A / C) * C := by
+  rw [Nat.sub_mul, Nat.mul_sub, Nat.mul_comm A c]
+  exact Nat.sub_le_sub_left (Nat.div_mul_le_self (c * A) C) (A * C)
+
 end TredioModel.Perps

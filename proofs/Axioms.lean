@@ -14,3 +14,8 @@ import TredioModel
 #print axioms TredioModel.Book.fee_le_usdc
 #print axioms TredioModel.Book.fee_rounds_up
 #print axioms TredioModel.Book.take_seat_conserves
+#print axioms TredioModel.Perps.haircut_pay_bounded
+#print axioms TredioModel.Perps.haircut_keeps_ratio
+#print axioms TredioModel.Perps.haircut_order_independent
+#print axioms TredioModel.Perps.haircut_pay_determined
+#print axioms TredioModel.Perps.haircut_floor_never_lowers_ratio

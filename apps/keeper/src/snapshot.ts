@@ -1,7 +1,7 @@
 // One read of everything the keeper acts on: the registry, series and their heads, perp markets
 // and positions, curves, the markets of expired series, and empty outcome positions.
-import type { Address, Decoder, Rpc, SolanaRpcApi } from "@solana/kit";
-import { fetchCurrent, type Identifiers, programAccounts, readRegistry, type RegistryView, tredio } from "@tredio/sdk";
+import { type Address, type Decoder, fetchEncodedAccount, type Rpc, type SolanaRpcApi } from "@solana/kit";
+import { countMarker, fetchCurrent, type Identifiers, pdas, type PoolExtension, poolExtensionOf, programAccounts, readRegistry, type RegistryView, tredio } from "@tredio/sdk";
 
 export interface Snapshot {
   now: number;
@@ -17,6 +17,13 @@ export interface Snapshot {
   liveMarkets: Map<bigint, tredio.Market>;
   /** Outcome positions holding no tokens (they close once their series is settled or void). */
   emptyPositions: Array<{ address: Address; data: tredio.Position }>;
+  /** The pool's extension (its aggregates, rules and insurance), or null before `resize_pool`. */
+  poolExt: PoolExtension | null;
+  /**
+   * For open positions filled before the aggregates began (`poolExt.since`): the epoch their count
+   * marker records, or null without one. The keeper registers those not counted in the current epoch.
+   */
+  legacy: Map<Address, bigint | null>;
 }
 
 /** Position layout: discriminator, account, series, then the Up and Down balances. */
@@ -91,5 +98,21 @@ export async function snapshot(rpc: Rpc<SolanaRpcApi>, registry: Address, ids: I
     const m = await tredio.fetchMaybeMarket(rpc, s.data.market);
     if (m.exists) expiredMarkets.set(s.data.id, m.data);
   }
-  return { now, registry: reg, series, heads, perpMarkets, positions, curves, expiredMarkets, liveMarkets, emptyPositions };
+  const pool = await fetchEncodedAccount(rpc, await pdas.pool(), { commitment: "confirmed" });
+  const poolExt = pool.exists ? poolExtensionOf(pool.data as Uint8Array) : null;
+  const legacy = await legacyMarkers(rpc, poolExt, positions);
+  return { now, registry: reg, series, heads, perpMarkets, positions, curves, expiredMarkets, liveMarkets, emptyPositions, poolExt, legacy };
+}
+
+/** The count markers of open positions filled before the pool's aggregates began. */
+async function legacyMarkers(rpc: Rpc<SolanaRpcApi>, ext: PoolExtension | null, positions: Array<{ address: Address; data: tredio.PerpPosition }>): Promise<Map<Address, bigint | null>> {
+  const out = new Map<Address, bigint | null>();
+  if (!ext) return out;
+  const legacy = positions.filter((p) => (p.data.state === 1 || p.data.state === 2) && p.data.openedAt <= ext.since);
+  const markers = await Promise.all(legacy.map((p) => countMarker(p.address)));
+  for (let i = 0; i < legacy.length; i += 100) {
+    const read = await tredio.fetchAllMaybePerpCounted(rpc, markers.slice(i, i + 100), { commitment: "confirmed" });
+    read.forEach((m, k) => out.set(legacy[i + k]!.address, m.exists ? m.data.epoch : null));
+  }
+  return out;
 }

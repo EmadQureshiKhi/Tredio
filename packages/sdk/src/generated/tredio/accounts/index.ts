@@ -12,6 +12,7 @@ export * from './earner';
 export * from './holding';
 export * from './market';
 export * from './operator';
+export * from './perpCounted';
 export * from './perpMarket';
 export * from './perpPosition';
 export * from './pool';

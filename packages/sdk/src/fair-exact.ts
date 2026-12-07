@@ -1,14 +1,39 @@
 /**
  * The attention-implied value of an Up token and the anchored band a session key's orders must stay
  * inside, computed exactly as the program does (programs/tredio/src/math.rs and book.rs): the same
- * 18-decimal integer arithmetic, truncating where Rust truncates.
+ * 18-decimal integer arithmetic, truncating where Rust truncates, under the registry's fair-value
+ * parameters (`FairParamsWad`; today's constants until the admin sets them).
  */
 
 const WAD = 10n ** 18n;
 const LN2 = 693_147_180_559_945_309n;
-const VARIANCE_PER_SEC_WAD = 360_000_000_000_000_000n / 86_400n;
-const CHANGES_PER_SEC_WAD = WAD / 600n;
+export const VARIANCE_PER_SEC_WAD = 360_000_000_000_000_000n / 86_400n;
+export const CHANGES_PER_SEC_WAD = WAD / 600n;
 const MIN_PROBABILITY_WAD = 20_000_000_000_000_000n;
+
+/** The fair-value model's parameters in WAD per second (math.rs `FairParams`). */
+export interface FairParamsWad {
+  variancePerSecWad: bigint;
+  changesPerSecWad: bigint;
+  driftPerSecWad: bigint;
+}
+
+/** Today's constants (no drift): what the registry's zero parameters mean. */
+export const DEFAULT_FAIR_PARAMS_WAD: FairParamsWad = { variancePerSecWad: VARIANCE_PER_SEC_WAD, changesPerSecWad: CHANGES_PER_SEC_WAD, driftPerSecWad: 0n };
+
+/** The parameters as the registry's extension stores them, 0 standing for today's constant (`FairParams::from_ext`). */
+export function fairParamsFromExt(variancePerSecWad: bigint, changesPerSecWad: bigint, driftPerSecWad: bigint): FairParamsWad {
+  return {
+    variancePerSecWad: variancePerSecWad === 0n ? VARIANCE_PER_SEC_WAD : variancePerSecWad,
+    changesPerSecWad: changesPerSecWad === 0n ? CHANGES_PER_SEC_WAD : changesPerSecWad,
+    driftPerSecWad,
+  };
+}
+
+/** The same parameters for the floating-point model (`fair.ts`). */
+export function fairParamsFloat(p: FairParamsWad): { variancePerSec: number; changesPerSec: number; driftPerSec: number } {
+  return { variancePerSec: Number(p.variancePerSecWad) / 1e18, changesPerSec: Number(p.changesPerSecWad) / 1e18, driftPerSec: Number(p.driftPerSecWad) / 1e18 };
+}
 const MAX_PROBABILITY_WAD = 980_000_000_000_000_000n;
 /** A session's order may fill at most 0.10 USDC away from the fair value. */
 export const MAX_DEVIATION = 100_000n;
@@ -92,32 +117,32 @@ export function isqrt(x: bigint): bigint {
   }
 }
 
-function diffuse(index: bigint, opening: bigint, tau: bigint): bigint {
+function diffuse(index: bigint, opening: bigint, tau: bigint, f: FairParamsWad): bigint {
   if (opening === 0n) return index === 0n ? 0n : WAD;
   if (index === 0n) return 0n;
-  const x = lnWad((index * WAD) / opening);
-  const sd = isqrt(VARIANCE_PER_SEC_WAD * tau * WAD);
+  const x = lnWad((index * WAD) / opening) + f.driftPerSecWad * tau;
+  const sd = isqrt(f.variancePerSecWad * tau * WAD);
   if (sd === 0n) return x > 0n ? WAD : 0n;
   return normCdfWad((x * WAD) / sd);
 }
 
 /** The probability (18 decimals) that Up wins: the index ends strictly above the opening index. */
-export function upProbabilityWad(index: bigint, opening: bigint, tauSecs: bigint): bigint {
+export function upProbabilityWad(index: bigint, opening: bigint, tauSecs: bigint, params: FairParamsWad = DEFAULT_FAIR_PARAMS_WAD): bigint {
   const above = index > opening ? WAD : 0n;
   let p: bigint;
   if (tauSecs <= 0n) p = above;
   else {
-    let decay = CHANGES_PER_SEC_WAD * tauSecs;
+    let decay = params.changesPerSecWad * tauSecs;
     if (decay > 46n * WAD) decay = 46n * WAD;
     const stay = expWad(-decay);
-    p = (stay * above + (WAD - stay) * diffuse(index, opening, tauSecs)) / WAD;
+    p = (stay * above + (WAD - stay) * diffuse(index, opening, tauSecs, params)) / WAD;
   }
   return p < MIN_PROBABILITY_WAD ? MIN_PROBABILITY_WAD : p > MAX_PROBABILITY_WAD ? MAX_PROBABILITY_WAD : p;
 }
 
 /** The fair price of one Up token in USDC units (6 decimals); Down is 1 USDC minus it. */
-export function fairUpUsdc(index: bigint, opening: bigint, tauSecs: bigint): bigint {
-  return upProbabilityWad(index, opening, tauSecs) / 1_000_000_000_000n;
+export function fairUpUsdc(index: bigint, opening: bigint, tauSecs: bigint, params: FairParamsWad = DEFAULT_FAIR_PARAMS_WAD): bigint {
+  return upProbabilityWad(index, opening, tauSecs, params) / 1_000_000_000_000n;
 }
 
 /** The worst tick a session's buy may fill at: fair + 0.10, rounded down to a tick, at most 999. */

@@ -10,6 +10,7 @@ One command per line on stdin, one answer per line on stdout:
   `clamp <last> <proposed> <bps>`                               → the clamped index
   `fee <usdc> <bps>`                                            → the book's taker fee
   `late <long 0|1> <oldest> <latest>`                           → a late close's index
+  `haircut <assets> <claims> <claim>`                           → what a close is paid on its claim
   `take <owner usdc> <owner tokens> <seat usdc> <seat tokens> <locked usdc> <locked tokens>`
                                                                 → the owner's USDC and tokens once its seat is taken
 -/
@@ -37,6 +38,7 @@ partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (s : Series.S) :
     | ["clamp", _, _, _] => do stdout.putStrLn (toString (Registry.clampMove (n 1) (n 2) (n 3))); pure s
     | ["fee", _, _] => do stdout.putStrLn (toString (Book.feeOn (n 1) (n 2))); pure s
     | ["late", _, _, _] => do stdout.putStrLn (toString (Perps.lateCloseIndex (n 1 == 1) (n 2) (n 3))); pure s
+    | ["haircut", _, _, _] => do stdout.putStrLn (toString (Perps.haircutPay (n 1) (n 2) (n 3))); pure s
     | ["take", _, _, _, _, _, _] => do
         let t := Book.takeSeat { ownerUsdc := n 1, ownerTokens := n 2, seatUsdc := n 3, seatTokens := n 4, lockedUsdc := n 5, lockedTokens := n 6 }
         stdout.putStrLn s!"{t.ownerUsdc} {t.ownerTokens}"; pure s

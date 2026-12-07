@@ -1,7 +1,7 @@
 "use client";
 import type { Address } from "@solana/kit";
 import { useQuery } from "@tanstack/react-query";
-import { pdas, tredio } from "@tredio/sdk/browser";
+import { fetchFairParams, pdas, tredio } from "@tredio/sdk/browser";
 import { DEPLOYMENT } from "@/lib/config";
 import { COMMITMENT, rpc } from "@/lib/solana/rpc";
 import { readBook, readConfig, readCurve, readHolding, readLabels, readPerpMarket, readPerps, readPool, readPosition, readTrendSeries, type SeriesView, usdcAta, tokenBalance } from "@/lib/trade/reads";
@@ -14,6 +14,14 @@ export const STALENESS_LIMIT = Number((DEPLOYMENT.params.registry as { staleness
 /** The index the program trades at, in raw units, and whether it is fresh enough for session orders. */
 export function indexState(trend: { index: number; updatedAt: number; status: string }, nowSec: number) {
   return { raw: BigInt(Math.round(trend.index * 1e6)), fresh: trend.status !== "retired" && nowSec - trend.updatedAt <= STALENESS_LIMIT };
+}
+
+/**
+ * The registry's fair-value parameters, which the program anchors session orders and rests orders by
+ * (only the registry extension's bytes are read, once a minute; today's constants until the admin sets them).
+ */
+export function useFairParams() {
+  return useQuery({ queryKey: ["fair-params"], staleTime: 60_000, refetchInterval: 60_000, queryFn: () => fetchFairParams(rpc, DEPLOYMENT.accounts.registry as Address, COMMITMENT.commitment) }).data;
 }
 
 /** The newest series of each window of a trend. */

@@ -146,4 +146,20 @@ pub enum TredioError {
     NotFirstLayout,
     #[msg("only the admin pauses oracle reports")]
     ReportsPauseNeedsAdmin,
+    #[msg("the run id is further ahead of the chain's clock than the lead allows")]
+    RunIdAhead,
+    #[msg("the account has not been extended yet")]
+    NotExtended,
+    #[msg("the account is already extended")]
+    AlreadyExtended,
+    #[msg("the attested signer must sign this, and has signed within the fallback window")]
+    EnclaveRequired,
+    #[msg("the attested signer must be a member of the signer set")]
+    AttestedNotInSet,
+    #[msg("a legacy perp position's count marker must be passed")]
+    CountMarkerMissing,
+    #[msg("this position is already counted in the pool's aggregates")]
+    AlreadyCounted,
+    #[msg("a slot's open positions are not all counted in the pool's aggregates")]
+    NotReconciled,
 }

@@ -1,4 +1,4 @@
-import { anchoredBuyTick, anchoredSellTick, fairUpUsdc, MAX_DEVIATION, notionalRoom, oiCap, PAUSE } from "@tredio/sdk/browser";
+import { anchoredBuyTick, anchoredSellTick, type FairParamsWad, fairUpUsdc, MAX_DEVIATION, notionalRoom, oiCap, PAUSE } from "@tredio/sdk/browser";
 
 /**
  * The market maths the screens quote with, mirrored from the program (book.rs, perps.rs) with its
@@ -128,10 +128,11 @@ export function mid(bids: readonly Resting[], asks: readonly Resting[]): { bid: 
 /**
  * The band a session's order on one side must stay inside: the program anchors session orders to
  * the attention-implied value of the side (fair) and lets a buy fill at most 0.10 USDC above it and
- * a sell at least 0.10 below. `index` and `opening` are raw index units; `tauSec` is time to expiry.
+ * a sell at least 0.10 below. `index` and `opening` are raw index units; `tauSec` is time to expiry;
+ * `params` the registry's fair-value parameters (`useFairParams`; today's constants until the admin sets them).
  */
-export function band(side: Side, index: bigint, opening: bigint, tauSec: number) {
-  const up = fairUpUsdc(index, opening, BigInt(Math.max(0, Math.floor(tauSec))));
+export function band(side: Side, index: bigint, opening: bigint, tauSec: number, params?: FairParamsWad) {
+  const up = fairUpUsdc(index, opening, BigInt(Math.max(0, Math.floor(tauSec))), params);
   const fair = side === "up" ? up : ONE_USDC - up;
   return { fair, fairTick: Number(fair / TICK), buyMax: anchoredBuyTick(fair), sellMin: anchoredSellTick(fair), deviation: MAX_DEVIATION };
 }

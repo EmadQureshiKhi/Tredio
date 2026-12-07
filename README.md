@@ -163,7 +163,7 @@ To rebuild a program and compare it with what runs on devnet, see [SECURITY.md](
 
 ## Security
 
-The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 15 theorems rest only on Lean's standard axioms.
+The programs are checked by LiteSVM integration tests, invariant fuzzing over random trading sequences, static rules and Clippy's security lints, Solana Fender's analysis, cargo-deny and cargo-audit, and a Lean 4 model of the money rules whose 20 theorems rest only on Lean's standard axioms.
 Both programs' upgrade authority is a 2-of-3 Squads multisig.
 An independent audit of the `tredio` program comes before mainnet ([ROADMAP.md](ROADMAP.md)).
 [SECURITY.md](SECURITY.md) lists what each check covers, what it and an external review found, how each finding was fixed, and how to report an issue.

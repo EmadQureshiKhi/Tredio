@@ -16,7 +16,7 @@ import { band, cost, type Dir, effectiveTick, LOT, MAX_TICK, MIN_REST_USDC, MIN_
 import { type Book, ownOrders, type SeriesView } from "@/lib/trade/reads";
 import { NotFilled, type TxLabels, useTx } from "@/lib/trade/useTx";
 import { DepthLadder } from "./Depth";
-import { indexState, useBook, usePosition, useSeries } from "./data";
+import { indexState, useBook, useFairParams, usePosition, useSeries } from "./data";
 import { AmountField, confirmNote, Note, Section, SubmitButton, useNow } from "./ticket";
 
 /**
@@ -180,7 +180,8 @@ function Trade({ trend, series: s, book, up, down, initialSide, onFilled, onFina
 
   const feeBps = Number(DEPLOYMENT.params.bookTakerFeeBps ?? 20);
   const idx = indexState(trend, Math.floor(now / 1000));
-  const bnd = band(side, idx.raw, s.openingIndex, s.expiry - Math.floor(now / 1000));
+  const fairParams = useFairParams();
+  const bnd = band(side, idx.raw, s.openingIndex, s.expiry - Math.floor(now / 1000), fairParams);
   const fair = Number(bnd.fair) / 1e6;
   const held = side === "up" ? up : down;
   const sideName = side === "up" ? "Up" : "Down";

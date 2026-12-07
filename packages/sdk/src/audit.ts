@@ -4,6 +4,7 @@
 // program checked, with nothing but public data.
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { type Address, getAddressDecoder, getAddressEncoder, getBase58Encoder, type Rpc, type Signature, type SolanaRpcApi } from "@solana/kit";
+import { FALLBACK_REPORT_EVENT_DISCRIMINATOR } from "./generated/tredio/events";
 import { getInitRegistryInstructionDataDecoder, getSetSignersInstructionDataDecoder, INIT_REGISTRY_DISCRIMINATOR, LIST_TREND_DISCRIMINATOR, SET_SIGNERS_DISCRIMINATOR, SUBMIT_REPORT_DISCRIMINATOR } from "./generated/tredio/instructions";
 import { TREDIO_PROGRAM_ADDRESS } from "./generated/tredio/programs";
 
@@ -134,6 +135,22 @@ export interface CheckedTx {
   wellFormed: boolean;
   /** Well formed, and a threshold of distinct members of `signerSet` signed. */
   ok: boolean;
+  /**
+   * A report the registry accepted without the enclave rule's attested signer (its `FallbackReport`
+   * event): the attested signer had signed nothing for the fallback window, and each update was held
+   * within the fallback bound of its trend's anchor.
+   */
+  fallback: boolean;
+}
+
+/** Whether a transaction's logs carry the registry's `FallbackReport` event. */
+export function hasFallbackReport(logs: readonly string[] | null | undefined): boolean {
+  const disc = FALLBACK_REPORT_EVENT_DISCRIMINATOR;
+  return (logs ?? []).some((l) => {
+    if (!l.startsWith("Program data: ")) return false;
+    const b = Uint8Array.from(atob(l.slice(14)), (c) => c.charCodeAt(0));
+    return b.length >= 8 && Array.from({ length: 8 }, (_, i) => b[i] === disc[i]).every(Boolean);
+  });
 }
 
 /** Whether a well-formed payload carries `threshold` distinct members of `signerSet`. */
@@ -204,7 +221,7 @@ export async function checkTransaction(rpc: Rpc<SolanaRpcApi>, signature: Signat
   const prefix = payload.kind === "report" ? 16 : 17;
   const names = payload.bytes.length >= prefix + 32 && reg.every((x, i) => payload.bytes[prefix + i] === x);
   const checked = { signature, slot: BigInt(tx.slot), blockTime: tx.blockTime === null ? null : Number(tx.blockTime), feePayer: keys[0] as Address, payload, report, wellFormed: names && (payload.kind === "listing" || report !== null) };
-  return { ...checked, ok: meetsThreshold(checked, signerSet, threshold) };
+  return { ...checked, ok: meetsThreshold(checked, signerSet, threshold), fallback: hasFallbackReport(tx.meta?.logMessages as readonly string[] | null | undefined) };
 }
 
 /** Signatures of an address, newest first, `pageSize` at a time, until `max` or the start of its history. */

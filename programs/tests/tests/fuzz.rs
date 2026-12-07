@@ -28,13 +28,16 @@ use solana_signer::Signer;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use tredio::instructions::{
-    exposure, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionOpened, Series,
+    exposure, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionClosed, PositionOpened,
+    Series,
     MAX_MAX_OI_PER_SIDE, MIN_MAX_OI_PER_SIDE, SEATS, STAGE_GRADUATED,
 };
 use tredio::registry::MAX_INDEX;
 use tredio::state::{Config, TradingAccount};
+use tredio::ext::{RULE_HAIRCUT, RULE_OPEN_FILLS};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
+use tredio_program_tests::release_kit::{deposit_insurance_ix, extend_pool, extend_registry, marker_of, pool_ext, reconcile_ix, set_perp_rules};
 use tredio_program_tests::series_kit::*;
 
 struct Fuzz {
@@ -60,6 +63,12 @@ fn market_of(o: &Oracle, m: &Address) -> Market {
 
 impl Fuzz {
     fn new() -> Self {
+        Self::new_with(false, 2_000 * USDC)
+    }
+
+    /// With `rules`, the registry and pool are extended and every perp rule is on (the haircut, opens
+    /// that always fill, a 10% insurance share of fees); `pool_usdc` is the house's pool deposit.
+    fn new_with(rules: bool, pool_usdc: u64) -> Self {
         let mut o = Oracle::new();
         o.list(&[0, 1, 2], 0, 1, "fuzz-trend", 40_000_000).ok();
         let (sent, series) = open_series(&mut o, 0, 1, 86_400);
@@ -103,7 +112,13 @@ impl Fuzz {
             }
         }
         let (hw, ha) = (traders[0].0.insecure_clone(), traders[0].1);
-        o.s.w.send(&[&hw], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: 2_000 * USDC }, vec![w(pool), w(ha), rs(hw.pubkey())])]).ok();
+        o.s.w.send(&[&hw], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: pool_usdc }, vec![w(pool), w(ha), rs(hw.pubkey())])]).ok();
+        if rules {
+            extend_registry(&mut o);
+            extend_pool(&mut o.s.w);
+            o.s.w.send(&[], vec![reconcile_ix(&o, 0, 1)]).ok();
+            set_perp_rules(&mut o, RULE_HAIRCUT | RULE_OPEN_FILLS, 1_000).ok();
+        }
         let n = 1u32.to_le_bytes();
         let curve = pda(&[b"curve", &n], &tredio_id());
         let coin_mint = pda(&[b"coin", &n], &tredio_id());
@@ -165,6 +180,40 @@ impl Fuzz {
         out
     }
 
+    #[allow(dead_code)]
+    fn perp_market(&self) -> Option<PerpMarket> {
+        let pm = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        self.o.s.w.svm.get_account(&pm).filter(|x| x.lamports > 0).map(|_| self.o.s.w.account(&pm))
+    }
+
+    /// The keeper's execute of `pos` (owned by `owner`), naming its count marker.
+    fn execute(&mut self, owner: Address, pos: Address) -> Sent {
+        let payer = self.o.s.w.payer.pubkey();
+        let n = 1u32.to_le_bytes();
+        let metas = vec![
+            w(self.o.s.config),
+            r(self.o.registry),
+            w(self.pool),
+            w(pda(&[b"perp", &n], &tredio_id())),
+            w(pda(&[b"trend", &n], &tredio_id())),
+            w(pda(&[b"earn", &[7u8; 32]], &tredio_id())),
+            w(owner),
+            w(pos),
+            w(payer),
+            ws(payer),
+            r(system()),
+            w(marker_of(&pos)),
+        ];
+        self.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::ExecutePerp {}, metas)])
+    }
+
+    fn liquidate(&mut self, owner: Address, pos: Address, by: Address) -> Sent {
+        let payer = self.o.s.w.payer.pubkey();
+        let market = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
+        let metas = vec![r(self.o.s.config), r(self.o.registry), w(self.pool), w(market), w(owner), w(pos), w(by), w(payer), w(marker_of(&pos))];
+        self.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::Liquidate {}, metas)])
+    }
+
     fn holding(&self, a: &Address) -> u64 {
         let h = pda(&[b"hold", a.as_ref(), &1u32.to_le_bytes()], &tredio_id());
         self.o.s.w.svm.get_account(&h).filter(|x| x.lamports > 0).map(|_| self.o.s.w.account::<Holding>(&h).coins).unwrap_or(0)
@@ -200,8 +249,28 @@ impl Fuzz {
         let curation = self.o.s.w.svm.get_account(&earner).map(|_| self.o.s.w.account::<Earner>(&earner).claimable).unwrap_or(0);
         let cv: Curve = self.o.s.w.account(&self.curve);
         let coin_usdc = u64::try_from(cv.math.reserve + cv.math.floor_reserve + cv.math.graduation_liquidity + cv.pool_quote).unwrap();
-        let owed = accounts + s.backing + seats + locks + m.fees + c.fees + pool.cash + pool.total_margin + escrow + curation + coin_usdc;
+        // The pool's own cash is its cash less what it paid beyond it (the deficit); insurance is held too.
+        let ext = pool_ext(&self.o.s.w);
+        let (insurance, deficit) = ext.as_ref().map_or((0, 0), |e| (e.insurance, e.deficit));
+        let owed = accounts + s.backing + seats + locks + m.fees + c.fees + pool.cash + pool.total_margin + escrow + curation + coin_usdc + insurance - deficit;
         assert_eq!(self.o.s.w.token_balance(&self.o.s.vault), owed, "step {step} ({what}): vault USDC equals what is owed");
+        if let Some(e) = &ext {
+            // Every open position here was filled after the aggregates began, so all are counted: the
+            // aggregates equal the sums over them, and the haircut never found them inconsistent.
+            let open: Vec<PerpPosition> = self.positions().into_iter().map(|(_, p)| p).filter(|p| p.state == 1 || p.state == 2).collect();
+            for (side, agg) in [(true, &e.slots[0].long), (false, &e.slots[0].short)] {
+                let ps: Vec<&PerpPosition> = open.iter().filter(|p| p.is_long == side).collect();
+                assert_eq!(agg.qty.u(), ps.iter().map(|p| p.qty).sum::<u128>(), "step {step} ({what}): counted contracts");
+                assert_eq!(agg.entry.u(), ps.iter().map(|p| p.qty * p.entry_index as u128).sum::<u128>(), "step {step} ({what}): contracts times entry");
+                assert_eq!(agg.count as usize, ps.len(), "step {step} ({what}): counted positions");
+                // Funding owed as of the slot's sync, within rounding of the sum of each position's.
+                let cum = agg.synced.i();
+                let each: i128 = ps.iter().map(|p| tredio::instructions::funding_owed(p.qty, cum - p.entry_funding).unwrap()).sum();
+                assert!((agg.owed.i() - each).abs() <= ps.len() as i128 + 64, "step {step} ({what}): funding owed {} vs {each}", agg.owed.i());
+            }
+            assert_eq!(e.counted as usize, open.len(), "step {step} ({what}): counted in all");
+            assert!(e.rules == 0 || e.rules & RULE_HAIRCUT != 0, "step {step} ({what}): the haircut stayed on");
+        }
 
         // A pending close completes (or is liquidated or settled), never goes back to open.
         let positions = self.positions();
@@ -278,15 +347,36 @@ impl Fuzz {
 
 #[test]
 fn random_sequences_keep_the_invariants() {
+    sequences(false);
+}
+
+/// The same sequences with the registry and pool extended and every perp rule on (the haircut, opens
+/// that always fill, an insurance share of fees, insurance deposits among the steps, swings of four
+/// reports the same way from near the top of the scale) against a smaller pool: the vault still equals
+/// what is owed (the pool's cash less its deficit, plus insurance), and the aggregates equal the sums
+/// over the open positions. The open-interest cap keeps these random books solvent, so closes priced
+/// in a shortfall are rare here (the run prints how many); the property below and `pool_rules.rs` build
+/// shortfalls and deficits on purpose.
+#[test]
+fn random_sequences_keep_the_invariants_with_every_rule_on() {
+    sequences(true);
+}
+
+fn sequences(rules: bool) {
     let runs: u64 = std::env::var("FUZZ_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let steps: usize = std::env::var("FUZZ_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
     let mut total = 0;
     let mut sent_ok = 0;
-    let (mut opened, mut capped) = (0u32, 0u32);
+    let (mut opened, mut capped, mut cut) = (0u32, 0u32, 0u32);
     let mut by: std::collections::BTreeMap<&str, (u32, u32)> = Default::default();
     for seed in 0..runs {
-        let mut f = Fuzz::new();
+        let mut f = if rules { Fuzz::new_with(true, 600 * USDC) } else { Fuzz::new() };
         let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        if rules {
+            // Near the top of the scale shorts may hold twice the pool, so a crash can leave it short.
+            f.report(60_000_000);
+            f.report(90_000_000);
+        }
         f.check(0, "start");
         for step in 1..=steps {
             let i = rng.gen_range(0..f.traders.len());
@@ -345,6 +435,17 @@ fn random_sequences_keep_the_invariants() {
                     what = "collect";
                     let metas = vec![r(f.series), w(f.market), w(acct), w(position_of(&acct, 1)), ws(payer.pubkey()), r(system())];
                     f.o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::Collect {}, metas)])
+                }
+                7 if rules && rng.gen_bool(0.3) => {
+                    // A swing: four reports the same way, each as far as the move clamp allows.
+                    let up = rng.gen_bool(0.4);
+                    for _ in 0..4 {
+                        let next = if up { f.index.saturating_mul(3) / 2 } else { f.index / 2 }.clamp(10_000, MAX_INDEX);
+                        f.report(next);
+                    }
+                    f.check(step, "swing");
+                    total += 1;
+                    continue;
                 }
                 7 => {
                     f.drift(&mut rng);
@@ -434,6 +535,16 @@ fn random_sequences_keep_the_invariants() {
                     assert_eq!((after.cash, after.total_margin), (before.cash, before.total_margin), "step {step}: a ceiling moves no USDC");
                     sent
                 }
+                // With the rules on, now and then a little insurance and no pool deposits, so the pool
+                // runs short and closes are priced against its balance sheet.
+                14 if rules => {
+                    if rng.gen_bool(0.7) {
+                        continue;
+                    }
+                    what = "insurance deposit";
+                    let amount = rng.gen_range(1..20) * USDC;
+                    f.o.s.w.send(&[&wallet], vec![deposit_insurance_ix(acct, &wallet.pubkey(), amount)])
+                }
                 14 => {
                     what = "pool deposit";
                     let amount = rng.gen_range(1..100) * USDC;
@@ -506,8 +617,6 @@ fn random_sequences_keep_the_invariants() {
                     let owner = d.account;
                     let owner = solana_address::Address::new_from_array(owner.to_bytes());
                     let market = pda(&[b"perp", &1u32.to_le_bytes()], &tredio_id());
-                    let trend = pda(&[b"trend", &1u32.to_le_bytes()], &tredio_id());
-                    let earner = pda(&[b"earn", &[7u8; 32]], &tredio_id());
                     if d.state == 1 && rng.gen_bool(0.5) {
                         if rng.gen_bool(0.5) {
                             let w = f.traders.iter().find(|t| t.1 == owner).unwrap().0.insecure_clone();
@@ -521,46 +630,28 @@ fn random_sequences_keep_the_invariants() {
                             )
                         } else {
                             let liq = f.traders.iter().find(|t| t.1 != owner).unwrap().1;
-                            f.o.s.w.send(
-                                &[],
-                                vec![ix(
-                                    tredio_id(),
-                                    tredio::instruction::Liquidate {},
-                                    vec![r(f.o.s.config), r(f.o.registry), w(f.pool), w(market), w_(owner), w_(*p), w(liq), w(payer.pubkey())],
-                                )],
-                            )
+                            let sent = f.liquidate(owner, *p, liq);
+                            cut += sent.events::<tredio::instructions::HaircutApplied>().len() as u32;
+                            sent
                         }
                     } else {
                         let pool_before: Pool = f.o.s.w.account(&f.pool);
-                        let sent = f.o.s.w.send(
-                            &[],
-                            vec![ix(
-                                tredio_id(),
-                                tredio::instruction::ExecutePerp {},
-                                vec![
-                                    w(f.o.s.config),
-                                    r(f.o.registry),
-                                    w(f.pool),
-                                    w(market),
-                                    w(trend),
-                                    w(earner),
-                                    w_(owner),
-                                    w_(*p),
-                                    w(payer.pubkey()),
-                                    ws(payer.pubkey()),
-                                    r(system()),
-                                ],
-                            )],
-                        );
+                        let deficit_before = pool_ext(&f.o.s.w).map_or(0, |e| e.deficit);
+                        let sent = f.execute(owner, *p);
                         if d.state == 2 && sent.err.is_none() {
                             assert!(f.o.s.w.svm.get_account(p).is_none_or(|x| x.lamports == 0), "step {step}: an executed pending close completed");
                         }
-                        // An open fills only within its side's cap, at the fill index, on the pool as it stood.
+                        if rules {
+                            assert!(sent.events::<tredio::instructions::SocializedLoss>().is_empty(), "step {step}: the haircut shares shortfalls");
+                        }
+                        cut += sent.events::<tredio::instructions::HaircutApplied>().len() as u32;
+                        // An open fills only within its side's cap, at the fill index, on the pool's own cash as it stood.
                         let live = f.o.live_count();
                         for o in sent.events::<PositionOpened>() {
                             let mk: PerpMarket = f.o.s.w.account(&market);
                             let side = if o.is_long { mk.long_qty } else { mk.short_qty };
-                            let cap = oi_cap(pool_before.cash as u128, pool_before.max_oi_per_side as u128, o.entry_index, live).unwrap();
+                            let cash = pool_before.cash.saturating_sub(deficit_before);
+                            let cap = oi_cap(cash as u128, pool_before.max_oi_per_side as u128, o.entry_index, live).unwrap();
                             assert!(exposure(o.is_long, side, o.entry_index).unwrap() <= cap, "step {step}: an open filled past its side's cap");
                             opened += 1;
                         }
@@ -582,8 +673,126 @@ fn random_sequences_keep_the_invariants() {
     for (k, (n, ok)) in &by {
         println!("  {k}: {ok} of {n} accepted");
     }
-    println!("  perp opens filled: {opened}, refunded at the open interest cap: {capped}");
+    println!("  perp opens filled: {opened}, refunded at the open interest cap: {capped}, closes and liquidations priced in a shortfall: {cut}");
     println!("{total} random steps ({sent_ok} accepted by the program) kept every invariant");
+}
+
+/// P4's acceptance: the same set of closes, at the same report, pays every position the same in any
+/// order. Each sequence lifts the index near the top of the scale (where shorts may hold twice the
+/// pool), opens random longs and shorts against a small pool, moves the index (mostly down, so the
+/// shorts' claims can pass the pool's assets), lets the keeper liquidate what it can, then requests
+/// closes of a random set of the rest, losers included, all answered by one report at the current
+/// index; from that state the closes run in three random orders. Every position must be paid the same
+/// in each, up to one unit (0.000001 USDC) of rounding per close, and the invariants must hold.
+///
+/// Claims are linear in equity, so a position under water that nobody liquidated counts against the
+/// claims at its negative equity until it closes. Sequences that skip the keeper's liquidations and
+/// close such a position are counted, and their largest difference is printed: that is the limit the
+/// haircut states (the keeper liquidates promptly), not a case it promises to price the same.
+#[test]
+fn the_same_closes_in_any_order_pay_the_same() {
+    let runs: u64 = std::env::var("FUZZ_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let (mut sets, mut short_sets, mut deficit_sets, mut closes, mut largest) = (0u32, 0u32, 0u32, 0u32, 0u64);
+    let (mut underwater_sets, mut underwater_largest) = (0u32, 0u64);
+    for seed in 0..runs * 2 {
+        let mut f = Fuzz::new_with(true, 300 * USDC);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(7_000 + seed);
+        f.report(60_000_000);
+        f.report(90_000_000);
+        // Random opens across the traders, filled at one report.
+        let mut requested = vec![];
+        for _ in 0..rng.gen_range(3..9) {
+            let k = rng.gen_range(0..f.traders.len());
+            let (wallet, acct) = (f.traders[k].0.insecure_clone(), f.traders[k].1);
+            let seq = f.o.s.w.account::<TradingAccount>(&acct).perp_seq;
+            let pos = pda(&[b"position", acct.as_ref(), &seq.to_le_bytes()], &tredio_id());
+            let long = rng.gen_bool(0.2);
+            let req = PerpRequest {
+                trend_number: 1,
+                slot: 0,
+                is_long: long,
+                margin: rng.gen_range(20..200) * USDC,
+                leverage_bps: rng.gen_range(10_000..=30_000),
+                acceptable_index: if long { u64::MAX } else { 0 },
+            };
+            let payer = f.o.s.w.payer.insecure_clone();
+            let metas = vec![r(f.o.s.config), r(f.o.registry), w(acct), w(pos), rs(wallet.pubkey()), ws(payer.pubkey()), r(system())];
+            if f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::RequestOpen { request: req }, metas)]).err.is_none() {
+                requested.push((acct, pos));
+            }
+        }
+        f.report(f.index);
+        for (acct, pos) in &requested {
+            f.execute(*acct, *pos).ok();
+        }
+        for _ in 0..rng.gen_range(2..7) {
+            let next = if rng.gen_bool(0.8) { f.index * rng.gen_range(45..85) / 100 } else { f.index * rng.gen_range(105..140) / 100 };
+            f.report(next.clamp(10_000, MAX_INDEX));
+        }
+        let liquidated = rng.gen_bool(0.75);
+        if liquidated {
+            for (p, d) in f.positions() {
+                let owner = Address::new_from_array(d.account.to_bytes());
+                let by = f.traders.iter().find(|t| t.1 != owner).unwrap().1;
+                let _ = f.liquidate(owner, p, by);
+            }
+        }
+        let open: Vec<(Address, PerpPosition)> = f.positions().into_iter().filter(|(_, d)| d.state == 1).collect();
+        if open.is_empty() {
+            continue;
+        }
+        let mut chosen: Vec<(Address, PerpPosition)> = open.into_iter().filter(|_| rng.gen_bool(0.7)).collect();
+        if chosen.is_empty() {
+            continue;
+        }
+        for (p, d) in &chosen {
+            let owner = Address::new_from_array(d.account.to_bytes());
+            let wallet = f.traders.iter().find(|t| t.1 == owner).unwrap().0.insecure_clone();
+            let acceptable_index = if d.is_long { 0 } else { u64::MAX };
+            let metas = vec![r(f.o.s.config), r(f.o.registry), w(owner), w(*p), rs(wallet.pubkey())];
+            f.o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::RequestClose { acceptable_index }, metas)]).ok();
+        }
+        f.report(f.index);
+        let base = f.o.s.w.svm.clone();
+        let mut results: Vec<std::collections::BTreeMap<Address, u64>> = vec![];
+        let (mut short_here, mut underwater_here, mut deficit_here) = (false, false, false);
+        for round in 0..3 {
+            f.o.s.w.svm = base.clone();
+            // A random order (Fisher-Yates).
+            for i in (1..chosen.len()).rev() {
+                chosen.swap(i, rng.gen_range(0..=i));
+            }
+            let mut paid = std::collections::BTreeMap::new();
+            for (p, d) in &chosen {
+                let owner = Address::new_from_array(d.account.to_bytes());
+                let sent = f.execute(owner, *p);
+                sent.ok();
+                let c = &sent.events::<PositionClosed>()[0];
+                paid.insert(*p, c.payout);
+                short_here |= !sent.events::<tredio::instructions::HaircutApplied>().is_empty();
+                deficit_here |= pool_ext(&f.o.s.w).is_some_and(|e| e.deficit > 0);
+                underwater_here |= (d.margin as i64 + c.pnl - c.funding) < 0;
+            }
+            f.check(round, "closes in some order");
+            results.push(paid);
+        }
+        let diff = results[1..].iter().flat_map(|r| r.iter().map(|(k, v)| v.abs_diff(results[0][k]))).max().unwrap_or(0);
+        if underwater_here && !liquidated {
+            underwater_sets += 1;
+            underwater_largest = underwater_largest.max(diff);
+            continue;
+        }
+        assert!(diff <= chosen.len() as u64, "seed {seed}: closes paid differently by order ({diff} units over {} closes)", chosen.len());
+        sets += 1;
+        closes += chosen.len() as u32;
+        largest = largest.max(diff);
+        short_sets += short_here as u32;
+        deficit_sets += deficit_here as u32;
+    }
+    println!("{sets} sets of closes ({closes} closes, {short_sets} priced in a shortfall, {deficit_sets} paid beyond the pool's cash) paid the same in three orders; largest difference {largest} units");
+    println!("{underwater_sets} sets closed a position under water nobody had liquidated; largest difference there {underwater_largest} units");
+    assert!(runs < 3 || short_sets > 0, "some sets were priced in a shortfall");
+    assert!(runs < 3 || deficit_sets > 0, "some sets ran the pool into a deficit");
 }
 
 /// Every maker seat taken: 128 more accounts rest an order each, then random makers place with the

@@ -4923,10 +4923,13 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "base64 0.22.1",
+ "bytemuck",
  "ed25519-dalek 2.2.0",
  "litesvm",
  "p256",
  "rand 0.8.8",
+ "serde",
+ "serde_json",
  "sha2 0.10.9",
  "solana-account",
  "solana-address 2.8.0",

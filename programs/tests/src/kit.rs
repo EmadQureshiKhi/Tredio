@@ -171,6 +171,21 @@ impl World {
 
     /// Sends with `fee_payer` paying; every other signer signs too.
     pub fn send_by(&mut self, fee_payer: &Keypair, signers: &[&Keypair], ixs: Vec<Instruction>) -> Sent {
+        let grows = if extended() { to_extend(&ixs) } else { vec![] };
+        let sent = self.send_plain(fee_payer, signers, ixs);
+        // With TREDIO_EXTENDED=1 every registry and pool is extended right after it is created, so the
+        // whole suite runs against extended accounts with every new rule off.
+        if sent.err.is_none() {
+            for (is_pool, registry) in grows {
+                let grow = if is_pool { self.resize_pool_ix() } else { self.resize_registry_ix(registry.unwrap()) };
+                let payer = self.payer.insecure_clone();
+                self.send_plain(&payer, &[], vec![grow]).ok();
+            }
+        }
+        sent
+    }
+
+    fn send_plain(&mut self, fee_payer: &Keypair, signers: &[&Keypair], ixs: Vec<Instruction>) -> Sent {
         let mut all = vec![ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)];
         all.extend(ixs);
         let msg = Message::new(&all, Some(&fee_payer.pubkey()));
@@ -208,6 +223,42 @@ impl World {
 impl Default for World {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Whether this run extends every registry and pool as soon as it is created (`TREDIO_EXTENDED=1`).
+pub fn extended() -> bool {
+    std::env::var("TREDIO_EXTENDED").as_deref() == Ok("1")
+}
+
+/// Which accounts `ixs` create that a run with `TREDIO_EXTENDED=1` extends: (is the pool, registry).
+fn to_extend(ixs: &[Instruction]) -> Vec<(bool, Option<Address>)> {
+    use anchor_lang::Discriminator;
+    let mut out = vec![];
+    for i in ixs.iter().filter(|i| i.program_id == tredio_id()) {
+        if i.data.starts_with(tredio::instruction::InitRegistry::DISCRIMINATOR) {
+            out.push((false, Some(i.accounts[1].pubkey)));
+        }
+        if i.data.starts_with(tredio::instruction::InitPool::DISCRIMINATOR) {
+            out.push((true, None));
+        }
+    }
+    out
+}
+
+impl World {
+    /// `resize_registry` for `registry`, paid by the kit's payer.
+    pub fn resize_registry_ix(&self, registry: Address) -> Instruction {
+        let config = pda(&[b"config"], &tredio_id());
+        ix(tredio_id(), tredio::instruction::ResizeRegistry {}, vec![r(config), w(registry), ws(self.payer.pubkey()), r(system())])
+    }
+
+    /// `resize_pool`, paid by the kit's payer.
+    pub fn resize_pool_ix(&self) -> Instruction {
+        let config = pda(&[b"config"], &tredio_id());
+        let c: tredio::state::Config = self.account(&config);
+        let pool = pda(&[b"pool"], &tredio_id());
+        ix(tredio_id(), tredio::instruction::ResizePool {}, vec![r(config), r(addr(c.registry)), w(pool), ws(self.payer.pubkey()), r(system())])
     }
 }
 

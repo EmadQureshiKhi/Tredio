@@ -37,6 +37,8 @@ const INIT_IF_NEEDED: Record<string, string> = {
   "tredio/src/instructions/perps.rs:earner": "the surfacer's earner is filled only while it names no surfacer",
   "tredio/src/instructions/coins.rs:earner": "the surfacer's earner is filled only while it names no surfacer",
   "tredio/src/instructions/coins.rs:holding": "a holding is filled only while its account is empty",
+  "tredio/src/instructions/admin.rs:operator": "set_operator is the admin's call (has_one = admin); it sets the operator's key and bump whether the account is new or not",
+  "tredio/src/instructions/pool.rs:marker":"register_position refuses a marker of the current epoch (AlreadyCounted); one of an earlier epoch is renewed with this position and epoch",
   "tredio-faucet/src/lib.rs:claim": "a claim record counts the day's drips and starts at zero",
   "tredio-faucet/src/lib.rs:destination": "the wallet's associated token account, created by the token program",
 };
@@ -53,6 +55,7 @@ const OTHER_AUTH: Record<string, string> = {
   deposit_outcome: "anyone may return outcome tokens to an account; the holder signs the burn",
   deposit_coins: "anyone may return coins to an account; the holder signs the token transfer",
   deposit_pool: "checks the wallet owner (owner == account.wallet), never a session key",
+  set_label: "the admin or the operator signs (admin_or_operator): labels say which accounts the team runs, so the owner does not set them",
 };
 
 type Line = { file: string; n: number; text: string };

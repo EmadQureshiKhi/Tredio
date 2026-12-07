@@ -2,7 +2,7 @@
 // time, never the same key twice at once, and a failing key waits longer after each failure.
 import { type Address, generateKeyPairSigner, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { getCreateAccountInstruction } from "@solana-program/system";
-import { MARKET_SPACE, pdas, send, tredio, TREDIO_PROGRAM_ADDRESS, TxError } from "@tredio/sdk";
+import { MARKET_SPACE, pdas, send, tredio, TREDIO_PROGRAM_ADDRESS, TxError, withCountMarker } from "@tredio/sdk";
 import type { Action } from "./plan";
 
 type Ix = Parameters<typeof send>[2][number];
@@ -64,13 +64,19 @@ export class Executor {
     const registry = this.registry;
     const payer = this.keeper;
     switch (a.kind) {
+      // Each names the position's count marker: once the pool is extended, a position filled before its
+      // aggregates began cannot close without it (and any other ignores it).
       case "liquidate":
-        return [await tredio.getLiquidateInstructionAsync({ registry, market: await pdas.perpMarket(g.trendNumber), account: g.account, position: g.position, liquidator: this.keeperAccount, rentPayer: g.rentPayer })];
+        return [await withCountMarker(await tredio.getLiquidateInstructionAsync({ registry, market: await pdas.perpMarket(g.trendNumber), account: g.account, position: g.position, liquidator: this.keeperAccount, rentPayer: g.rentPayer }), g.position)];
       case "executePerp":
       case "settleRetired": {
         const input = { registry, market: await pdas.perpMarket(g.trendNumber), trend: await pdas.trend(g.trendNumber), earner: await pdas.earner(await this.surfacer(g.trendNumber)), account: g.account, position: g.position, rentPayer: g.rentPayer, payer };
-        return [a.kind === "executePerp" ? await tredio.getExecutePerpInstructionAsync(input) : await tredio.getSettleRetiredInstructionAsync(input)];
+        return [await withCountMarker(a.kind === "executePerp" ? await tredio.getExecutePerpInstructionAsync(input) : await tredio.getSettleRetiredInstructionAsync(input), g.position)];
       }
+      case "registerPosition":
+        return [await tredio.getRegisterPositionInstructionAsync({ market: await pdas.perpMarket(g.trendNumber), position: g.position, payer })];
+      case "reconcilePerps":
+        return [await tredio.getReconcilePerpsInstructionAsync({ registry, market: await pdas.perpMarket(g.number), slot: g.slot })];
       case "settleSeries":
         return [await tredio.getSettleSeriesInstructionAsync({ registry, series: g.series })];
       case "graduate":

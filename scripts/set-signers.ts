@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { Address } from "@solana/kit";
 import { attestationKeys, createRpc, Identifiers, keysFrom, readRegistry, tredio, verifyEnclaveToken } from "@tredio/sdk";
 import { asAdmin } from "./lib/admin";
+import { keepEnclaveRule } from "./lib/enclave-rule";
 
 const ROOT = join(import.meta.dir, "..");
 const FILE = join(ROOT, "deployments/devnet.json");
@@ -40,7 +41,8 @@ if (JSON.stringify([...before.signers].sort()) === JSON.stringify([...signers].s
   console.log(`the registry already holds this set, ${threshold} of ${signers.length}`);
 } else {
   // The admin signs: the deployer while it is the admin, or two of the multisig's members once the vault is (scripts/lib/admin.ts).
-  const signature = await asAdmin(`signer set ${threshold} of ${signers.length}`, async (admin) => [await tredio.getSetSignersInstructionAsync({ registry: D.accounts.registry, admin, signers, threshold })]);
+  // With the enclave rule on, the rule moves to the new key in the same transaction (scripts/lib/enclave-rule.ts).
+  const signature = await asAdmin(`signer set ${threshold} of ${signers.length}`, async (admin) => keepEnclaveRule(rpc, D.accounts.registry, admin, await tredio.getSetSignersInstructionAsync({ registry: D.accounts.registry, admin, signers, threshold }), att.address as Address));
   console.log(`signer set is now ${threshold} of ${signers.length}: ${signature}`);
 }
 // Who runs each signer (deploy/signer/OPERATORS.md): the enclave's entry follows its new key.

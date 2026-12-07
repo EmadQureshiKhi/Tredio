@@ -273,20 +273,31 @@ struct FirstLayout {
 
 fn read_first_layout(d: &[u8]) -> Result<FirstLayout> {
     require!(d.len() == FIRST_LAYOUT_LEN && d[..8] == *TradingAccount::DISCRIMINATOR, TredioError::NotFirstLayout);
-    let pk = |at: usize| Pubkey::new_from_array(d[at..at + 32].try_into().unwrap());
-    let u64_at = |at: usize| u64::from_le_bytes(d[at..at + 8].try_into().unwrap());
-    let i64_at = |at: usize| i64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+    // The length is checked above, so these reads cannot fail; they return an error rather than abort.
+    fn bytes<const N: usize>(d: &[u8], at: usize) -> Result<[u8; N]> {
+        d.get(at..at + N).and_then(|s| s.try_into().ok()).ok_or_else(|| error!(TredioError::NotFirstLayout))
+    }
+    let pk = |at: usize| bytes::<32>(d, at).map(Pubkey::new_from_array);
+    let u64_at = |at: usize| bytes::<8>(d, at).map(u64::from_le_bytes);
+    let i64_at = |at: usize| bytes::<8>(d, at).map(i64::from_le_bytes);
     Ok(FirstLayout {
         kind: d[8],
         label: d[9],
-        wallet: pk(10),
-        passkey: d[42..75].try_into().unwrap(),
-        rent_payer: pk(75),
-        nonce: u64_at(107),
-        usdc: u64_at(115),
-        session: Session { key: pk(123), expires: i64_at(155), allowed: u32::from_le_bytes(d[163..167].try_into().unwrap()), daily_cap: u64_at(167), spent: u64_at(175), day: i64_at(183) },
-        created_at: i64_at(191),
-        perp_seq: u64_at(199),
+        wallet: pk(10)?,
+        passkey: bytes::<33>(d, 42)?,
+        rent_payer: pk(75)?,
+        nonce: u64_at(107)?,
+        usdc: u64_at(115)?,
+        session: Session {
+            key: pk(123)?,
+            expires: i64_at(155)?,
+            allowed: bytes::<4>(d, 163).map(u32::from_le_bytes)?,
+            daily_cap: u64_at(167)?,
+            spent: u64_at(175)?,
+            day: i64_at(183)?,
+        },
+        created_at: i64_at(191)?,
+        perp_seq: u64_at(199)?,
         open_perps: d[207],
         bump: d[208],
     })

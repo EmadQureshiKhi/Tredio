@@ -1,6 +1,8 @@
 //! Attention perps: a long or short on a trend's index, isolated margin up to 3x, 10% maintenance,
 //! skew funding, the pool as counterparty, an open-interest cap scaled by attention, permissionless
-//! liquidation, and a shortfall shared first come, first served.
+//! liquidation, and a shortfall shared first come, first served until the pool's extension turns the
+//! haircut on: then insurance covers a shortfall first and past it every close is paid the same share
+//! of its claim, in any order (`pool.rs`).
 //!
 //! Each side's exposure at a fill may reach its share of the pool: the pool's cash times
 //! `OI_POOL_MULTIPLE` over the live trends, scaled by the index over 100 points (never below
@@ -16,7 +18,8 @@
 //! to be stale: `request_perp` records the order with the registry's current run id and escrows
 //! the margin; `execute_perp` (anyone; the keeper) fills it at the first index a newer report set,
 //! read from the registry's history even if later reports exist. A request cannot be cancelled;
-//! an open is refunded if no newer report arrives before its deadline, and a close always completes
+//! an open is refunded if no newer report arrives before its deadline (with `RULE_OPEN_FILLS`, one
+//! answered by a report observed by its deadline always fills, however late it is executed), and a close always completes
 //! (at the worse of the oldest and latest checkpoints if its report left the history before anyone
 //! executed it, so waiting is never worth anything to its owner). While a report's raw value
 //! is more than `GAP_BPS` away from its clamped index, the next reports' direction is known, so
@@ -30,6 +33,8 @@
 use anchor_lang::prelude::*;
 
 use crate::error::TredioError;
+use crate::ext::{self, PoolExt, RULE_HAIRCUT, RULE_OPEN_FILLS};
+use crate::instructions::pool::{self, HaircutApplied};
 use crate::math::{mul_div_ceil, mul_div_floor, UWAD};
 use crate::registry::{Fill, Registry, Trend, INDEX_SCALE, MAX_INDEX, STATUS_ACTIVE, STATUS_RETIRED};
 use crate::state::{action, pause, Config, TradingAccount};
@@ -368,9 +373,15 @@ fn equity_of(p: &PerpPosition, m: &PerpMarket, index: u64) -> Result<(i128, i128
 }
 
 /// Books a fee: the pool share to the pool, the curation share to the trend's surfacer (or the
-/// protocol when nobody surfaced it), the rest to the protocol.
-fn book_fee(fee: u128, pool: &mut Pool, config: &mut Config, trend: &mut Trend, earner: &mut Earner) -> Result<()> {
-    let (to_pool, to_curation, to_protocol) = split_fee(fee);
+/// protocol when nobody surfaced it), the rest to the protocol, less the insurance share of the pool's
+/// extension (0 until the admin sets it).
+fn book_fee(fee: u128, pool: &mut Pool, config: &mut Config, trend: &mut Trend, earner: &mut Earner, ext: Option<&mut PoolExt>) -> Result<()> {
+    let (to_pool, to_curation, mut to_protocol) = split_fee(fee);
+    if let Some(e) = ext {
+        let ins = pool::insurance_share(fee, to_protocol, e.insurance_fee_bps);
+        e.insurance = e.insurance.checked_add(to_u64(ins)?).ok_or_else(ov)?;
+        to_protocol -= ins;
+    }
     pool.cash = pool.cash.checked_add(to_u64(to_pool)?).ok_or_else(ov)?;
     let mut protocol = to_protocol;
     if trend.surfacer == Pubkey::default() {
@@ -615,6 +626,30 @@ pub struct LateCloseFilled {
     pub exit_index: u64,
 }
 
+/// The index an open fills at once the first report after its request has left the history (with
+/// `RULE_OPEN_FILLS`): the worse for the trader of the oldest checkpoint still held and the latest, so
+/// letting an open wait gains its owner nothing over opening at the latest report. A long buys at the
+/// higher, a short sells at the lower (the opposite of a late close).
+pub fn late_open_index(is_long: bool, oldest: u64, latest: u64) -> u64 {
+    if is_long {
+        oldest.max(latest)
+    } else {
+        oldest.min(latest)
+    }
+}
+
+#[event]
+pub struct LateOpenFilled {
+    pub account: Pubkey,
+    pub seq: u64,
+    pub request_run: u64,
+    pub oldest_run: u64,
+    pub oldest_index: u64,
+    pub latest_run: u64,
+    pub latest_index: u64,
+    pub entry_index: u64,
+}
+
 /// Anyone fills a pending request at the first index a newer report set. An open refunds after its
 /// deadline (and when answered in time but executed more than `EXECUTE_GRACE_SECS` after its
 /// deadline, or when that first index left the history). A close has no deadline: it completes at
@@ -622,6 +657,11 @@ pub struct LateCloseFilled {
 /// left the history (`late_close_index`), or at the final index when the trend retired first.
 /// Refusals of the order itself (its acceptable index) refund or reopen it instead of failing, so
 /// the keeper's call always clears it.
+///
+/// With `RULE_OPEN_FILLS` on (the pool's extension), an open answered by a report observed by its
+/// deadline always fills, however late it is executed: at that report while the history holds it,
+/// else at `late_open_index`; an open whose first report came after its deadline is refunded. Whether
+/// it fills is then settled when the report lands, not when someone executes it (E5).
 pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     // A pending open whose trend's slot was listed again (a retired slot takes a new trend after 10 days):
@@ -640,6 +680,7 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
         let gap = |a: u64, b: u64| (a as u128) * BPS > (b as u128) * (BPS + GAP_BPS);
         (t.fill_after(p.request_run), t.status == STATUS_RETIRED, gap(t.raw, t.index), gap(t.index, t.raw), t.status == STATUS_ACTIVE, t.index, t.status_since)
     };
+    let open_rule = ext::pool_ext(&ctx.accounts.pool.to_account_info())?.is_some_and(|e| e.rule(RULE_OPEN_FILLS));
     let m = &mut ctx.accounts.market;
     if m.trend_number == 0 {
         m.trend_number = ctx.accounts.position.trend_number;
@@ -678,17 +719,39 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
         // Funding of a retired trend stops at its retirement, as `poke_perp` and `settle_retired` keep it.
         return close(ctx, index, if retired { retired_at } else { now }, false);
     }
-    let Fill::At(cp) = fill else {
-        // No newer report in time, or its first one left the history: the open is refunded.
-        require!(now > p.deadline || retired, TredioError::NotYet);
-        return refund_or_reopen(ctx, 1);
+    let (index, run) = match fill {
+        // With the rule on, a first report observed after the deadline did not answer the open in time.
+        Fill::At(cp) if open_rule && cp.at > p.deadline => return refund_or_reopen(ctx, 1),
+        Fill::At(cp) => (cp.index, cp.run),
+        // With the rule on, an answered open whose first report left the history fills at the worse of
+        // the oldest and latest checkpoints (whether that report came by the deadline cannot be told
+        // any more; either way the owner gains nothing by waiting for it to roll out).
+        Fill::Gone { oldest, latest } if open_rule => {
+            let index = late_open_index(p.is_long, oldest.index, latest.index);
+            emit!(LateOpenFilled {
+                account: p.account,
+                seq: p.seq,
+                request_run: p.request_run,
+                oldest_run: oldest.run,
+                oldest_index: oldest.index,
+                latest_run: latest.run,
+                latest_index: latest.index,
+                entry_index: index
+            });
+            (index, if index == latest.index { latest.run } else { oldest.run })
+        }
+        // No newer report in time, or (with the rule off) its first one left the history: the open is refunded.
+        _ => {
+            require!(now > p.deadline || retired, TredioError::NotYet);
+            return refund_or_reopen(ctx, 1);
+        }
     };
-    if !acceptable(cp.index) {
+    if !acceptable(index) {
         return refund_or_reopen(ctx, 2);
     }
-    // Executed long after its deadline (the keeper stalled), an open refunds instead of filling
-    // at an old price: nobody gets to pick when to open at a price already public.
-    if now > p.deadline.saturating_add(EXECUTE_GRACE_SECS) {
+    // With the rule off, an open executed long after its deadline (the keeper stalled) refunds instead
+    // of filling at an old price: nobody gets to pick when to open at a price already public.
+    if !open_rule && now > p.deadline.saturating_add(EXECUTE_GRACE_SECS) {
         return refund_or_reopen(ctx, 1);
     }
     if !active {
@@ -697,7 +760,7 @@ pub fn execute_perp(ctx: Context<ExecutePerp>) -> Result<()> {
     if (p.is_long && gap_long) || (!p.is_long && gap_short) {
         return refund_or_reopen(ctx, 7);
     }
-    open(ctx, cp.index, cp.run, now)
+    open(ctx, index, run, now)
 }
 
 /// A pending open is refunded and its account closed; a pending close goes back to open.
@@ -726,7 +789,9 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     let m = &ctx.accounts.market;
     let side_qty = if p.is_long { m.long_qty } else { m.short_qty }.checked_add(qty).ok_or_else(ov)?;
     let live = ctx.accounts.registry.load()?.live_count();
-    if exposure(p.is_long, side_qty, index)? > oi_cap(ctx.accounts.pool.cash as u128, ctx.accounts.pool.max_oi_per_side as u128, index, live)? {
+    let pool_info = ctx.accounts.pool.to_account_info();
+    let cash = pool::own_cash(&ctx.accounts.pool, ext::pool_ext(&pool_info)?.as_deref()).max(0) as u128;
+    if exposure(p.is_long, side_qty, index)? > oi_cap(cash, ctx.accounts.pool.max_oi_per_side as u128, index, live)? {
         return refund_or_reopen(ctx, 6);
     }
     let m = &mut ctx.accounts.market;
@@ -737,7 +802,8 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
         m.short_qty = side_qty;
     }
     let entry_funding = if p.is_long { m.cum_long } else { m.cum_short };
-    book_fee(fee, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner)?;
+    let mut e = ext::pool_ext_mut(&pool_info)?;
+    book_fee(fee, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner, e.as_deref_mut())?;
     let pool = &mut ctx.accounts.pool;
     let net64 = to_u64(net)?;
     pool.total_margin = pool.total_margin.checked_add(net64).ok_or_else(ov)?;
@@ -748,6 +814,11 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     p.margin = net64;
     p.entry_funding = entry_funding;
     p.opened_at = now;
+    // Counted at its fill once the aggregates have begun (`since`); it owes no funding yet.
+    if let Some(e) = e.as_deref_mut().filter(|e| now > e.since) {
+        pool::sync(e, p.slot, &ctx.accounts.market);
+        pool::add(e, p, 0);
+    }
     emit!(PositionOpened {
         account: p.account,
         seq: p.seq,
@@ -762,8 +833,99 @@ fn open(ctx: Context<ExecutePerp>, index: u64, run: u64, now: i64) -> Result<()>
     Ok(())
 }
 
-/// The loss order: the margin goes to the pool; a positive equity pays the fee then the trader,
-/// the trader first if the pool cannot pay both; what the pool cannot pay is a logged shortfall.
+/// Takes a closing position out of the pool's aggregates (the slot synced to its market first) and
+/// returns its count marker, if it was counted by one. With no extension, nothing.
+fn uncount<'a, 'info>(
+    e: Option<&mut PoolExt>,
+    key: &Pubkey,
+    p: &PerpPosition,
+    m: &PerpMarket,
+    funding: i128,
+    remaining: &'a [AccountInfo<'info>],
+) -> Result<Option<&'a AccountInfo<'info>>> {
+    let Some(e) = e else { return Ok(None) };
+    let (counted, marker) = pool::counted(e, key, p, remaining)?;
+    pool::sync(e, p.slot, m);
+    if counted {
+        pool::remove(e, p, funding);
+    }
+    Ok(marker)
+}
+
+/// What a close pays on a positive `equity` less its `fee`: (payout, fee charged). `own` is the
+/// pool's own cash (its cash less any deficit), updated.
+///
+/// Without the haircut: the trader first, then the fee, out of the pool's cash, insurance topping it
+/// up, and what neither can pay is a logged shortfall (first come, first served). With the haircut:
+/// paid in full (the fee too) while the pool's assets cover every claim, its cash running into a
+/// deficit against the margins it holds if need be; in a shortfall, insurance covers its share of it
+/// first, and past the insurance the claim is paid at assets over claims, with no fee.
+#[allow(clippy::too_many_arguments)]
+fn pay_claim(e: Option<&mut PoolExt>, reg: &Registry, pool: &Pool, own: &mut i128, equity: i128, fee: u128, account: Pubkey, seq: u64, slot: u8) -> Result<(u128, u128)> {
+    let eq = equity as u128;
+    let fee_due = fee.min(eq);
+    let wanted = eq - fee_due;
+    if let Some(e) = e {
+        if e.rule(RULE_HAIRCUT) {
+            match pool::balance(e, reg, pool, equity) {
+                Some((assets, claims)) if claims > assets => {
+                    let shortfall = (claims - assets) as u128;
+                    let covered = (e.insurance as u128).min(shortfall);
+                    let draw = mul_div_floor(eq, covered, claims as u128)?.min(e.insurance as u128);
+                    e.insurance -= to_u64(draw)?;
+                    *own += draw as i128;
+                    let (payout, fee_charged) = if covered == shortfall {
+                        (wanted, fee_due)
+                    } else {
+                        e.haircuts = e.haircuts.saturating_add(1);
+                        (pool::haircut_payout(eq, assets + e.insurance as i128 + draw as i128, claims), 0)
+                    };
+                    emit!(HaircutApplied {
+                        account,
+                        seq,
+                        claim: to_u64(eq)?,
+                        paid: to_u64(payout)?,
+                        insurance: to_u64(draw)?,
+                        assets: i64::try_from(assets).unwrap_or(i64::MAX),
+                        claims: i64::try_from(claims).unwrap_or(i64::MAX)
+                    });
+                    *own -= (payout + fee_charged) as i128;
+                    return Ok((payout, fee_charged));
+                }
+                Some(_) => {
+                    *own -= eq as i128;
+                    return Ok((wanted, fee_due));
+                }
+                None => pool::mark_inconsistent(e, slot),
+            }
+        }
+        let mut avail = (*own).max(0) as u128;
+        if wanted > avail {
+            let draw = (e.insurance as u128).min(wanted - avail);
+            e.insurance -= to_u64(draw)?;
+            *own += draw as i128;
+            avail += draw;
+        }
+        return Ok(first_come(own, avail, wanted, fee_due, account, seq));
+    }
+    let avail = (*own).max(0) as u128;
+    Ok(first_come(own, avail, wanted, fee_due, account, seq))
+}
+
+/// The trader first, then the fee, out of `avail`; what it cannot pay is a logged shortfall.
+fn first_come(own: &mut i128, avail: u128, wanted: u128, fee_due: u128, account: Pubkey, seq: u64) -> (u128, u128) {
+    let mut payout = wanted;
+    if payout > avail {
+        emit!(SocializedLoss { account, seq, shortfall: (payout - avail).min(u64::MAX as u128) as u64 });
+        payout = avail;
+    }
+    let fee_charged = fee_due.min(avail - payout);
+    *own -= (payout + fee_charged) as i128;
+    (payout, fee_charged)
+}
+
+/// The loss order: the margin goes to the pool; a positive equity pays the fee then the trader, as
+/// `pay_claim` sets out.
 fn close(ctx: Context<ExecutePerp>, index: u64, now: i64, retired: bool) -> Result<()> {
     let m = &mut ctx.accounts.market;
     accrue(m, index, now, !retired)?;
@@ -775,23 +937,23 @@ fn close(ctx: Context<ExecutePerp>, index: u64, now: i64, retired: bool) -> Resu
         m.short_qty = m.short_qty.checked_sub(p.qty).ok_or_else(ov)?;
     }
     let fee = if retired { 0 } else { close_fee(p.qty, index)? };
+    let pool_info = ctx.accounts.pool.to_account_info();
+    let mut e = ext::pool_ext_mut(&pool_info)?;
+    let key = ctx.accounts.position.key();
+    let marker = uncount(e.as_deref_mut(), &key, p, &ctx.accounts.market, funding, ctx.remaining_accounts)?;
     let pool = &mut ctx.accounts.pool;
     pool.total_margin = pool.total_margin.checked_sub(p.margin).ok_or_else(ov)?;
     pool.cash = pool.cash.checked_add(p.margin).ok_or_else(ov)?;
-    let (mut payout, mut fee_charged) = (0u128, 0u128);
-    if equity > 0 {
-        let eq = equity as u128;
-        fee_charged = fee.min(eq);
-        payout = eq - fee_charged;
-        let cash = pool.cash as u128;
-        if payout > cash {
-            emit!(SocializedLoss { account: p.account, seq: p.seq, shortfall: to_u64(payout - cash)? });
-            payout = cash;
-        }
-        fee_charged = fee_charged.min(cash - payout);
-        pool.cash = to_u64(cash - payout - fee_charged)?;
-    }
-    book_fee(fee_charged, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner)?;
+    let mut own = pool::own_cash(pool, e.as_deref());
+    let (payout, fee_charged) = if equity > 0 {
+        let reg = ctx.accounts.registry.load()?;
+        pay_claim(e.as_deref_mut(), &reg, pool, &mut own, equity, fee, p.account, p.seq, p.slot)?
+    } else {
+        (0, 0)
+    };
+    pool::set_own_cash(pool, e.as_deref_mut(), own)?;
+    book_fee(fee_charged, &mut ctx.accounts.pool, &mut ctx.accounts.config, &mut ctx.accounts.trend, &mut ctx.accounts.earner, e.as_deref_mut())?;
+    drop(e);
     let a = &mut ctx.accounts.account;
     a.credit(to_u64(payout)?)?;
     a.open_perps = a.open_perps.saturating_sub(1);
@@ -807,6 +969,9 @@ fn close(ctx: Context<ExecutePerp>, index: u64, now: i64, retired: bool) -> Resu
         payout: to_u64(payout)?,
         retired,
     });
+    if let Some(marker) = marker {
+        pool::close_marker(marker, &ctx.accounts.rent_payer.to_account_info())?;
+    }
     ctx.accounts.position.close(ctx.accounts.rent_payer.to_account_info())
 }
 
@@ -849,6 +1014,8 @@ pub struct Liquidate<'info> {
 /// Anyone removes a position below maintenance at the latest fresh index. The pool keeps the
 /// margin; the liquidator earns 1% of notional (bounded by the equity and the pool), or a small
 /// fixed reward for a position with nothing left. An owner cannot liquidate itself for the reward.
+/// With the haircut on and the pool short, the reward is also at most what a close of the position
+/// would be paid, so a liquidation never takes more than its share from the claims still open.
 pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let index = {
@@ -864,7 +1031,7 @@ pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
     let m = &mut ctx.accounts.market;
     accrue(m, index, now, true)?;
     let p = &ctx.accounts.position;
-    let (equity, _pnl, _funding) = equity_of(p, m, index)?;
+    let (equity, _pnl, funding) = equity_of(p, m, index)?;
     let n = notional(p.qty, index)?;
     require!(equity < i128::try_from(maintenance(p.qty, index)?).map_err(|_| ov())?, TredioError::NotLiquidatable);
     if p.is_long {
@@ -872,12 +1039,25 @@ pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
     } else {
         m.short_qty = m.short_qty.checked_sub(p.qty).ok_or_else(ov)?;
     }
+    let pool_info = ctx.accounts.pool.to_account_info();
+    let mut e = ext::pool_ext_mut(&pool_info)?;
+    let key = ctx.accounts.position.key();
+    let marker = uncount(e.as_deref_mut(), &key, p, &ctx.accounts.market, funding, ctx.remaining_accounts)?;
     let pool = &mut ctx.accounts.pool;
     pool.total_margin = pool.total_margin.checked_sub(p.margin).ok_or_else(ov)?;
     pool.cash = pool.cash.checked_add(p.margin).ok_or_else(ov)?;
-    let cash = pool.cash as u128;
-    let reward = if equity > 0 { (n * LIQUIDATION_REWARD_BPS / BPS).min(equity as u128).min(cash) } else { BAD_DEBT_REWARD.min(cash) };
-    pool.cash = to_u64(cash - reward)?;
+    let own = pool::own_cash(pool, e.as_deref());
+    let cash = own.max(0) as u128;
+    let mut reward = if equity > 0 { (n * LIQUIDATION_REWARD_BPS / BPS).min(equity as u128).min(cash) } else { BAD_DEBT_REWARD.min(cash) };
+    if let Some(e) = e.as_deref_mut().filter(|e| e.rule(RULE_HAIRCUT) && equity > 0) {
+        let reg = ctx.accounts.registry.load()?;
+        match pool::balance(e, &reg, pool, equity) {
+            Some((assets, claims)) => reward = reward.min(pool::haircut_payout(equity as u128, assets + e.insurance as i128, claims)),
+            None => pool::mark_inconsistent(e, p.slot),
+        }
+    }
+    pool::set_own_cash(pool, e.as_deref_mut(), own - reward as i128)?;
+    drop(e);
     ctx.accounts.liquidator.credit(to_u64(reward)?)?;
     let a = &mut ctx.accounts.account;
     a.open_perps = a.open_perps.saturating_sub(1);
@@ -889,6 +1069,9 @@ pub fn liquidate(ctx: Context<Liquidate>) -> Result<()> {
         equity: i64::try_from(equity).map_err(|_| ov())?,
         reward: to_u64(reward)?
     });
+    if let Some(marker) = marker {
+        pool::close_marker(marker, &ctx.accounts.rent_payer.to_account_info())?;
+    }
     ctx.accounts.position.close(ctx.accounts.rent_payer.to_account_info())
 }
 

@@ -4,7 +4,7 @@
 // drift from the ladder around the attention-implied value. Series it stops quoting have their
 // quotes pulled; every few cycles it redeems what it holds in ended series.
 import type { Address, Instruction, KeyPairSigner, Rpc, SolanaRpcApi } from "@solana/kit";
-import { fetchCurrent, PAUSE, pdas, programAccounts, seatTakingAccounts, send, tredio, upProbability, withRemainingAccounts } from "@tredio/sdk";
+import { DEFAULT_FAIR_PARAMS, type FairParams, fetchCurrent, fetchRegistryWithExtension, PAUSE, pdas, programAccounts, seatTakingAccounts, send, tredio, upProbability, withRemainingAccounts } from "@tredio/sdk";
 import { bestOther, BUY, ladderOf, ordersOf, POST_ONLY, type RestingOrder, seatOf, SELL, SIDE_DOWN, SIDE_UP, type Side } from "./book";
 import { explain } from "./config";
 import { bidCost, type Candidate, halfSpreadAt, ladders, type Ladder, needsRequote, pickSeries, type QuoteParams, setsToMint, TOKEN, withoutCrossing } from "./quote";
@@ -53,6 +53,8 @@ export class Engine {
   /** `openOrders` is what rested at the start of the cycle, read from the markets. */
   lastCycle: { at: number; listed: number; quoted: number; requotes: number; openOrders: number; idle: string | null } | null = null;
   quotes: SeriesQuote[] = [];
+  /** The registry's fair-value parameters, as of the last read. */
+  fair: FairParams = DEFAULT_FAIR_PARAMS;
   recent: Sent[] = [];
   errors: Array<{ at: number; error: string }> = [];
   sentCount = 0;
@@ -111,11 +113,13 @@ export class Engine {
 
   private async read() {
     const [reg, series, acct, config] = await Promise.all([
-      tredio.fetchRegistry(this.rpc, this.registry),
+      fetchRegistryWithExtension(this.rpc, this.registry),
       programAccounts(this.rpc, tredio.SERIES_DISCRIMINATOR, tredio.getSeriesDecoder()),
       tredio.fetchTradingAccount(this.rpc, this.account),
       pdas.config().then((a) => tredio.fetchConfig(this.rpc, a)),
     ]);
+    // Quotes rest only within the band of the fair value the program computes, under the registry's parameters.
+    this.fair = reg.fair;
     return { reg: reg.data, series, acct: acct.data, paused: config.data.paused };
   }
 
@@ -209,7 +213,7 @@ export class Engine {
           free -= mint;
         }
 
-        const fairUp = upProbability(p.index, Number(s.data.openingIndex), p.tau);
+        const fairUp = upProbability(p.index, Number(s.data.openingIndex), p.tau, this.fair);
         const half = halfSpreadAt(this.cfg.quote, { tau: p.tau, window: p.window, reportAge: p.reportAge });
         const budget = Math.min(perSeries, units(free + restingBids(v.orders)));
         const want = ladders(fairUp, half, { up: units(up), down: units(down), usdc: budget }, this.cfg.quote);

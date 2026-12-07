@@ -1,7 +1,7 @@
 // What every persona sees, read once for all of them and kept for a few seconds: the registry's
 // trends, each trend's newest series with a market and its best prices, and the coin curves.
 import { type Address, type Decoder, getAddressEncoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
-import { coinSpot, pdas, programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
+import { coinSpot, fetchRegistryWithExtension, pdas, programAccounts, TREDIO_PROGRAM_ADDRESS, tredio, upProbability } from "@tredio/sdk";
 import type { Book, SeriesView, TrendView } from "./plan";
 
 const NO_MARKET = "11111111111111111111111111111111";
@@ -55,7 +55,7 @@ export class WorldReader {
   async read(now: number): Promise<World> {
     if (this.cached && now - this.cached.at < this.ttlSec) return this.cached;
     const [reg, series, curves, config] = await Promise.all([
-      tredio.fetchRegistry(this.rpc, this.registry),
+      fetchRegistryWithExtension(this.rpc, this.registry),
       programAccounts(this.rpc, tredio.SERIES_DISCRIMINATOR, tredio.getSeriesDecoder()),
       programAccounts(this.rpc, tredio.CURVE_DISCRIMINATOR, tredio.getCurveDecoder()),
       pdas.config().then((a) => tredio.fetchConfig(this.rpc, a)),
@@ -82,7 +82,7 @@ export class WorldReader {
       let view: SeriesView | null = null;
       if (sr && b) {
         const opening = Number(sr.data.openingIndex);
-        view = { id: sr.data.id, fairUp: upProbability(index, opening, Number(sr.data.expiry) - now), move: (index - opening) / 1e6, ...b };
+        view = { id: sr.data.id, fairUp: upProbability(index, opening, Number(sr.data.expiry) - now, reg.fair), move: (index - opening) / 1e6, ...b };
       }
       return { number: s.number, slot, index: index / 1e6, tradable: now - Number(s.updatedAt) <= stalenessLimit - FRESH_MARGIN_SEC, series: view, coin: coins.has(s.number) };
     });

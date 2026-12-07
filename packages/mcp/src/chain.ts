@@ -4,7 +4,7 @@
  * trading account owns (found with getProgramAccounts filters on the owner field).
  */
 import { type Address, fetchEncodedAccount, getAddressEncoder, type Decoder, type ReadonlyUint8Array, type Rpc, type SolanaRpcApi } from "@solana/kit";
-import { anchoredBuyTick, anchoredSellTick, fairUpUsdc, Identifiers, pdas, programAccounts, STATUS, tredio } from "@tredio/sdk";
+import { anchoredBuyTick, anchoredSellTick, DEFAULT_FAIR_PARAMS_WAD, type FairParamsWad, fairUpUsdc, fetchRegistryWithExtension, Identifiers, pdas, programAccounts, STATUS, tredio } from "@tredio/sdk";
 import { fromUnits, points, tickPrice, usdc } from "./units";
 
 export interface Deployment {
@@ -39,6 +39,8 @@ export interface LiveTrend {
 export class Chain {
   readonly ids: Identifiers;
   private reg: { at: number; value: Promise<tredio.Registry> } | null = null;
+  /** The registry's fair-value parameters as of its last read (today's constants until the admin sets them). */
+  fair: FairParamsWad = DEFAULT_FAIR_PARAMS_WAD;
   private cfg: { at: number; value: Promise<tredio.Config> } | null = null;
 
   constructor(
@@ -57,7 +59,10 @@ export class Chain {
   /** The registry, cached for a few seconds; `fresh` reads it again. */
   registry(fresh = false): Promise<tredio.Registry> {
     if (fresh || !this.reg || Date.now() - this.reg.at > this.cacheMs) {
-      const value = tredio.fetchRegistry(this.rpc, this.registryAddress).then((a) => a.data);
+      const value = fetchRegistryWithExtension(this.rpc, this.registryAddress).then((a) => {
+        this.fair = a.fairWad;
+        return a.data;
+      });
       value.catch(() => (this.reg = null));
       this.reg = { at: Date.now(), value };
     }
@@ -260,12 +265,12 @@ export function levels(m: tredio.Market, side: BookSide, kind: "bids" | "asks", 
 }
 
 /** The band a session key's orders may fill inside now, or why it may not trade at all. */
-export function sessionBand(r: tredio.Registry, s: tredio.Series, now: number) {
+export function sessionBand(r: tredio.Registry, s: tredio.Series, now: number, fair: FairParamsWad = DEFAULT_FAIR_PARAMS_WAD) {
   const slot = r.slots[s.slot];
   if (!slot || slot.number !== s.trendNumber || slot.status === 0) return { tradable: false, reason: "the trend is no longer in its registry slot", fairUp: null, fairDown: null, up: null, down: null };
   if (s.outcome !== 0 || now >= Number(s.expiry)) return { tradable: false, reason: "the series is past its expiry or settled", fairUp: null, fairDown: null, up: null, down: null };
   const fresh = now - Number(slot.updatedAt) <= Number(r.params.stalenessLimit);
-  const fairUp = fairUpUsdc(slot.index, s.openingIndex, BigInt(Math.max(0, Number(s.expiry) - now)));
+  const fairUp = fairUpUsdc(slot.index, s.openingIndex, BigInt(Math.max(0, Number(s.expiry) - now)), fair);
   const fairDown = 1_000_000n - fairUp;
   const band = (fair: bigint) => ({ fair: usdc(fair), maxBuyPrice: tickPrice(anchoredBuyTick(fair)), minSellPrice: tickPrice(anchoredSellTick(fair)) });
   const reason = slot.status === 3 ? "the trend is retired" : !fresh ? `the index is stale (last observed ${now - Number(slot.updatedAt)} s ago, limit ${Number(r.params.stalenessLimit)} s), so session orders are refused until the next report` : null;

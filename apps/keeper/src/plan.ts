@@ -21,7 +21,9 @@ export type ActionKind =
   | "collect"
   | "closeMarket"
   | "closePosition"
-  | "pruneOrder";
+  | "pruneOrder"
+  | "registerPosition"
+  | "reconcilePerps";
 
 /** One transaction the keeper wants to send; `key` keeps the same work from going out twice. */
 export interface Action {
@@ -160,7 +162,8 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
     const m = s.liveMarkets.get(v.data.id);
     const t = m ? reg.trends.find((x) => x.slot === v.data.slot && x.number === v.data.trendNumber) : undefined;
     if (!m || !t || t.status === "retired" || !fresh(t)) continue;
-    const up = fairUpUsdc(BigInt(t.index), v.data.openingIndex, BigInt(Math.max(0, Number(v.data.expiry) - now)));
+    // The registry's fair-value parameters, as the program's prune reads them (today's constants until set).
+    const up = fairUpUsdc(BigInt(t.index), v.data.openingIndex, BigInt(Math.max(0, Number(v.data.expiry) - now)), reg.ext?.fair);
     for (let b = 0; b < 4 && pruning < MAX_PRUNES; b++) {
       const bids = b % 2 === 0;
       const side = b < 2 ? 0 : 1;
@@ -196,6 +199,42 @@ export function plan(s: Snapshot, cfg: PlanConfig): Action[] {
     if (!series || closing >= MAX_POSITION_CLOSES) continue;
     closing++;
     out.push({ key: `closePos:${p.address}`, kind: "closePosition", reason: "empty position of a finished series", args: { series, position: p.address, rentPayer: p.data.rentPayer } });
+  }
+  out.push(...countPlan(s));
+  return out;
+}
+
+/** Registrations per scan, at most (each one creates a small marker account at the keeper's cost). */
+export const MAX_REGISTRATIONS = 10;
+
+/**
+ * Once the pool is extended, open positions filled before its aggregates began are counted in them
+ * (`register_position`, once per epoch), and every slot listed before that is reconciled
+ * (`reconcile_perps`) once its counted contracts equal its market's, so the admin can turn the haircut on.
+ */
+export function countPlan(s: Snapshot): Action[] {
+  const e = s.poolExt;
+  if (!e) return [];
+  const out: Action[] = [];
+  let registering = 0;
+  for (const p of s.positions) {
+    if (p.data.state !== 1 && p.data.state !== 2) continue;
+    if (p.data.openedAt > e.since || s.legacy.get(p.address) === e.epoch || registering >= MAX_REGISTRATIONS) continue;
+    registering++;
+    out.push({ key: `register:${p.address}`, kind: "registerPosition", reason: `filled before the pool's aggregates began (epoch ${e.epoch})`, args: { position: p.address, trendNumber: p.data.trendNumber } });
+  }
+  if (registering > 0) return out;
+  const reg = s.registry;
+  for (let slot = 0; slot < reg.raw.slots.length; slot++) {
+    const t = reg.raw.slots[slot]!;
+    if (t.status === 0 || BigInt(t.number) >= e.sinceNumber) continue;
+    const agg = e.slots[slot];
+    if (!agg || agg.reconciled === t.number) continue;
+    const m = s.perpMarkets.find((x) => x.data.trendNumber === t.number)?.data;
+    const [lq, sq] = m ? [m.longQty, m.shortQty] : [0n, 0n];
+    const counted = agg.trendNumber === t.number ? [agg.long.qty, agg.short.qty] : [0n, 0n];
+    if (counted[0] !== lq || counted[1] !== sq) continue;
+    out.push({ key: `reconcile:${slot}:${t.number}`, kind: "reconcilePerps", reason: "every open position of the trend is counted", args: { slot, number: t.number } });
   }
   return out;
 }

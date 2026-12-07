@@ -923,6 +923,55 @@
       ]
     },
     {
+      "name": "deposit_insurance",
+      "docs": [
+        "An account's owner adds USDC to the insurance fund in front of the pool."
+      ],
+      "discriminator": [
+        34,
+        221,
+        238,
+        103,
+        190,
+        136,
+        23,
+        194
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "deposit_outcome",
       "discriminator": [
         35,
@@ -2718,6 +2767,71 @@
       ]
     },
     {
+      "name": "reconcile_perps",
+      "docs": [
+        "Anyone records that every open position of the trend in `slot` is counted."
+      ],
+      "discriminator": [
+        79,
+        137,
+        128,
+        114,
+        242,
+        244,
+        89,
+        174
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market"
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        }
+      ]
+    },
+    {
       "name": "redeem_sets",
       "discriminator": [
         111,
@@ -2876,6 +2990,126 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "register_position",
+      "docs": [
+        "Anyone counts an open position filled before the aggregates began, once per epoch."
+      ],
+      "discriminator": [
+        201,
+        164,
+        200,
+        117,
+        178,
+        197,
+        198,
+        92
+      ],
+      "accounts": [
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  101,
+                  114,
+                  112
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.trend_number",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "position",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  115,
+                  105,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.account",
+                "account": "PerpPosition"
+              },
+              {
+                "kind": "account",
+                "path": "position.seq",
+                "account": "PerpPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "marker",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  117,
+                  110,
+                  116,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position"
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     },
     {
       "name": "request_close",
@@ -3050,6 +3284,243 @@
               "name": "PerpRequest"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "reset_perp_aggregates",
+      "docs": [
+        "The admin starts the pool's aggregates over (a new epoch, the haircut off)."
+      ],
+      "discriminator": [
+        220,
+        118,
+        217,
+        73,
+        102,
+        223,
+        39,
+        216
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "resize_pool",
+      "docs": [
+        "Anyone, paying its rent, appends the pool's extension: fills are counted from then on, every rule off."
+      ],
+      "discriminator": [
+        117,
+        208,
+        4,
+        157,
+        100,
+        64,
+        60,
+        19
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "resize_registry",
+      "docs": [
+        "Anyone, paying its rent, appends the registry's extension (every new rule off)."
+      ],
+      "discriminator": [
+        39,
+        148,
+        106,
+        216,
+        45,
+        15,
+        29,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "retire_trend",
+      "docs": [
+        "The admin retires a live trend now, at its last index, as a stale retirement does."
+      ],
+      "discriminator": [
+        177,
+        83,
+        134,
+        187,
+        151,
+        193,
+        245,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        },
+        {
+          "name": "number",
+          "type": "u32"
         }
       ]
     },
@@ -3305,6 +3776,128 @@
               "name": "ConfigUpdate"
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "set_enclave_rule",
+      "docs": [
+        "The admin turns the enclave rule on (the attested signer, a member of the set) or off (the zero key)."
+      ],
+      "discriminator": [
+        6,
+        147,
+        236,
+        57,
+        31,
+        60,
+        122,
+        105
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "attested",
+          "type": "pubkey"
+        },
+        {
+          "name": "fallback_after",
+          "type": "i64"
+        },
+        {
+          "name": "fallback_max_move_bps",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "set_fair_params",
+      "docs": [
+        "The admin sets the fair-value model's parameters (0 keeps today's constant)."
+      ],
+      "discriminator": [
+        20,
+        152,
+        148,
+        157,
+        184,
+        140,
+        189,
+        8
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "variance_per_sec_wad",
+          "type": "u64"
+        },
+        {
+          "name": "changes_per_sec_wad",
+          "type": "u64"
+        },
+        {
+          "name": "drift_per_sec_wad",
+          "type": "i64"
         }
       ]
     },
@@ -3635,6 +4228,79 @@
         {
           "name": "paused",
           "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "set_perp_rules",
+      "docs": [
+        "The admin sets the perp rules (`RULE_HAIRCUT`, `RULE_OPEN_FILLS`) and the insurance share of perp fees."
+      ],
+      "discriminator": [
+        229,
+        90,
+        132,
+        107,
+        250,
+        13,
+        195,
+        240
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "registry"
+        },
+        {
+          "name": "pool",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  111,
+                  108
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "rules",
+          "type": "u64"
+        },
+        {
+          "name": "insurance_fee_bps",
+          "type": "u64"
         }
       ]
     },
@@ -4511,6 +5177,19 @@
       ]
     },
     {
+      "name": "PerpCounted",
+      "discriminator": [
+        188,
+        41,
+        36,
+        196,
+        142,
+        248,
+        134,
+        60
+      ]
+    },
+    {
       "name": "PerpMarket",
       "discriminator": [
         10,
@@ -4630,6 +5309,19 @@
   ],
   "events": [
     {
+      "name": "AccountExtended",
+      "discriminator": [
+        203,
+        222,
+        192,
+        222,
+        44,
+        158,
+        13,
+        192
+      ]
+    },
+    {
       "name": "AccountLabelled",
       "discriminator": [
         223,
@@ -4666,6 +5358,32 @@
         81,
         82,
         12
+      ]
+    },
+    {
+      "name": "AdminRetiredTrend",
+      "discriminator": [
+        103,
+        85,
+        196,
+        53,
+        197,
+        49,
+        179,
+        242
+      ]
+    },
+    {
+      "name": "AggregatesInconsistent",
+      "discriminator": [
+        29,
+        231,
+        164,
+        152,
+        116,
+        211,
+        7,
+        102
       ]
     },
     {
@@ -4760,6 +5478,45 @@
       ]
     },
     {
+      "name": "EnclaveRuleSet",
+      "discriminator": [
+        242,
+        187,
+        77,
+        104,
+        79,
+        75,
+        116,
+        252
+      ]
+    },
+    {
+      "name": "FairParamsSet",
+      "discriminator": [
+        224,
+        53,
+        157,
+        227,
+        181,
+        222,
+        2,
+        6
+      ]
+    },
+    {
+      "name": "FallbackReport",
+      "discriminator": [
+        253,
+        42,
+        169,
+        217,
+        157,
+        25,
+        74,
+        188
+      ]
+    },
+    {
       "name": "FeesSwept",
       "discriminator": [
         96,
@@ -4838,6 +5595,19 @@
       ]
     },
     {
+      "name": "HaircutApplied",
+      "discriminator": [
+        164,
+        37,
+        212,
+        241,
+        86,
+        197,
+        165,
+        79
+      ]
+    },
+    {
       "name": "IndexUpdated",
       "discriminator": [
         57,
@@ -4848,6 +5618,19 @@
         227,
         38,
         114
+      ]
+    },
+    {
+      "name": "InsuranceDeposit",
+      "discriminator": [
+        212,
+        41,
+        212,
+        184,
+        51,
+        168,
+        165,
+        179
       ]
     },
     {
@@ -4874,6 +5657,19 @@
         2,
         169,
         212
+      ]
+    },
+    {
+      "name": "LateOpenFilled",
+      "discriminator": [
+        189,
+        77,
+        14,
+        81,
+        211,
+        216,
+        0,
+        188
       ]
     },
     {
@@ -5007,6 +5803,19 @@
       ]
     },
     {
+      "name": "PerpAggregatesReset",
+      "discriminator": [
+        178,
+        241,
+        103,
+        59,
+        148,
+        109,
+        73,
+        50
+      ]
+    },
+    {
       "name": "PerpRefunded",
       "discriminator": [
         154,
@@ -5033,6 +5842,32 @@
       ]
     },
     {
+      "name": "PerpRulesSet",
+      "discriminator": [
+        171,
+        161,
+        145,
+        121,
+        229,
+        29,
+        208,
+        212
+      ]
+    },
+    {
+      "name": "PerpsReconciled",
+      "discriminator": [
+        196,
+        21,
+        76,
+        150,
+        69,
+        102,
+        34,
+        183
+      ]
+    },
+    {
       "name": "PoolDeposit",
       "discriminator": [
         58,
@@ -5056,6 +5891,19 @@
         97,
         138,
         121
+      ]
+    },
+    {
+      "name": "PositionCounted",
+      "discriminator": [
+        17,
+        28,
+        30,
+        23,
+        179,
+        237,
+        16,
+        54
       ]
     },
     {
@@ -5666,9 +6514,65 @@
       "code": 6071,
       "name": "ReportsPauseNeedsAdmin",
       "msg": "only the admin pauses oracle reports"
+    },
+    {
+      "code": 6072,
+      "name": "RunIdAhead",
+      "msg": "the run id is further ahead of the chain's clock than the lead allows"
+    },
+    {
+      "code": 6073,
+      "name": "NotExtended",
+      "msg": "the account has not been extended yet"
+    },
+    {
+      "code": 6074,
+      "name": "AlreadyExtended",
+      "msg": "the account is already extended"
+    },
+    {
+      "code": 6075,
+      "name": "EnclaveRequired",
+      "msg": "the attested signer must sign this, and has signed within the fallback window"
+    },
+    {
+      "code": 6076,
+      "name": "AttestedNotInSet",
+      "msg": "the attested signer must be a member of the signer set"
+    },
+    {
+      "code": 6077,
+      "name": "CountMarkerMissing",
+      "msg": "a legacy perp position's count marker must be passed"
+    },
+    {
+      "code": 6078,
+      "name": "AlreadyCounted",
+      "msg": "this position is already counted in the pool's aggregates"
+    },
+    {
+      "code": 6079,
+      "name": "NotReconciled",
+      "msg": "a slot's open positions are not all counted in the pool's aggregates"
     }
   ],
   "types": [
+    {
+      "name": "AccountExtended",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "len",
+            "type": "u64"
+          }
+        ]
+      }
+    },
     {
       "name": "AccountLabelled",
       "type": {
@@ -5737,6 +6641,52 @@
           {
             "name": "usdc",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AdminRetiredTrend",
+      "docs": [
+        "A trend the admin retired (`retire_trend`), next to the `StatusChanged` every retirement emits."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "number",
+            "type": "u32"
+          },
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AggregatesInconsistent",
+      "docs": [
+        "The aggregates disagreed with a position or overflowed: the haircut is off until the admin resets them."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
           }
         ]
       }
@@ -6214,6 +7164,81 @@
       }
     },
     {
+      "name": "EnclaveRuleSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "attested",
+            "type": "pubkey"
+          },
+          {
+            "name": "fallback_after",
+            "type": "i64"
+          },
+          {
+            "name": "fallback_max_move_bps",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FairParamsSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "variance_per_sec_wad",
+            "type": "u64"
+          },
+          {
+            "name": "changes_per_sec_wad",
+            "type": "u64"
+          },
+          {
+            "name": "drift_per_sec_wad",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FallbackReport",
+      "docs": [
+        "A report accepted without the attested signer, after it had signed nothing for the fallback window;",
+        "each of its updates stayed within the fallback bound of the trend's anchor."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "run_id",
+            "type": "u64"
+          },
+          {
+            "name": "observed_at",
+            "type": "i64"
+          },
+          {
+            "name": "signers",
+            "type": "u8"
+          },
+          {
+            "name": "attested_signed_at",
+            "docs": [
+              "When the attested signer last signed an accepted report or listing."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "updated",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "FeesSwept",
       "type": {
         "kind": "struct",
@@ -6334,6 +7359,47 @@
       }
     },
     {
+      "name": "HaircutApplied",
+      "docs": [
+        "A close or liquidation priced against the pool's balance sheet in a shortfall: `claim` is the",
+        "position's equity, `paid` what it got (to the trader, or the liquidator's reward), `insurance` what",
+        "insurance gave toward it, `assets` and `claims` the pool's at the time."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "claim",
+            "type": "u64"
+          },
+          {
+            "name": "paid",
+            "type": "u64"
+          },
+          {
+            "name": "insurance",
+            "type": "u64"
+          },
+          {
+            "name": "assets",
+            "type": "i64"
+          },
+          {
+            "name": "claims",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "Holding",
       "type": {
         "kind": "struct",
@@ -6389,6 +7455,26 @@
           {
             "name": "clamped",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InsuranceDeposit",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "from",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "insurance",
+            "type": "u64"
           }
         ]
       }
@@ -6451,6 +7537,46 @@
           },
           {
             "name": "exit_index",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "LateOpenFilled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u64"
+          },
+          {
+            "name": "request_run",
+            "type": "u64"
+          },
+          {
+            "name": "oldest_run",
+            "type": "u64"
+          },
+          {
+            "name": "oldest_index",
+            "type": "u64"
+          },
+          {
+            "name": "latest_run",
+            "type": "u64"
+          },
+          {
+            "name": "latest_index",
+            "type": "u64"
+          },
+          {
+            "name": "entry_index",
             "type": "u64"
           }
         ]
@@ -6983,6 +8109,49 @@
       }
     },
     {
+      "name": "PerpAggregatesReset",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "since",
+            "type": "i64"
+          },
+          {
+            "name": "since_number",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpCounted",
+      "docs": [
+        "A legacy position counted by `register_position`. PDA `[\"counted\", position]`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
       "name": "PerpMarket",
       "type": {
         "kind": "struct",
@@ -7213,6 +8382,46 @@
       }
     },
     {
+      "name": "PerpRulesSet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "rules",
+            "type": "u64"
+          },
+          {
+            "name": "insurance_fee_bps",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerpsReconciled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slot",
+            "type": "u8"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "long_qty",
+            "type": "u128"
+          },
+          {
+            "name": "short_qty",
+            "type": "u128"
+          }
+        ]
+      }
+    },
+    {
       "name": "Pool",
       "type": {
         "kind": "struct",
@@ -7334,6 +8543,34 @@
           {
             "name": "retired",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PositionCounted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "position",
+            "type": "pubkey"
+          },
+          {
+            "name": "trend_number",
+            "type": "u32"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "qty",
+            "type": "u128"
+          },
+          {
+            "name": "epoch",
+            "type": "u64"
           }
         ]
       }

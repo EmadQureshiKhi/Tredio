@@ -62,3 +62,6 @@ __pycache__/
 /tools/
 /video/
 CLAUDE.md
+
+# Account dumps for the cutover rehearsal (scripts/dump-cutover.ts): public devnet data, not tracked
+programs/tests/cutover-dumps/

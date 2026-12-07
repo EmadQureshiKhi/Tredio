@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, getAddressDecoder, getAddressEncoder, getBase58Decoder, getBase64Encoder, getProgramDerivedAddress } from "@solana/kit";
-import { attestationKeys, checkTransaction, createRpc, Identifiers, pnl, programAccountAddresses, readRegistry, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
+import { attestationKeys, checkTransaction, countMarker, createRpc, fundingOwed, Identifiers, pnl, poolExtensionOf, programAccountAddresses, readRegistry, RULE_HAIRCUT, RULE_OPEN_FILLS, signaturesOf, tredio, UPGRADEABLE_LOADER, verifyEnclaveToken } from "@tredio/sdk";
 import { readRpc, rpcRoute } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -147,6 +147,18 @@ if (D.enclave) {
   const verdict = att ? await verifyEnclaveToken(att.token, { signer: att.address, nonce, imageDigest: E.imageDigest, coordinatorKey: E.coordinator }, await attestationKeys()) : null;
   check("The enclave signer's attestation verifies, for a key in the set", !!verdict?.ok && reg.signers.includes(att!.address), verdict ? (verdict.ok ? `${verdict.claims?.hwmodel}, ${verdict.claims?.swname}, image ${E.imageDigest.slice(7, 19)}...` : verdict.problems.join("; ")) : "the enclave did not answer");
 }
+// The registry's extension (after resize_registry): the enclave rule and the fair-value parameters.
+if (!reg.ext) info("Registry extension", "not extended: the enclave rule is off and the fair-value model runs on today's constants");
+else {
+  const x = reg.ext;
+  info("Enclave rule", x.attested ? `on: ${x.attested.slice(0, 6)} signs every report, or after ${x.fallbackAfter} s of silence a fallback report moves each trend at most ${x.fallbackMaxMoveBps / 100}% from its anchor; ${x.fallbackReports} fallback reports` : "off");
+  if (x.attested) {
+    check("The enclave rule's attested signer is in the set and is the enclave's key", reg.signers.includes(x.attested) && x.attested === (D.enclave as { signer?: string } | undefined)?.signer, x.attested);
+    check("Its fallback window is within the settlement tolerance", x.fallbackAfter <= reg.params.settlementTolerance, `${x.fallbackAfter} s, tolerance ${reg.params.settlementTolerance} s`);
+  }
+  const f = x.fair;
+  info("Fair-value parameters", `variance ${((Number(f.variancePerSecWad) * 86_400) / 1e18).toFixed(4)} a day, changes ${((Number(f.changesPerSecWad) * 3_600) / 1e18).toFixed(3)} an hour, drift ${((Number(f.driftPerSecWad) * 86_400) / 1e18).toFixed(4)} a day${x.stored.variancePerSecWad === 0n && x.stored.changesPerSecWad === 0n && x.stored.driftPerSecWad === 0n ? " (today's constants)" : ""}`);
+}
 const live = reg.trends.filter((t) => t.status !== "retired");
 const fresh = live.filter((t) => now - t.updated_at <= reg.params.stalenessLimit);
 info("Live trends", `${live.length} (${fresh.length} fresh within ${reg.params.stalenessLimit} s): ${live.map((t) => `${t.id} ${(t.index / 1e6).toFixed(2)}`).join(", ")}`);
@@ -208,6 +220,8 @@ async function measureMoney() {
   const bytes = answers.flatMap((x) => x.value).map((v) => (v ? b64.encode(v.data[0]) : null));
   const vault = Buffer.from(bytes[0]!).readBigUInt64LE(64);
   const pool = tredio.getPoolDecoder().decode(bytes[1]!);
+  // The pool's extension (after resize_pool): insurance it holds, and a deficit it paid beyond its cash.
+  const poolExt = poolExtensionOf(bytes[1]!);
   const config = tredio.getConfigDecoder().decode(bytes[2]!);
   older.length = 0;
   let at = head.length;
@@ -233,13 +247,14 @@ async function measureMoney() {
     restingBids: sum(markets, (m) => sum([0, 2], (b) => sum(m.data.books[b]!.slice(0, m.data.len[b]!), (o) => (o.size / 1000n) * BigInt(o.tick)))),
     marketFees: sum(markets, (m) => m.data.fees),
     protocolFees: config.fees,
-    perpPool: pool.cash + pool.totalMargin,
+    perpPool: pool.cash - (poolExt?.deficit ?? 0n) + pool.totalMargin,
+    insurance: poolExt?.insurance ?? 0n,
     pendingPerps: sum(perps.filter((p) => p.data.state === 0), (p) => p.data.margin),
     curation: sum(earners, (e) => e.data.claimable),
     coins: sum(curves, (c) => BigInt(c.data.math.reserve + c.data.math.floorReserve + c.data.math.graduationLiquidity + c.data.poolQuote)),
   };
   const owed = Object.values(parts).reduce((a, b) => a + b, 0n);
-  return { accounts, series, markets, perps, parts, owed, vault, pool, fromSlot, toSlot };
+  return { accounts, series, markets, perps, parts, owed, vault, pool, poolExt, fromSlot, toSlot };
 }
 /** Program transactions that landed after `fromSlot` and up to `toSlot`, or null when the newest 1,000 do not reach back that far. */
 async function landedWithin(fromSlot: bigint, toSlot: bigint): Promise<number | null> {
@@ -258,7 +273,7 @@ for (let i = 0; i < 8; i++) {
 }
 const quiet = reads.find((r) => r.landed === 0);
 const money = quiet ?? reads[reads.length - 1]!;
-const { accounts, series, markets, perps, parts, owed, vault, pool } = money;
+const { accounts, series, markets, perps, parts, owed, vault, pool, poolExt } = money;
 // Trading accounts of the first layout (209 bytes, opened in the first devnet trials) keep their USDC at byte 115; the current
 // program cannot read them, so what they hold stays in the vault beyond what it owes.
 const FIRST_LAYOUT_SIZE = 209n;
@@ -290,12 +305,45 @@ for (const p of openPerps) {
   const e = p.data.margin + pnl(p.data, index);
   if (e > 0n) payout += e;
 }
-const poolHolds = pool.cash + pool.totalMargin;
+// Insurance stands in front of the pool and covers a shortfall before any haircut; a deficit is what the
+// pool paid beyond its cash while its assets covered every claim (0 until the haircut is on).
+const poolHolds = pool.cash - (poolExt?.deficit ?? 0n) + pool.totalMargin + (poolExt?.insurance ?? 0n);
 check(
   "The perps pool could pay every open position closed at its trend's index now",
   poolHolds >= payout,
-  `pool ${usdc(poolHolds)} USDC (cash ${usdc(pool.cash)}, margins ${usdc(pool.totalMargin)}) against ${usdc(payout)} owed to ${openPerps.length} open positions${unpriced ? ` (${unpriced} on a trend no longer in the registry not priced)` : ""}`,
+  `pool ${usdc(poolHolds)} USDC (cash ${usdc(pool.cash)}, margins ${usdc(pool.totalMargin)}${poolExt ? `, insurance ${usdc(poolExt.insurance)}, deficit ${usdc(poolExt.deficit)}` : ""}) against ${usdc(payout)} owed to ${openPerps.length} open positions${unpriced ? ` (${unpriced} on a trend no longer in the registry not priced)` : ""}`,
 );
+if (!poolExt) info("Perps pool extension", "not extended: shortfalls are paid first come, first served (resize_pool, then the rules through Squads)");
+else {
+  info(
+    "Perps rules",
+    `haircut ${poolExt.rules & RULE_HAIRCUT ? "on" : "off"}, opens that always fill ${poolExt.rules & RULE_OPEN_FILLS ? "on" : "off"}, insurance share ${poolExt.insuranceFeeBps} bps; ${poolExt.haircuts} closes paid short; aggregates since ${new Date(Number(poolExt.since) * 1000).toISOString()} (epoch ${poolExt.epoch})`,
+  );
+  info("Insurance and the pool's own cash", `insurance ${usdc(poolExt.insurance)} USDC; own cash ${usdc(pool.cash - poolExt.deficit)} (cash ${usdc(pool.cash)} less deficit ${usdc(poolExt.deficit)}), both counted in what is owed above`);
+  // The aggregates: per slot and side, the counted positions' contracts and contracts times entry must equal
+  // the sums over the open positions that count (filled after `since`, or registered in this epoch), and the
+  // funding they owe must be within rounding of each position's.
+  const open = perps.filter((p) => p.data.state === 1 || p.data.state === 2);
+  const legacy = open.filter((p) => p.data.openedAt <= poolExt.since);
+  const markers = legacy.length ? await tredio.fetchAllMaybePerpCounted(rpc, await Promise.all(legacy.map((p) => countMarker(p.address))), { commitment: "confirmed" }) : [];
+  const registered = new Set(legacy.filter((_, i) => markers[i]!.exists && markers[i]!.data.epoch === poolExt.epoch).map((p) => p.address));
+  const counted = open.filter((p) => p.data.openedAt > poolExt.since || registered.has(p.address));
+  const bad: string[] = [];
+  for (let slot = 0; slot < poolExt.slots.length; slot++) {
+    const agg = poolExt.slots[slot]!;
+    for (const [isLong, side] of [[true, agg.long], [false, agg.short]] as const) {
+      const ps = counted.filter((p) => p.data.slot === slot && p.data.isLong === isLong && p.data.trendNumber === agg.trendNumber);
+      const qty = sum(ps, (p) => p.data.qty);
+      const entry = sum(ps, (p) => p.data.qty * p.data.entryIndex);
+      const owedEach = sum(ps, (p) => fundingOwed(p.data.qty, side.synced - p.data.entryFunding));
+      const slack = BigInt(ps.length) + 64n;
+      const off = side.owed > owedEach ? side.owed - owedEach : owedEach - side.owed;
+      if (side.qty !== qty || side.entry !== entry || side.count !== BigInt(ps.length) || off > slack) bad.push(`slot ${slot} ${isLong ? "long" : "short"}: counted ${side.qty} / ${side.count}, positions ${qty} / ${ps.length}, funding owed ${side.owed} vs ${owedEach}`);
+    }
+  }
+  check("The pool's aggregates equal the sums over the open positions they count", bad.length === 0 && poolExt.counted === BigInt(counted.length), bad.length ? bad.slice(0, 3).join("; ") : `${counted.length} counted of ${open.length} open (${legacy.length - registered.size} from before the aggregates not registered yet)`);
+  if (poolExt.rules & RULE_HAIRCUT) check("With the haircut on, every open position is counted", counted.length === open.length, `${counted.length} of ${open.length}`);
+}
 
 console.log("\nSeries");
 const settled = series.filter((s) => s.data.outcome === 1 || s.data.outcome === 2);

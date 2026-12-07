@@ -9,14 +9,20 @@
 //! - `["vault"]`: the USDC token account.
 //! - `["acct", wallet]` or `["acct", sha256(passkey)]`: a trading account.
 //! - `["trend", number]`: a listed trend's description.
+//! - `["counted", position]`: the marker of a perp position counted in the pool's aggregates by
+//!   `register_position` (one filled before they began).
 //!
 //! Keypair accounts (too large for a program to create): the registry, recorded in the config,
 //! and each series' market, recorded in the series.
+//!
+//! The registry and the pool grow only by appending an extension after their bytes (`ext.rs`); an
+//! account not grown yet reads as having none, and every rule an extension holds is off until set.
 use anchor_lang::prelude::*;
 
 pub mod auth;
 pub mod error;
 pub mod events;
+pub mod ext;
 pub mod instructions;
 pub mod math;
 pub mod registry;
@@ -258,5 +264,55 @@ pub mod tredio {
 
     pub fn withdraw_fees(ctx: Context<WithdrawFees>, amount: u64) -> Result<()> {
         admin::withdraw_fees(ctx, amount)
+    }
+
+    /// The admin retires a live trend now, at its last index, as a stale retirement does.
+    pub fn retire_trend(ctx: Context<AdminRegistry>, slot: u8, number: u32) -> Result<()> {
+        oracle::retire_trend(ctx, slot, number)
+    }
+
+    /// Anyone, paying its rent, appends the registry's extension (every new rule off).
+    pub fn resize_registry(ctx: Context<ResizeRegistry>) -> Result<()> {
+        oracle::resize_registry(ctx)
+    }
+
+    /// The admin turns the enclave rule on (the attested signer, a member of the set) or off (the zero key).
+    pub fn set_enclave_rule(ctx: Context<AdminRegistry>, attested: Pubkey, fallback_after: i64, fallback_max_move_bps: i64) -> Result<()> {
+        oracle::set_enclave_rule(ctx, attested, fallback_after, fallback_max_move_bps)
+    }
+
+    /// The admin sets the fair-value model's parameters (0 keeps today's constant).
+    pub fn set_fair_params(ctx: Context<AdminRegistry>, variance_per_sec_wad: u64, changes_per_sec_wad: u64, drift_per_sec_wad: i64) -> Result<()> {
+        oracle::set_fair_params(ctx, variance_per_sec_wad, changes_per_sec_wad, drift_per_sec_wad)
+    }
+
+    /// Anyone, paying its rent, appends the pool's extension: fills are counted from then on, every rule off.
+    pub fn resize_pool(ctx: Context<ResizePool>) -> Result<()> {
+        pool::resize_pool(ctx)
+    }
+
+    /// The admin sets the perp rules (`RULE_HAIRCUT`, `RULE_OPEN_FILLS`) and the insurance share of perp fees.
+    pub fn set_perp_rules(ctx: Context<AdminPoolRules>, rules: u64, insurance_fee_bps: u64) -> Result<()> {
+        pool::set_perp_rules(ctx, rules, insurance_fee_bps)
+    }
+
+    /// The admin starts the pool's aggregates over (a new epoch, the haircut off).
+    pub fn reset_perp_aggregates(ctx: Context<AdminPoolRules>) -> Result<()> {
+        pool::reset_perp_aggregates(ctx)
+    }
+
+    /// Anyone counts an open position filled before the aggregates began, once per epoch.
+    pub fn register_position(ctx: Context<RegisterPosition>) -> Result<()> {
+        pool::register_position(ctx)
+    }
+
+    /// Anyone records that every open position of the trend in `slot` is counted.
+    pub fn reconcile_perps(ctx: Context<ReconcilePerps>, slot: u8) -> Result<()> {
+        pool::reconcile_perps(ctx, slot)
+    }
+
+    /// An account's owner adds USDC to the insurance fund in front of the pool.
+    pub fn deposit_insurance(ctx: Context<DepositInsurance>, amount: u64) -> Result<()> {
+        pool::deposit_insurance(ctx, amount)
     }
 }

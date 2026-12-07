@@ -84,16 +84,16 @@ pub fn require_ed25519_before(ixs: &AccountInfo, signer: &Pubkey, message: &[u8]
     Ok(())
 }
 
-/// Counts distinct keys from `set` that signed `signed`, which must be exactly the bytes
-/// `[offset, offset + signed.len())` of this instruction, across every Ed25519 precompile instruction
-/// before it.
-pub fn count_ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, signed: &[u8]) -> Result<u8> {
+/// Which distinct keys of `set` signed `signed` (bit `i` for `set[i]`), and how many, where `signed`
+/// must be exactly the bytes `[offset, offset + signed.len())` of this instruction, across every
+/// Ed25519 precompile instruction before it.
+pub fn ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, signed: &[u8]) -> Result<(u8, u16)> {
     let (current, data) = this_instruction(ixs)?;
     let len = u16::try_from(signed.len()).map_err(|_| TredioError::WrongMessage)?;
     let end = (offset as usize).checked_add(signed.len()).ok_or(TredioError::WrongMessage)?;
     require!(data.get(offset as usize..end) == Some(signed), TredioError::WrongMessage);
-    let mut seen = [false; 16];
-    require!(set.len() <= seen.len(), TredioError::BadSignerSet);
+    require!(set.len() <= 16, TredioError::BadSignerSet);
+    let mut seen = 0u16;
     let mut valid = 0u8;
     for i in 0..current {
         let ix = load_instruction_at_checked(i as usize, ixs)?;
@@ -106,14 +106,19 @@ pub fn count_ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, sig
                 continue;
             }
             if let Some(slot) = set.iter().position(|s| s.as_ref() == e.key) {
-                if !seen[slot] {
-                    seen[slot] = true;
+                if seen & (1 << slot) == 0 {
+                    seen |= 1 << slot;
                     valid = valid.checked_add(1).ok_or(TredioError::Overflow)?;
                 }
             }
         }
     }
-    Ok(valid)
+    Ok((valid, seen))
+}
+
+/// Counts distinct keys from `set` that signed `signed` (see `ed25519_signers`).
+pub fn count_ed25519_signers(ixs: &AccountInfo, set: &[Pubkey], offset: u16, signed: &[u8]) -> Result<u8> {
+    Ok(ed25519_signers(ixs, set, offset, signed)?.0)
 }
 
 /// A WebAuthn assertion: `auth` = authenticatorData || SHA-256(clientDataJSON), the bytes the

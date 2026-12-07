@@ -89,6 +89,23 @@ fn the_late_close_index_matches_the_model() {
     }
 }
 
+/// What a close is paid against the pool's balance sheet (the haircut of the release of 2026-12-07):
+/// the program's `haircut_payout` against the model's `haircutPay`, whose order independence the model
+/// proves, on random claims, assets and total claims, short and covered.
+#[test]
+fn the_haircut_matches_the_model() {
+    let Some(mut m) = Model::start() else { return };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(29);
+    for _ in 0..3_000 {
+        let claims: u64 = if rng.gen_bool(0.5) { rng.gen_range(1..=1_000) } else { rng.gen_range(1..=100_000_000_000_000) };
+        let claim = rng.gen_range(0..=claims);
+        let assets: u64 = if rng.gen_bool(0.3) { rng.gen_range(claims..=claims.saturating_mul(2)) } else { rng.gen_range(0..=claims) };
+        let program = tredio::instructions::haircut_payout(claim as u128, assets as i128, claims as i128);
+        let model: u128 = m.ask(&format!("haircut {assets} {claims} {claim}")).parse().unwrap();
+        assert_eq!(program, model, "haircut_payout({claim}, {assets}, {claims})");
+    }
+}
+
 /// A seat taken in the compiled program (a maker with random resting bids and asks, partly filled,
 /// whose seat every other maker outbids) leaves its owner exactly what the model's `takeSeat` says.
 #[test]

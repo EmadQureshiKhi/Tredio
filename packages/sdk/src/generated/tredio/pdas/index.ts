@@ -11,6 +11,7 @@ export * from './config';
 export * from './curve';
 export * from './earner';
 export * from './head';
+export * from './marker';
 export * from './mint';
 export * from './openWalletAccountAccount';
 export * from './operator';

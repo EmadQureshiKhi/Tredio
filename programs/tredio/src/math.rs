@@ -166,30 +166,80 @@ pub const CHANGES_PER_SEC_WAD: u128 = UWAD / 600;
 pub const MIN_PROBABILITY_WAD: u128 = 20_000_000_000_000_000;
 pub const MAX_PROBABILITY_WAD: u128 = 980_000_000_000_000_000;
 
+/// The bounds of the admin's fair-value parameters (`set_fair_params`). Log-variance: 0.0001 to 16 a
+/// day (1% to 400% daily volatility); index changes: one a week to one every ten seconds; log drift:
+/// at most 1 a day either way. Within them nothing overflows for a series up to 8 days long.
+pub const MIN_VARIANCE_PER_SEC_WAD: u64 = 100_000_000_000_000 / 86_400;
+pub const MAX_VARIANCE_PER_SEC_WAD: u64 = 16_000_000_000_000_000_000 / 86_400;
+pub const MIN_CHANGES_PER_SEC_WAD: u64 = 1_000_000_000_000_000_000 / 604_800;
+pub const MAX_CHANGES_PER_SEC_WAD: u64 = 1_000_000_000_000_000_000 / 10;
+pub const MAX_DRIFT_PER_SEC_WAD: i64 = 1_000_000_000_000_000_000 / 86_400;
+
+/// The fair-value model's parameters: log-variance per second, index changes per second and log drift
+/// per second (all WAD). The registry's extension holds them; zero there means today's constant (no drift).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FairParams {
+    pub variance_per_sec_wad: u128,
+    pub changes_per_sec_wad: u128,
+    pub drift_per_sec_wad: i128,
+}
+
+impl FairParams {
+    pub const DEFAULT: FairParams = FairParams { variance_per_sec_wad: VARIANCE_PER_SEC_WAD, changes_per_sec_wad: CHANGES_PER_SEC_WAD, drift_per_sec_wad: 0 };
+
+    /// From the registry extension's fields, 0 standing for today's constant.
+    pub fn from_ext(variance: u64, changes: u64, drift: i64) -> Self {
+        FairParams {
+            variance_per_sec_wad: if variance == 0 { VARIANCE_PER_SEC_WAD } else { variance as u128 },
+            changes_per_sec_wad: if changes == 0 { CHANGES_PER_SEC_WAD } else { changes as u128 },
+            drift_per_sec_wad: drift as i128,
+        }
+    }
+
+    /// Each value is 0 (today's constant) or within its bounds.
+    pub fn check(variance: u64, changes: u64, drift: i64) -> Result<()> {
+        let ok = (variance == 0 || (MIN_VARIANCE_PER_SEC_WAD..=MAX_VARIANCE_PER_SEC_WAD).contains(&variance))
+            && (changes == 0 || (MIN_CHANGES_PER_SEC_WAD..=MAX_CHANGES_PER_SEC_WAD).contains(&changes))
+            && (-MAX_DRIFT_PER_SEC_WAD..=MAX_DRIFT_PER_SEC_WAD).contains(&drift);
+        require!(ok, TredioError::BadParams);
+        Ok(())
+    }
+}
+
 /// The probability (WAD) that Up wins: the index ends above its series' opening (ties go Down).
 ///
 /// With probability q = exp(-lambda tau) the index does not change again before expiry, and Up
 /// wins exactly when it is already above the opening; otherwise the index diffuses in log terms
-/// with variance rate sigma^2 and Up wins with probability N(ln(I / I0) / (sigma sqrt(tau))).
-/// Bounded to [0.02, 0.98]. Indexes carry 6 decimals.
+/// with variance rate sigma^2 and drift mu, and Up wins with probability
+/// N((ln(I / I0) + mu tau) / (sigma sqrt(tau))). Bounded to [0.02, 0.98]. Indexes carry 6 decimals.
 pub fn up_probability_wad(index: u64, opening: u64, tau_secs: u64) -> Result<u128> {
+    up_probability_wad_with(index, opening, tau_secs, &FairParams::DEFAULT)
+}
+
+/// `up_probability_wad` under the parameters `f`.
+pub fn up_probability_wad_with(index: u64, opening: u64, tau_secs: u64, f: &FairParams) -> Result<u128> {
     let above: u128 = if index > opening { UWAD } else { 0 };
     let p = if tau_secs == 0 {
         above
     } else {
-        let decay = (CHANGES_PER_SEC_WAD * tau_secs as u128).min(46 * UWAD) as i128;
+        let decay = of(f.changes_per_sec_wad.checked_mul(tau_secs as u128))?.min(46 * UWAD) as i128;
         let stay = exp_wad(-decay)? as u128;
-        (stay * above + (UWAD - stay) * diffuse(index, opening, tau_secs)?) / UWAD
+        (stay * above + (UWAD - stay) * diffuse(index, opening, tau_secs, f)?) / UWAD
     };
     Ok(p.clamp(MIN_PROBABILITY_WAD, MAX_PROBABILITY_WAD))
 }
 
 /// The fair price of one Up token in USDC units (6 decimals).
 pub fn fair_up_usdc(index: u64, opening: u64, tau_secs: u64) -> Result<u128> {
-    Ok(up_probability_wad(index, opening, tau_secs)? / 1_000_000_000_000)
+    fair_up_usdc_with(index, opening, tau_secs, &FairParams::DEFAULT)
 }
 
-fn diffuse(index: u64, opening: u64, tau_secs: u64) -> Result<u128> {
+/// `fair_up_usdc` under the parameters `f`.
+pub fn fair_up_usdc_with(index: u64, opening: u64, tau_secs: u64, f: &FairParams) -> Result<u128> {
+    Ok(up_probability_wad_with(index, opening, tau_secs, f)? / 1_000_000_000_000)
+}
+
+fn diffuse(index: u64, opening: u64, tau_secs: u64, f: &FairParams) -> Result<u128> {
     if opening == 0 {
         return Ok(if index == 0 { 0 } else { UWAD });
     }
@@ -197,14 +247,13 @@ fn diffuse(index: u64, opening: u64, tau_secs: u64) -> Result<u128> {
         return Ok(0);
     }
     let ratio = index as i128 * WAD / opening as i128;
-    let x = ln_wad(ratio)?;
-    let sd = isqrt(of(of(VARIANCE_PER_SEC_WAD.checked_mul(tau_secs as u128))?.checked_mul(UWAD))?) as i128;
+    let x = of(ln_wad(ratio)?.checked_add(of(f.drift_per_sec_wad.checked_mul(tau_secs as i128))?))?;
+    let sd = isqrt(of(of(f.variance_per_sec_wad.checked_mul(tau_secs as u128))?.checked_mul(UWAD))?) as i128;
     if sd == 0 {
         return Ok(if x > 0 { UWAD } else { 0 });
     }
     Ok(norm_cdf(of(x.checked_mul(WAD))? / sd)? as u128)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,5 +339,82 @@ mod tests {
         assert_eq!(fair_up_usdc(60_000_000, 50_000_000, 0).unwrap(), 980_000);
         let mid = fair_up_usdc(50_000_000, 50_000_000, 86_400).unwrap();
         assert!((490_000..=510_000).contains(&mid), "at the money is near 0.5: {mid}");
+    }
+
+    /// The model with variance `var` (per day), `changes` per second and log drift `mu` per day.
+    fn float_model_with(index: f64, opening: f64, tau: f64, var: f64, changes: f64, mu: f64) -> f64 {
+        let above = if index > opening { 1.0 } else { 0.0 };
+        if tau == 0.0 {
+            return above;
+        }
+        let stay = (-(changes * tau).min(46.0)).exp();
+        let sd = (var / 86_400.0 * tau).sqrt();
+        let z = ((index / opening).ln() + mu / 86_400.0 * tau) / sd;
+        let t = 1.0 / (1.0 + 0.3275911 * (z / std::f64::consts::SQRT_2).abs());
+        let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-(z * z) / 2.0).exp();
+        let erf = if z >= 0.0 { y } else { -y };
+        (stay * above + (1.0 - stay) * 0.5 * (1.0 + erf)).clamp(0.02, 0.98)
+    }
+
+    /// Zero parameters are today's constants; other parameters move the model as the float model says.
+    #[test]
+    fn fair_params_default_to_the_constants_and_match_the_float_model() {
+        assert_eq!(FairParams::from_ext(0, 0, 0), FairParams::DEFAULT);
+        for (i, o, tau) in [(50, 50, 3_600), (55, 50, 86_400), (45, 50, 900)] {
+            let a = up_probability_wad(i * 1_000_000, o * 1_000_000, tau).unwrap();
+            let b = up_probability_wad_with(i * 1_000_000, o * 1_000_000, tau, &FairParams::from_ext(0, 0, 0)).unwrap();
+            assert_eq!(a, b);
+        }
+        // A fade of 0.3 a day in log terms, a calmer index (0.09 a day) and a change every 30 minutes.
+        let (var_day, changes, mu_day) = (0.09f64, 1.0 / 1_800.0, -0.3f64);
+        let f = FairParams::from_ext((var_day * 1e18 / 86_400.0) as u64, (changes * 1e18) as u64, (mu_day * 1e18 / 86_400.0) as i64);
+        FairParams::check(f.variance_per_sec_wad as u64, f.changes_per_sec_wad as u64, f.drift_per_sec_wad as i64).unwrap();
+        for (i, o, tau) in [(50.0, 50.0, 3_600.0), (55.0, 50.0, 86_400.0), (45.0, 50.0, 86_400.0), (60.0, 50.0, 604_800.0), (50.0, 50.0, 900.0)] {
+            let got = up_probability_wad_with((i * 1e6) as u64, (o * 1e6) as u64, tau as u64, &f).unwrap() as f64 / 1e18;
+            let want = float_model_with(i, o, tau, var_day, changes, mu_day);
+            assert!((got - want).abs() < 1e-6, "p({i},{o},{tau}) = {got}, want {want}");
+        }
+        // A downward drift lowers Up's value at the money.
+        let flat = up_probability_wad(50_000_000, 50_000_000, 86_400).unwrap();
+        assert!(up_probability_wad_with(50_000_000, 50_000_000, 86_400, &f).unwrap() < flat);
+    }
+
+    /// Exact values under non-default parameters (the SDK's `fair-exact.ts` test holds the same vectors).
+    #[test]
+    fn fair_params_vectors() {
+        let f = FairParams::from_ext(1_041_666_666_666, 555_555_555_555_555, -3_472_222_222_222);
+        let got: Vec<u128> = [(50_000_000u64, 50_000_000u64, 3_600u64), (55_000_000, 50_000_000, 86_400), (50_000_000, 45_000_000, 900), (60_000_000, 50_000_000, 86_400)]
+            .iter()
+            .map(|&(i, o, t)| up_probability_wad_with(i, o, t, &f).unwrap())
+            .collect();
+        println!("fair vectors: {got:?}");
+        assert_eq!(got, FAIR_VECTORS);
+    }
+
+    const FAIR_VECTORS: [u128; 4] = [362_405_427_786_543_214, 247_524_758_503_862_270, 980_000_000_000_000_000, 347_432_564_378_836_275];
+
+    /// At every bound and for a series up to eight days, the model never overflows.
+    #[test]
+    fn fair_params_at_their_bounds_never_overflow() {
+        assert!(FairParams::check(MIN_VARIANCE_PER_SEC_WAD - 1, 0, 0).is_err());
+        assert!(FairParams::check(MAX_VARIANCE_PER_SEC_WAD + 1, 0, 0).is_err());
+        assert!(FairParams::check(0, MIN_CHANGES_PER_SEC_WAD - 1, 0).is_err());
+        assert!(FairParams::check(0, MAX_CHANGES_PER_SEC_WAD + 1, 0).is_err());
+        assert!(FairParams::check(0, 0, MAX_DRIFT_PER_SEC_WAD + 1).is_err());
+        assert!(FairParams::check(0, 0, -MAX_DRIFT_PER_SEC_WAD - 1).is_err());
+        for v in [0, MIN_VARIANCE_PER_SEC_WAD, MAX_VARIANCE_PER_SEC_WAD] {
+            for c in [0, MIN_CHANGES_PER_SEC_WAD, MAX_CHANGES_PER_SEC_WAD] {
+                for d in [-MAX_DRIFT_PER_SEC_WAD, 0, MAX_DRIFT_PER_SEC_WAD] {
+                    FairParams::check(v, c, d).unwrap();
+                    let f = FairParams::from_ext(v, c, d);
+                    for tau in [0u64, 1, 600, 86_400, 7 * 86_400, 8 * 86_400] {
+                        for (i, o) in [(10_000, 100_000_000), (100_000_000, 10_000), (50_000_000, 50_000_000), (1, 100_000_000)] {
+                            let p = up_probability_wad_with(i, o, tau, &f).unwrap_or_else(|e| panic!("({v},{c},{d}) tau {tau} ({i},{o}): {e:?}"));
+                            assert!((MIN_PROBABILITY_WAD..=MAX_PROBABILITY_WAD).contains(&p));
+                        }
+                    }
+                }
+            }
+        }
     }
 }

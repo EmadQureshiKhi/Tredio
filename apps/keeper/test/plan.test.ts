@@ -45,8 +45,9 @@ function snap(over: Partial<Snapshot> = {}, slots: tredio.Slot[] = [slot(1)]): S
     threshold: 3,
     trends: trends.map((t) => ({ ...t, pendingDue: 0 })),
     freeSlots: [],
+    ext: null,
   };
-  return { now: NOW, registry, series: [], heads: [], perpMarkets: [], positions: [], curves: [], expiredMarkets: new Map(), liveMarkets: new Map(), emptyPositions: [], ...over };
+  return { now: NOW, registry, series: [], heads: [], perpMarkets: [], positions: [], curves: [], expiredMarkets: new Map(), liveMarkets: new Map(), emptyPositions: [], poolExt: null, legacy: new Map(), ...over };
 }
 
 const position = (over: Partial<tredio.PerpPosition>) => ({
@@ -135,6 +136,37 @@ describe("the keeper's plan", () => {
     ]);
     // A stale index prunes nothing (the program would refuse).
     expect(plan(snap({ series: [series], liveMarkets: new Map([[3n, m]]) }, [slot(1, { updatedAt: BigInt(NOW - 1000) })]), cfg).filter((a) => a.kind === "pruneOrder")).toEqual([]);
+  });
+
+  test("once the pool is extended, positions from before its aggregates are registered, then the slot is reconciled", () => {
+    const side = (qty: bigint) => ({ qty, entry: 0n, owed: 0n, synced: 0n, count: qty > 0n ? 1n : 0n });
+    const ext = (agg: { long: bigint; reconciled: number }) => ({
+      insurance: 0n,
+      deficit: 0n,
+      rules: 0n,
+      insuranceFeeBps: 0n,
+      since: BigInt(NOW - 100),
+      epoch: 1n,
+      sinceNumber: 2n,
+      counted: 0n,
+      haircuts: 0n,
+      slots: [{ trendNumber: 1, reconciled: agg.reconciled, long: side(agg.long), short: side(0n) }, ...Array.from({ length: 63 }, () => ({ trendNumber: 0, reconciled: 0, long: side(0n), short: side(0n) }))],
+    });
+    const market = { address: A("pm"), data: { trendNumber: 1, longQty: 5n, shortQty: 0n, cumLong: 0n, cumShort: 0n, lastTime: 0n, lastMark: 40_000_000n, bump: 1 } as tredio.PerpMarket };
+    const old = position({ state: 1, qty: 5n, openedAt: BigInt(NOW - 500) });
+    const kinds = (s: Snapshot) => plan(s, cfg).filter((a) => a.kind === "registerPosition" || a.kind === "reconcilePerps").map((a) => a.kind);
+    // No extension: nothing to count.
+    expect(kinds(snap({ positions: [old], perpMarkets: [market] }))).toEqual([]);
+    // Not counted yet: registered; counted in an earlier epoch: registered again.
+    expect(kinds(snap({ positions: [old], perpMarkets: [market], poolExt: ext({ long: 0n, reconciled: 0 }) }))).toEqual(["registerPosition"]);
+    expect(kinds(snap({ positions: [old], perpMarkets: [market], poolExt: ext({ long: 0n, reconciled: 0 }), legacy: new Map([[old.address, 0n]]) }))).toEqual(["registerPosition"]);
+    // Counted in this epoch: the slot's counted contracts match its market, so it is reconciled, once.
+    const counted = { positions: [old], perpMarkets: [market], legacy: new Map([[old.address, 1n]]) };
+    expect(kinds(snap({ ...counted, poolExt: ext({ long: 5n, reconciled: 0 }) }))).toEqual(["reconcilePerps"]);
+    expect(kinds(snap({ ...counted, poolExt: ext({ long: 5n, reconciled: 1 }) }))).toEqual([]);
+    // A position filled after the aggregates began is counted at its fill.
+    const fresh = position({ state: 1, qty: 5n, openedAt: BigInt(NOW - 50) });
+    expect(kinds(snap({ positions: [fresh], perpMarkets: [market], poolExt: ext({ long: 5n, reconciled: 0 }) }))).toEqual(["reconcilePerps"]);
   });
 
   test("empty positions close once their series is finished, at most ten a scan, rent to the payer", () => {

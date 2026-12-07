@@ -189,6 +189,10 @@ const summary = {
   updates: reports.reduce((a, r) => a + r.report!.updates.length, 0),
   checkpointsMatched: covered,
   signedBy: Object.fromEntries(everyMember.map((s) => [s, signerCounts.get(s) ?? 0])),
+  // Reports the registry accepted without the enclave rule's attested signer (its FallbackReport event):
+  // valid, held within the fallback bound, and named here so a reader can see when the enclave was silent.
+  fallbackReports: reports.filter((r) => r.fallback).map((r) => ({ signature: r.signature, runId: r.report!.runId, at: r.blockTime === null ? null : new Date(r.blockTime * 1000).toISOString(), signers: r.payload.signers })),
+  enclaveRule: reg.ext?.attested ? { attested: reg.ext.attested, fallbackAfter: reg.ext.fallbackAfter, fallbackMaxMoveBps: reg.ext.fallbackMaxMoveBps } : null,
   failures,
   firstReport: reports[0]?.signature ?? null,
   lastReport: reports.at(-1)?.signature ?? null,
@@ -199,6 +203,8 @@ console.log(`  ${reports.length} reports (${summary.updates} index updates) and 
 console.log(`  signer set ${reg.threshold} of ${reg.signers.length}; signatures per signer: ${everyMember.map((s) => `${s.slice(0, 6)} ${signerCounts.get(s) ?? 0}`).join(", ")}`);
 for (const c of windowChanges) console.log(`  signer set changed to ${c.threshold} of ${c.signers.length} at ${c.blockTime === null ? `slot ${c.slot}` : new Date(c.blockTime * 1000).toISOString()} (${c.signature.slice(0, 20)}...); earlier reports are judged by the set before it`);
 console.log(`  ${covered} registry checkpoints in the window, each from a verified report`);
+if (summary.enclaveRule) console.log(`  enclave rule on: ${summary.enclaveRule.attested.slice(0, 6)} signs every report, or after ${summary.enclaveRule.fallbackAfter} s of silence a fallback report moves each trend at most ${summary.enclaveRule.fallbackMaxMoveBps / 100}% from its anchor`);
+for (const f of summary.fallbackReports) console.log(`  fallback report (without the enclave) ${f.signature.slice(0, 20)}... run ${f.runId} at ${f.at ?? "?"}`);
 for (const f of failures.slice(0, 20)) console.log(`  FAIL  ${f}`);
 console.log(failures.length ? `audit: ${failures.length} problem(s)` : "audit: every report and listing verifies");
 process.exit(failures.length ? 1 : 0);
