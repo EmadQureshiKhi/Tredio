@@ -107,7 +107,7 @@
     "faucetDailyLimit": 1000000000
   },
   "builds": {
-    "tredio": "094a8db6915dea6bd7ca2a4bee1e1e5c7ac004d0a1ead97f41f5c857a64910df",
+    "tredio": "3d99406e437dbc7ef9278f201ce54626f967f0d1a83f3359a0897fdcbbe37dca",
     "tredio_faucet": "4713b25aa7fa1ee11ebfff0b1440df93d27a2f94ea67905a5798147d27d682cb",
     "how": "solana-verify build --arch v3 (Solana Foundation verifiable-build image, platform tools v1.57, SBPF v3); the hash is solana-verify get-executable-hash"
   },
@@ -139,7 +139,7 @@
     "createdIn": "CGwuMa1XyVprZA1qven9d2svmkTzwWNg19iopkNTCPxKnZLVRhLGzHZsguuNMUmSqm5ok9aNLsbRyDfT5owNPVr",
     "upgrades": {
       "tredio_faucet": "2QkpfXBiVoF61GA3tQvY58yVXdpBiLcZRn6WpWRRKKAF8vBmNQtuos1HWtAfCjtMaguexjxaVi8eD4CQisVoQhZp",
-      "tredio": "4rWnHzzrHaS1okVuCRG1XwVrRup1tR6FepJU8bgpytPh4wkTNxUcyai4VLwbDWrjtJz12f2YmtTzMSQGUQJbY8hc"
+      "tredio": "573ELoWbWTAsmzyqtnDjruDsMgy5bfG4AaVC87jJhmEzcVvHEpmFDRtVBMnqtAfS7nY7f9Zup1dtbXYGeHmEF8cT"
     },
     "admin": "3XY9Tv6y1iLdaFHxWoHmgQWr2vu7TVW9rYdSZJMC9SqgGVDSqMjAC1VZA5aLbPjvefzMgDqNLiwtaAcNB4aySm1M"
   }
