@@ -18,3 +18,14 @@ export function Lockup({ className, glyphColor = "#A49BF0", title = "Tredio" }) 
     </svg>
   );
 }
+
+// The wide wordmark as its six letters (each with its counters), so a page can colour or move them one by one.
+const WIDE_PARTS = WIDE_WORD.split(/(?=M)/).map((s) => s.trim()).filter(Boolean);
+export const WIDE_LETTERS = [
+  WIDE_PARTS[0],
+  WIDE_PARTS[1] + WIDE_PARTS[2],
+  WIDE_PARTS[3],
+  WIDE_PARTS[4] + WIDE_PARTS[5],
+  WIDE_PARTS[6],
+  WIDE_PARTS[7] + WIDE_PARTS[8],
+];

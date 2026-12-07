@@ -1,5 +1,5 @@
 import "./globals.css";
-import { Hanken_Grotesk, Newsreader } from "next/font/google";
+import { Hanken_Grotesk, JetBrains_Mono, Newsreader } from "next/font/google";
 import LenisSmoothScroll from "@/components/Lenis/LenisScroll";
 import PageTransition from "@/components/page-transition/PageTransition";
 import { WaitlistProvider } from "@/components/waitlist/Waitlist";
@@ -11,6 +11,14 @@ import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/config/link
 const sans = Hanken_Grotesk({
   subsets: ["latin", "latin-ext"],
   variable: "--font-body",
+  display: "swap",
+});
+
+// JetBrains Mono (SIL OFL 1.1) for the small technical labels and the dotted ASCII drawings.
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-mono",
   display: "swap",
 });
 
@@ -52,7 +60,7 @@ export const viewport = {
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`${sans.variable} ${serif.variable}`}>
+    <html lang="en" className={`${sans.variable} ${serif.variable} ${mono.variable}`}>
       <body className="antialiased">
         <LenisSmoothScroll />
         <WaitlistProvider>

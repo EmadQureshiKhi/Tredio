@@ -1,11 +1,11 @@
 "use client";
 import React, { useState, useRef, useEffect } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { gsap } from "gsap";
 import { useLenis } from "lenis/react";
 import { APP_URL, NAV_ITEMS } from "@/config/links";
 import useSectionNav from "@/components/hooks/useSectionNav";
+import { LOCKUP_T, LOCKUP_VIEWBOX, LOCKUP_WORD } from "@/components/brand/Logo";
 
 // A label that rolls to its twin on hover, used by the menu and Launch App tabs.
 function RollLabel({ children, className = "" }) {
@@ -98,9 +98,12 @@ export default function Navbar() {
   return (
     <header id="site-header">
       {/* The logo, centred, drawn in the inverse of whatever is behind it. */}
-      <div className="w-full flex items-center origin-top nav-menu-item-first justify-center fixed top-0 z-9999 h-[clamp(40px,3vw,56px)] mix-blend-exclusion invert pointer-events-none max-sm:h-[46px]">
+      <div className="nav-logo w-full flex items-center origin-top nav-menu-item-first justify-center fixed top-0 z-9999 h-[clamp(40px,3vw,56px)] pointer-events-none max-sm:h-[46px]">
         <Link href="/" aria-label="Tredio home" className="flex h-[clamp(14px,1.05vw,20px)] items-center pointer-events-auto max-sm:h-[16px]">
-          <Image src="/assets/svg/tredio-icon-logo.svg" alt="" width={362} height={72} priority className="h-full w-auto invert" />
+          <svg viewBox={LOCKUP_VIEWBOX} className="h-full w-auto" aria-hidden="true">
+            <path d={LOCKUP_T} fill="currentColor" />
+            <path d={LOCKUP_WORD} fill="currentColor" />
+          </svg>
         </Link>
       </div>
 
@@ -146,7 +149,7 @@ export default function Navbar() {
           style={{ clipPath: "circle(0% at 0% 0%)" }}
         >
           <div
-            className={`w-full h-full navbar-clip-path transition-all duration-700 max-sm:!bg-white max-sm:![clip-path:none] origin-top-left ${
+            className={`relative w-full h-full navbar-clip-path transition-all duration-700 max-sm:![clip-path:none] origin-top-left ${
               menuOpen ? "pointer-events-auto" : "pointer-events-none"
             }`}
           >

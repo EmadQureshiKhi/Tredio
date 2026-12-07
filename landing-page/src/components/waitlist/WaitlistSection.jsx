@@ -1,23 +1,35 @@
 "use client";
+import { useEffect, useRef } from "react";
 import WaitlistForm from "./WaitlistForm";
+import { ART } from "@/config/content";
+import { runFx } from "@/lib/fx";
 
-// Just before the footer: where the site stands today and the inline Mainnet waitlist form. The
-// menu's "Waitlist" item scrolls here.
+const STATUE = JSON.stringify({ fx: 0.27, fy: 0.22, zoom: 1.35, contrast: 1.7, shift: 0.045 });
+
+// Just before the footer: where the site stands today and the inline Mainnet waitlist form, beside Athena drawn in a
+// flickering black and white. The menu's "Waitlist" item scrolls here.
 export default function WaitlistSection() {
+  const ref = useRef(null);
+  useEffect(() => runFx(ref.current), []);
+
   return (
-    <section id="waitlist" aria-labelledby="waitlist-heading" className="relative z-[13] w-full bg-[#9C93E8] text-black">
-      <div className="mx-auto grid w-full max-w-[1600px] items-start gap-12 px-[6vw] py-24 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)] lg:gap-[6vw] lg:px-[4vw] lg:py-[9vw]">
+    <section ref={ref} id="waitlist" aria-labelledby="waitlist-heading" className="wl">
+      <div className="wl-glow" aria-hidden="true" />
+      <div className="wl-statue" aria-hidden="true">
+        <canvas data-fx="glitch" data-src={ART("athena")} data-o={STATUE} />
+      </div>
+      <div className="wl-in">
         <div>
-          <p className="font-body text-[12px] font-semibold uppercase tracking-[0.18em] text-black/65">Mainnet waitlist</p>
-          <h2 id="waitlist-heading" className="mt-5 text-balance font-third text-[clamp(40px,5.2vw,96px)] leading-[1.02] tracking-[-0.01em]">
-            Tredio is live on Solana devnet. <span className="text-black/45">Mainnet is next.</span>
+          <p className="eyebrow">Mainnet waitlist</p>
+          <h2 id="waitlist-heading">
+            Tredio is live on Solana devnet. <span>Mainnet is next.</span>
           </h2>
-          <p className="mt-6 max-w-[560px] text-pretty font-body text-[clamp(16px,1.2vw,20px)] leading-[1.55] text-black/75">
+          <p className="lead">
             Every market you can trade today runs on Solana devnet with test USDC. Leave your email and you will hear the moment real attention markets open on mainnet, with early access to the beta.
           </p>
         </div>
-        <div className="w-full lg:pt-[3.2vw]">
-          <WaitlistForm tone="light" />
+        <div>
+          <WaitlistForm tone="dark" />
         </div>
       </div>
     </section>

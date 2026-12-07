@@ -44,10 +44,36 @@
   }
 }
 
-/* The menu overlay's diagonal panel. */
+/* The menu overlay's diagonal panel: the painting's sky, clearing to cloud white where the links sit. */
 .navbar-clip-path {
   clip-path: polygon(0% 0%, 9% 0%, 100% 25.75%, 100% 100%, 65% 100%, 0% 7%);
-  background-color: var(--lavender);
+  background:
+    linear-gradient(200deg, rgba(246, 243, 236, 0) 6%, rgba(246, 243, 236, 0.42) 30%, rgba(246, 243, 236, 0.86) 52%, #f6f3ec 72%),
+    url("/assets/img/menu-sky.webp") center top / cover no-repeat,
+    #8fc0ee;
+}
+@media (max-width: 639px) {
+  .navbar-clip-path {
+    background:
+      linear-gradient(180deg, rgba(246, 243, 236, 0) 0%, rgba(246, 243, 236, 0.75) 26%, #f6f3ec 46%),
+      url("/assets/img/menu-sky.webp") center top / 100% auto no-repeat,
+      #f6f3ec;
+  }
+}
+
+/* The top logo: white over the hero's sky, beige once the film fills the screen, and elsewhere the inverse of
+   whatever is behind it. */
+.nav-logo {
+  color: #fff;
+  mix-blend-mode: difference;
+  transition: color 0.4s;
+}
+body.hero-sky .nav-logo,
+body.hero-full .nav-logo {
+  mix-blend-mode: normal;
+}
+body.hero-full .nav-logo {
+  color: #dacec1;
 }
 
 /* Legal pages: long-form reading text in the site's fonts. */

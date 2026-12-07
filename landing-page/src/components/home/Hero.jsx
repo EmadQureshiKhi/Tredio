@@ -3,12 +3,15 @@ import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import SplitText from "gsap/dist/SplitText";
-import ClipPath from "../ClipPath";
 import { APP_URL } from "@/config/links";
 import { useWaitlist } from "@/components/waitlist/Waitlist";
+import { WIDE_LETTERS, WIDE_VIEWBOX } from "@/components/brand/Logo";
 
-gsap.registerPlugin(ScrollTrigger, SplitText);
+gsap.registerPlugin(ScrollTrigger);
+
+// TRE in a light lavender, DIO in beige, on the deep sky at the foot of the stage.
+const LETTER_FILLS = ["#BDB6F5", "#BDB6F5", "#BDB6F5", "#DACEC1", "#DACEC1", "#DACEC1"];
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
 // Material speaker icons (sound off and sound on).
 const SOUND_OFF_PATH =
@@ -19,13 +22,14 @@ const SOUND_ON_PATH =
 // The hero's film, when there is one ({ src, poster }); without it the hero shows a still of the markets.
 const HERO_FILM = null;
 const HERO_STILL = "/assets/img/hero.webp";
+// The owner's painting of an eye looking through a torn sky (ASSETS.md), 1400 x 589.
+const SKY = "/assets/img/eye-in-the-clouds.webp";
 
 const Hero = () => {
   const waitlist = useWaitlist();
   const videoRef = useRef(null);
   const videoElRef = useRef(null);
   const cursorRef = useRef(null);
-  const clipRef = useRef(null);
   const heroRef = useRef(null);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -45,8 +49,6 @@ const Hero = () => {
   // False once the film fails to load (or is not there yet): the poster stays and the playback
   // controls hide.
   const [hasVideo, setHasVideo] = useState(Boolean(HERO_FILM));
-  // Matches Tailwind's lg breakpoint, where the layout switches to the phone and tablet hero.
-  const isMobile = globalThis.innerWidth < 1024;
 
   const isFullyScaled = scrollProgress >= 0.85;
   const controlsOpacity = Math.min(1, Math.max(0, (scrollProgress - 0.65) / 0.2));
@@ -150,69 +152,84 @@ const Hero = () => {
     return () => observer.disconnect();
   }, []);
 
+  // Wide screens: the film rests just under the painted fingertips and grows to the full screen as the page scrolls.
+  // The top logo is white over the sky and turns beige once the film fills the screen (body classes read by the navbar).
   useEffect(() => {
-    const ctx = gsap.context(() => {
-      const tl = gsap.timeline();
-
-      const splitHero = new SplitText(".hero-text", {
-        type: "lines",
-        aria: "none",
-        linesClass: "lines",
-        mask: "lines",
-      });
-
-      gsap.set(".hero-veil", {
-        delay: 0.2,
-        opacity: 0,
-      });
-
-      tl.from(splitHero.lines, {
-        yPercent: 100,
-        opacity: 0,
-        stagger: 0.2,
-        duration: 1,
-        delay: 1,
-        ease: "power3.out",
-      });
-
-      if (!isMobile) {
-        gsap.fromTo(
-          ".hero-video",
-          { scale: 1 / 3, rotateX: baseRotateX, rotateY: baseRotateY, borderRadius: "4.5vw" },
-          {
-            scale: 1,
-            rotateX: 0,
-            rotateY: 0,
-            borderRadius: "0vw",
-            ease: "power2.out",
-            scrollTrigger: {
-              trigger: "#hero",
-              start: "top top",
-              end: "bottom bottom",
-              scrub: 0.3,
-              immediateRender: false,
-              onUpdate: (self) => {
-                setScrollProgress(self.progress);
-              },
+    const body = document.body;
+    const mm = gsap.matchMedia();
+    mm.add("(min-width: 1024px)", () => {
+      const card = videoRef.current;
+      let tl;
+      const build = () => {
+        tl?.scrollTrigger?.kill();
+        tl?.kill();
+        const vw = window.innerWidth / 100;
+        const H = window.innerHeight;
+        const top = 29.6 * vw;
+        const bottom = H - 18.5 * vw;
+        const s = clamp((bottom - top) / H, 0.2, 0.27);
+        card.style.transformOrigin = `50% ${top / (1 - s)}px`;
+        tl = gsap.timeline({
+          scrollTrigger: {
+            trigger: heroRef.current,
+            start: "top top",
+            end: "bottom bottom",
+            scrub: 0.3,
+            onUpdate: (st) => {
+              setScrollProgress(st.progress);
+              gsap.set(".hx-eye", { scale: 1 + st.progress * 0.07 });
+              gsap.set(".hx-rays", { opacity: 1 - clamp(st.progress * 1.6) });
             },
           },
-        );
-      } else {
-        gsap.set(".hero-video", { scale: 1, rotateX: 0, rotateY: 0, clearProps: "transform" });
-      }
-
-      tl.to(videoRef.current, { opacity: 1 }, "-=0.5");
-
-      // The calls to action rise in after the headline, unless motion is reduced.
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        gsap.from(".hero-cta", { opacity: 0, y: 16, duration: 0.8, delay: 1.6, ease: "power3.out" });
-      }
+        });
+        tl.fromTo(card, { scale: s, borderRadius: "7vw" }, { scale: 1, borderRadius: "0vw", ease: "none", duration: 1 }, 0).to(".hx-copy", { opacity: 0, ease: "none", duration: 0.4 }, 0);
+      };
+      build();
+      const hero = heroRef.current;
+      const logo = ScrollTrigger.create({
+        start: () => hero.offsetTop + (hero.offsetHeight - window.innerHeight) * 0.93,
+        end: () => hero.offsetTop + hero.offsetHeight - window.innerHeight * 0.04,
+        toggleClass: { targets: body, className: "hero-full" },
+      });
+      const sky = ScrollTrigger.create({ trigger: hero, start: "top bottom", end: () => hero.offsetTop + (hero.offsetHeight - window.innerHeight) * 0.93, toggleClass: { targets: body, className: "hero-sky" } });
+      window.addEventListener("resize", build);
+      return () => {
+        window.removeEventListener("resize", build);
+        tl?.scrollTrigger?.kill();
+        tl?.kill();
+        logo.kill();
+        sky.kill();
+        body.classList.remove("hero-full", "hero-sky");
+      };
     });
-    return () => ctx.revert();
-  }, []);
 
-  const baseRotateX = 5;
-  const baseRotateY = -5;
+    // Phones: the logo stays plain white while the painting is under it.
+    mm.add("(max-width: 1023px)", () => {
+      const sky = ScrollTrigger.create({ trigger: heroRef.current, start: "top bottom", end: "bottom top", toggleClass: { targets: body, className: "hero-sky" } });
+      return () => {
+        sky.kill();
+        body.classList.remove("hero-sky");
+      };
+    });
+
+    // The first screen arrives: the painting settles, the light fans out, the letters rise.
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const ctx = gsap.context(() => {
+      gsap.set(".hero-veil", { opacity: 0, delay: 0.2 });
+      if (reduce) return;
+      gsap
+        .timeline({ delay: 0.25 })
+        .from(".hx-eye", { scale: 1.1, opacity: 0, duration: 1.5, ease: "power3.out" })
+        .from(".hx-rays i", { opacity: 0, scaleX: 0.2, duration: 1.3, ease: "power3.out", stagger: { each: 0.09, from: "center" } }, "-=1")
+        .from(".hx-card-in", { opacity: 0, y: 40, duration: 1, ease: "power3.out" }, "-=1")
+        .from(".hx-word path", { y: 330, duration: 1.1, ease: "power3.out", stagger: 0.05 }, "-=1")
+        .from(".hx-l > *, .hx-r", { opacity: 0, y: 18, duration: 0.8, ease: "power2.out", stagger: 0.09 }, "-=.8");
+    }, heroRef);
+    return () => {
+      ctx.revert();
+      mm.revert();
+    };
+  }, []);
 
   const togglePlayPause = () => {
     const video = videoElRef.current;
@@ -266,175 +283,90 @@ const Hero = () => {
     });
   };
 
-  const handleMouseMove = (e) => {
-    if (isFullyScaled) return;
-
-    const video = videoRef.current;
-    const clip = clipRef.current;
-    const hero = heroRef.current;
-    if (!video || !clip || !hero) return;
-
-    const { left, top, width, height } = hero.getBoundingClientRect();
-    const x = e.clientX - left;
-    const y = e.clientY - top;
-
-    const normX = (x - width / 2) / (width / 2);
-    const normY = (y - height / 2) / (height / 2);
-
-    gsap.to(video, {
-      rotateX: baseRotateX - normY * 10,
-      rotateY: baseRotateY + normX * 10,
-      duration: 0.3,
-      ease: "power2.out",
-      overwrite: "auto",
-    });
-
-    gsap.to(clip, {
-      rotateX: baseRotateX + normY * 15,
-      rotateY: baseRotateY - normX * 15,
-      duration: 0.3,
-      ease: "power2.out",
-      overwrite: "auto",
-    });
-  };
-
-  const handleMouseLeave = () => {
-    if (isFullyScaled) return;
-
-    const video = videoRef.current;
-    const clip = clipRef.current;
-    if (video && clip) {
-      gsap.to(video, {
-        rotateX: baseRotateX,
-        rotateY: baseRotateY,
-        duration: 0.5,
-        ease: "power2.out",
-        overwrite: "auto",
-      });
-      gsap.to(clip, {
-        rotateX: baseRotateX,
-        rotateY: baseRotateY,
-        duration: 0.5,
-        ease: "power2.out",
-        overwrite: "auto",
-      });
-    }
-  };
-
   return (
-    <section
-      ref={heroRef}
-      id="hero"
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      className="w-screen h-[200vh] max-lg:h-screen bg-black relative"
-    >
+    <section ref={heroRef} id="hero" className="hx">
       {/* A lavender veil over the first paint, lifted once the page has loaded. */}
       <div className="fixed inset-0 bg-[#9C93E8] pointer-events-none h-full w-full hero-veil z-[99999]"></div>
 
-      <div className="h-screen w-full max-lg:w-screen sticky top-0 max-lg:left-0 overflow-hidden flex justify-center items-center">
-        {/* Below lg the headline, the picture and the intro stack in one screen; a wide but short window (600 px and up, 920 px tall or less) shrinks the picture and the headline so they never overlap. */}
-        <div
-          ref={videoRef}
-          className="h-[60vw] w-[102vw] max-lg:h-[25vh] max-lg:[@media(min-width:600px)_and_(max-height:920px)]:h-[18vh] max-lg:mx-auto max-lg:w-[90vw] opacity-0 hero-video relative z-40 rounded-[4.5vw] overflow-hidden shadow-2xl origin-center max-lg:rounded-[3.5vw]"
-          style={{ transformStyle: "preserve-3d", willChange: "transform" }}
-          onClick={tapTogglesSound && hasVideo ? toggleMute : undefined}
-          data-video-sound={tapTogglesSound && hasVideo ? "" : undefined}
-        >
-          {HERO_FILM ? (
-            // Started from script, with sound when the browser allows it (see the effects above).
-            <video
-              ref={videoElRef}
-              src={HERO_FILM.src}
-              poster={HERO_FILM.poster}
-              preload="auto"
-              loop
-              playsInline
-              aria-label="Tredio product film"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <Image
-              src={HERO_STILL}
-              alt="Tredio's markets: a 3x long attention perp, a Solana Up/Down series with its index chart, an oracle report signed by 4 of 6 signers, and the on-chain order book"
-              fill
-              priority
-              sizes="100vw"
-              className="object-cover"
-            />
-          )}
-          {/* Mobile mute indicator */}
-          <div className={`absolute inset-0 hidden ${hasVideo ? "max-lg:flex" : ""} items-end justify-end p-3 pointer-events-none`}>
-            <div className="w-8 h-8 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-              {isMuted ? (
+      <div className="hx-stage">
+        <Image src={SKY} alt="A painted eye looking through a torn hole in a sky of clouds, three fingers holding the edge" width={1400} height={589} priority sizes="100vw" className="hx-eye" />
+        <div className="hx-rays" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+        <div className="hx-word" aria-hidden="true">
+          <svg viewBox={WIDE_VIEWBOX} fillRule="evenodd">
+            {WIDE_LETTERS.map((d, i) => (
+              <path key={i} d={d} fill={LETTER_FILLS[i]} />
+            ))}
+          </svg>
+        </div>
+
+        <div className="hx-card-in">
+          <div
+            ref={videoRef}
+            className="hx-card"
+            onClick={tapTogglesSound && hasVideo ? toggleMute : undefined}
+            data-video-sound={tapTogglesSound && hasVideo ? "" : undefined}
+          >
+            {HERO_FILM ? (
+              // Started from script, with sound when the browser allows it (see the effects above).
+              <video ref={videoElRef} src={HERO_FILM.src} poster={HERO_FILM.poster} preload="auto" loop playsInline aria-label="Tredio product film" />
+            ) : (
+              <Image
+                src={HERO_STILL}
+                alt="Tredio's markets: a 3x long attention perp, a Solana Up/Down series with its index chart, an oracle report signed by 4 of 6 signers, and the on-chain order book"
+                fill
+                priority
+                sizes="100vw"
+                className="object-cover"
+              />
+            )}
+            {/* Phone and tablet mute indicator */}
+            <div className={`absolute inset-0 hidden ${hasVideo ? "max-lg:flex" : ""} items-end justify-end p-3 pointer-events-none`}>
+              <div className="w-8 h-8 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="white">
-                  <path d={SOUND_OFF_PATH} />
+                  <path d={isMuted ? SOUND_OFF_PATH : SOUND_ON_PATH} />
                 </svg>
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="white">
-                  <path d={SOUND_ON_PATH} />
-                </svg>
-              )}
+              </div>
             </div>
           </div>
         </div>
 
-        <ClipPath clipRef={clipRef} />
-
-        {/* TEXT LAYER */}
-        <div className="absolute inset-0 h-screen w-full flex items-center max-lg:flex-col max-lg:items-start max-lg:justify-between max-lg:pt-[clamp(84px,18vw,120px)] max-lg:pb-[10vw] text-[#101417] justify-between z-20 px-[3vw] max-lg:px-[5vw]">
-          <div>
-            <h1 className="text-[2.5vw] max-lg:text-[clamp(36px,10vw,64px)] max-lg:[@media(min-width:600px)_and_(max-height:920px)]:text-[clamp(32px,6vw,48px)] max-lg:text-white max-lg:[text-shadow:0_1px_14px_rgba(0,0,0,0.5)] font-third leading-[1.1] hero-text max-lg:text-left">
+        <div className="hx-copy">
+          <div className="hx-l">
+            <h1>
               Trade the World&apos;s <br /> Attention
             </h1>
-            <div className="hero-cta mt-[1.7vw] flex flex-wrap items-center gap-[0.6vw] max-lg:mt-5 max-lg:gap-2.5">
-              <a
-                href={APP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-[clamp(36px,2.9vw,52px)] items-center rounded-[clamp(4px,0.35vw,7px)] bg-[#101417] px-[clamp(14px,1.3vw,24px)] font-body text-[clamp(11px,0.75vw,14px)] font-semibold uppercase tracking-[0.12em] text-white transition-colors hover:bg-black max-lg:h-11 max-lg:rounded-full max-lg:bg-[#9C93E8] max-lg:px-5 max-lg:text-[12px] max-lg:text-black"
-              >
+            <div className="hx-cta">
+              <a href={APP_URL} target="_blank" rel="noopener noreferrer" className="pill-btn solid">
                 Launch App
               </a>
-              <button
-                type="button"
-                onClick={waitlist.open}
-                className="inline-flex h-[clamp(36px,2.9vw,52px)] cursor-pointer items-center rounded-[clamp(4px,0.35vw,7px)] border border-[#101417]/60 px-[clamp(14px,1.3vw,24px)] font-body text-[clamp(11px,0.75vw,14px)] font-semibold uppercase tracking-[0.12em] text-[#101417] transition-colors hover:border-[#101417] hover:bg-[#101417]/[0.06] max-lg:h-11 max-lg:rounded-full max-lg:border-white/45 max-lg:bg-black/35 max-lg:px-5 max-lg:text-[12px] max-lg:text-white max-lg:backdrop-blur-sm"
-                data-testid="hero-waitlist"
-              >
+              <button type="button" onClick={waitlist.open} className="pill-btn line" data-testid="hero-waitlist">
                 Join the waitlist
               </button>
             </div>
           </div>
-          <p className="w-[23%] max-lg:w-full max-lg:text-[clamp(15px,4vw,20px)] max-lg:leading-[1.5] max-lg:text-left max-lg:mb-12 max-lg:bg-black/65 max-lg:backdrop-blur-sm max-lg:rounded-2xl max-lg:px-4 max-lg:py-3 text-[1.3vw] leading-[1.35] hero-text text-white">
-            When something starts trending, Tredio opens a market on it. Trade where the attention goes next, from Solflare or a passkey, with no SOL.
-          </p>
+          <p className="hx-r">When something starts trending, Tredio opens a market on it. Trade where the attention goes next, from Solflare or a passkey, with no SOL.</p>
         </div>
 
-        {/* CUSTOM CURSOR PLAY/PAUSE: visible when video is fullscreen */}
+        {/* Play and pause under a round cursor once the film fills the screen */}
         <div
           className="absolute inset-0 z-50 max-lg:hidden"
-          style={{
-            cursor: isFullyScaled && hasVideo ? "none" : "default",
-            pointerEvents: isFullyScaled && hasVideo ? "auto" : "none",
-          }}
+          style={{ cursor: isFullyScaled && hasVideo ? "none" : "default", pointerEvents: isFullyScaled && hasVideo ? "auto" : "none" }}
           onClick={isFullyScaled && hasVideo ? togglePlayPause : undefined}
           data-video-sound=""
           onMouseMove={isFullyScaled ? handleCursorMove : undefined}
           onMouseEnter={() => isFullyScaled && setIsCursorVisible(true)}
           onMouseLeave={() => setIsCursorVisible(false)}
         />
-
         <div
           ref={cursorRef}
-          className="fixed pointer-events-none z-[60] w-[4vw] h-[4vw] rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white text-[0.65vw] font-semibold font-display uppercase tracking-[0.2em] max-lg:hidden"
-          style={{
-            left: 0,
-            top: 0,
-            transform: "translate(-50%, -50%)",
-            opacity: isCursorVisible && isFullyScaled && hasVideo ? 1 : 0,
-            transition: "opacity 0.2s ease",
-          }}
+          className="fixed pointer-events-none z-[60] w-[4vw] h-[4vw] rounded-full bg-white/10 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white max-lg:hidden"
+          style={{ left: 0, top: 0, transform: "translate(-50%, -50%)", opacity: isCursorVisible && isFullyScaled && hasVideo ? 1 : 0, transition: "opacity 0.2s ease" }}
         >
           {needsTap ? (
             <svg width="1.5vw" height="1.5vw" viewBox="0 0 24 24" fill="white" aria-hidden="true">
@@ -452,27 +384,14 @@ const Hero = () => {
           )}
         </div>
 
-        {/* BOTTOM CONTROLS BAR: progress + mute side by side */}
+        {/* Progress and mute, once the film is nearly full */}
         {hasVideo && (
-          <div
-            className="absolute bottom-0 left-0 right-0 z-50 px-8 pb-8 flex flex-row items-center gap-4 max-lg:hidden pointer-events-none"
-            style={{ opacity: controlsOpacity }}
-          >
-            {/* Progress bar */}
-            <div
-              className="flex-1 h-[3px] bg-white/20 rounded-full cursor-pointer group"
-              onClick={handleProgressClick}
-              style={{ pointerEvents: controlsOpacity > 0.1 ? "auto" : "none" }}
-            >
-              <div
-                className="h-full bg-white rounded-full relative"
-                style={{ width: `${videoProgress}%` }}
-              >
+          <div className="absolute bottom-0 left-0 right-0 z-50 px-8 pb-8 flex flex-row items-center gap-4 max-lg:hidden pointer-events-none" style={{ opacity: controlsOpacity }}>
+            <div className="flex-1 h-[3px] bg-white/20 rounded-full cursor-pointer group" onClick={handleProgressClick} style={{ pointerEvents: controlsOpacity > 0.1 ? "auto" : "none" }}>
+              <div className="h-full bg-white rounded-full relative" style={{ width: `${videoProgress}%` }}>
                 <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity" />
               </div>
             </div>
-
-            {/* Mute toggle */}
             <button
               type="button"
               data-video-sound=""
@@ -481,26 +400,20 @@ const Hero = () => {
               style={{ pointerEvents: controlsOpacity > 0.1 ? "auto" : "none" }}
               aria-label={isMuted ? "Unmute video" : "Mute video"}
             >
-              {isMuted ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
-                  <path d={SOUND_OFF_PATH} />
-                </svg>
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
-                  <path d={SOUND_ON_PATH} />
-                </svg>
-              )}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
+                <path d={isMuted ? SOUND_OFF_PATH : SOUND_ON_PATH} />
+              </svg>
             </button>
           </div>
         )}
 
-        {/* TAP FOR SOUND: shown while the browser keeps the video muted */}
+        {/* Tap for sound, while the browser keeps the film muted */}
         {needsTap && hasVideo && (
           <button
             type="button"
             data-video-sound=""
             onClick={turnSoundOn}
-            className={`absolute left-1/2 -translate-x-1/2 ${isFullyScaled ? "bottom-20" : "top-[calc(50%+11.5vw)]"} max-lg:top-[calc(50%+12.5vh+14px)] max-lg:[@media(min-width:600px)_and_(max-height:920px)]:top-[calc(50%+9vh+14px)] max-lg:bottom-auto z-[55] flex items-center gap-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 px-4 py-2 text-white font-body font-semibold uppercase tracking-[0.14em] text-[11px] shadow-lg cursor-pointer transition-transform hover:scale-105 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
+            className={`absolute left-1/2 -translate-x-1/2 ${isFullyScaled ? "bottom-20" : "bottom-[24vw]"} max-lg:hidden z-[55] flex items-center gap-2 rounded-full bg-black/55 backdrop-blur-md border border-white/25 px-4 py-2 text-white font-body font-semibold uppercase tracking-[0.14em] text-[11px] shadow-lg cursor-pointer transition-transform hover:scale-105 active:scale-95`}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="white" aria-hidden="true">
               <path d={SOUND_ON_PATH} />
@@ -508,29 +421,6 @@ const Hero = () => {
             Tap for sound
           </button>
         )}
-
-        {/* SVG DECORATION */}
-        <div className="absolute bottom-5 max-lg:bottom-0 left-0 w-full h-[25%] max-lg:h-[15%] px-[2vw]">
-          <Image
-            width={1000}
-            height={1000}
-            src="/assets/svg/home-hero.svg"
-            alt=""
-            aria-hidden="true"
-            className="absolute bottom-5 max-lg:bottom-[-5vw] left-0 w-full h-full max-lg:px-4 object-contain mix-blend-color-burn opacity-90 z-10"
-          />
-          <Image
-            width={1000}
-            height={1000}
-            src="/assets/svg/home-hero.svg"
-            alt=""
-            aria-hidden="true"
-            className="absolute bottom-5 max-lg:bottom-[-5vw] left-0 w-full h-full max-lg:px-4 object-contain mix-blend-color-burn opacity-90 z-10"
-          />
-        </div>
-
-        {/* LIGHT OVERLAY */}
-        <div className="w-full h-full absolute inset-0 z-15 bg-black/5" />
       </div>
     </section>
   );

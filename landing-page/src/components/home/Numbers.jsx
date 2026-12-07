@@ -1,370 +1,100 @@
 "use client";
-import React, { useRef, useEffect } from "react";
-import Image from "next/image";
+import { useEffect, useRef } from "react";
 import gsap from "gsap";
-import ScrollTrigger from "gsap/dist/ScrollTrigger";
-import { NUMBERS } from "@/config/content";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { NUMBERS, NUMBERS_LEAD } from "@/config/content";
+import { explode } from "@/lib/diagram";
 
 gsap.registerPlugin(ScrollTrigger);
 
-// The numbers: five facts, each with its picture on a tilted card, changing as the page scrolls.
-const Numbers = () => {
-  const imageRefs = useRef([]);
-  const imageWrapperRef = useRef(null);
-  const containerRef = useRef(null);
-  const headingRefs = useRef([]);
-  const contentRefs = useRef([]);
+const pad = (n) => String(n).padStart(2, "0");
 
-  const baseRotateX = 5;
-  const baseRotateY = -5;
-
-  const mids = NUMBERS.map((n) => ({ no: n.number, superScript: n.sup ?? "" }));
-  const heading = NUMBERS.map((n) => n.heading);
-  const content = NUMBERS.map((n) => n.content);
-  const imageSources = NUMBERS.map((n) => n.image);
-  const imageAlts = NUMBERS.map((n) => n.alt);
+// The numbers as the index taken apart: a stack of plates opens as the section arrives, then each step lifts and darkens
+// one plate while its number rolls in below and its story sits beside it.
+export default function Numbers() {
+  const ref = useRef(null);
 
   useEffect(() => {
-    const ctx = gsap.context(() => {
-      const total = heading.length;
-
-      heading.forEach((_, i) => {
-        const startPos = (i / total) * 70;
-        const endPos = startPos + 13.8;
-
-        if (!headingRefs.current[i] || !contentRefs.current[i]) return;
-
-        gsap.set([headingRefs.current[i], contentRefs.current[i]], { y: "8vw", opacity: 0 });
-        if (i === 0) gsap.set([headingRefs.current[i], contentRefs.current[i]], { y: 0, opacity: 1 });
-
-        ScrollTrigger.create({
-          trigger: "#numbers",
-          start: `${startPos}% 20.5%`,
-          end: `${endPos}% 20.5%`,
-
-          onEnter: () => {
-            if (!headingRefs.current[i] || !contentRefs.current[i]) return;
-            if (i > 0) {
-              gsap.fromTo(
-                [headingRefs.current[i], contentRefs.current[i]],
-                { y: "8vw",opacity:0},
-                { y: 0, opacity: 1, duration: 0.5, ease: "power2.out" }
-              );
-
-              // IMAGE CROSSFADE
-              if (imageRefs.current[i - 1]) {
-                gsap.to(imageRefs.current[i - 1], {
-                  opacity: 0,
-                  duration: 0.2,
-                  ease: "power2.out",
-                });
-              }
-              if (imageRefs.current[i]) {
-                gsap.to(imageRefs.current[i], {
-                  opacity: 1,
-                  duration: 0.2,
-                  ease: "power2.out",
-                });
-              }
-            }
-          },
-
-          // === ON LEAVE DOWN (scroll continues) ===
-          onLeave: () => {
-            if (!headingRefs.current[i] || !contentRefs.current[i]) return;
-            if (i < total - 1) {
-              gsap.to([headingRefs.current[i], contentRefs.current[i]], {
-                y: "-8vw",
-                opacity: 0,
-                duration: 0.5,
-                ease: "power2.out",
-              });
-            }
-          },
-
-          // === ON ENTER BACK (scrolling up) ===
-          onEnterBack: () => {
-            if (!headingRefs.current[i] || !contentRefs.current[i]) return;
-            if(i===total-1)
-                return;
-            gsap.fromTo(
-              [headingRefs.current[i], contentRefs.current[i]],
-              { y: "-8vw", opacity:0},
-              { y: 0, opacity: 1, duration: 0.5, ease: "power2.out" }
-            );
-
-            // IMAGE CROSSFADE (scrolling up)
-            
-            if (imageRefs.current[i + 1]) {
-              gsap.to(imageRefs.current[i + 1], {
-                opacity: 0,
-                duration: 0.2,
-                ease: "power2.out",
-              });
-            }
-            if (imageRefs.current[i]) {
-              gsap.to(imageRefs.current[i], {
-                opacity: 1,
-                duration: 0.2,
-                ease: "power2.out",
-              });
-            }
-          },
-
-          // === ON LEAVE BACK (scroll up past item) ===
-          onLeaveBack: () => {
-            if (!headingRefs.current[i] || !contentRefs.current[i]) return;
-            if (i > 0) {
-              gsap.to([headingRefs.current[i], contentRefs.current[i]], {
-                y: "8vw",
-                opacity: 0,
-                duration: 0.5,
-                ease: "power2.out",
-              });
-            }
-          },
-        });
-      });
-
-      // The white column scrolls with the page but its numbers are spaced in vw, while the items above
-      // change at fixed fractions of the section's height, so on its own the column drifts out of step
-      // with them as the screen's shape changes. Shift it as the page scrolls so that number i is
-      // centred behind the card at the middle of item i's window, on every screen.
-      const column = document.querySelector(".mid-nos");
-      const columnNumbers = gsap.utils.toArray(".mid-nos p");
-      if (column && columnNumbers.length === total) {
-        const section = document.querySelector("#numbers");
-        const middleOf = (i) => {
-          const r = section.getBoundingClientRect();
-          return r.top + window.scrollY + ((i / total) * 70 + 6.9) / 100 * r.height - 0.205 * window.innerHeight;
-        };
-        const shiftAt = (i) => {
-          const r = columnNumbers[i].getBoundingClientRect();
-          const centre = r.top + window.scrollY + r.height / 2 - gsap.getProperty(column, "y");
-          return window.innerHeight / 2 + middleOf(i) - centre;
-        };
-        gsap.fromTo(
-          column,
-          { y: () => shiftAt(0) },
-          {
-            y: () => shiftAt(total - 1),
-            ease: "none",
-            scrollTrigger: { start: () => middleOf(0), end: () => middleOf(total - 1), scrub: true, invalidateOnRefresh: true },
-          }
-        );
+    const root = ref.current;
+    // Top plate first in NUMBERS; the diagram builds bottom up.
+    const layers = NUMBERS.map((n, i) => ({ title: n.heading, sub: n.number, tex: n.tex, side: i % 2 ? "l" : "r" })).reverse();
+    const xp = explode(root.querySelector(".nm-xp"), { layers, rule: 6 });
+    const big = root.querySelector(".nm-big");
+    // The rolling numbers are added and removed here, outside React, so the element starts empty.
+    big.replaceChildren(document.createElement("span"));
+    const count = root.querySelector(".nm-count");
+    const h = root.querySelector(".nm-copy h3");
+    const p = root.querySelector(".nm-text");
+    const steps = [...root.querySelectorAll(".nm-steps i")];
+    const n = NUMBERS.length;
+    let cur = -1;
+    const set = (k) => {
+      if (k === cur) return;
+      const dir = k > cur ? 1 : -1;
+      const first = cur < 0;
+      cur = k;
+      xp.active(n - 1 - k);
+      steps.forEach((s, i) => s.classList.toggle("on", i === k));
+      count.textContent = `${pad(k + 1)} / ${pad(n)}`;
+      const old = big.firstElementChild;
+      if (first) {
+        old.textContent = NUMBERS[k].number;
+      } else {
+        const nu = document.createElement("span");
+        nu.textContent = NUMBERS[k].number;
+        big.appendChild(nu);
+        gsap.fromTo(nu, { yPercent: 100 * dir }, { yPercent: 0, duration: 0.7, ease: "power3.out" });
+        gsap.to(old, { yPercent: -100 * dir, duration: 0.7, ease: "power3.out", onComplete: () => old.remove() });
       }
-
-      imageSources.forEach((_, i) => {
-        const midNosElements = document.querySelectorAll(".mid-nos p");
-        const midNosTopElements = document.querySelectorAll(".mid-nos-top p");
-        if (!midNosElements[i] || !midNosTopElements[i]) return;
-
-        gsap.set(midNosTopElements[i], { y: "20vw" });
-        if (i === 0) gsap.set(midNosTopElements[i], { y: 0, opacity: 1 });
-
-        // While a number shows on the card, its white twin sits behind the card; hide the twin so its
-        // edge cannot peek out around the card.
-        const hideBehindCard = (hidden) =>
-          gsap.to(midNosElements[i], { opacity: hidden ? 0 : 1, duration: 0.3, ease: "power2.out", overwrite: "auto" });
-
-        // Same window as the heading, text and picture of item i, so all four always change together.
-        const startPos = (i / total) * 70;
-        ScrollTrigger.create({
-          trigger: "#numbers",
-          start: `${startPos}% 20.5%`,
-          end: `${startPos + 13.8}% 20.5%`,
-
-          onEnter: () => {
-            hideBehindCard(true);
-            if (i > 0) {
-              gsap.fromTo(
-                midNosTopElements[i],
-                { y: "20vw" },
-                { y: 0, opacity: 1, duration: 0.5, ease: "power2.out" }
-              );
-            }
-          },
-
-          onLeave: () => {
-            if (i < total - 1) {
-              hideBehindCard(false);
-              gsap.to(midNosTopElements[i], {
-                y: "-20vw",
-                duration: 0.5,
-                ease: "power2.out",
-              });
-            }
-          },
-
-          onEnterBack: () => {
-            hideBehindCard(true);
-            if(i===total-1)
-                return;
-            gsap.fromTo(
-              midNosTopElements[i],
-              { y: "-20vw" },
-              { y: 0, opacity: 1, duration: 0.5, ease: "power2.out" }
-            );
-          },
-
-          onLeaveBack: () => {
-            hideBehindCard(false);
-            if (i > 0) {
-              gsap.to(midNosTopElements[i], {
-                y: "20vw",
-                duration: 0.5,
-                ease: "power2.out",
-              });
-            }
-          },
-        });
-      });
+      gsap.fromTo(
+        [h, p],
+        { opacity: 0, y: 12 },
+        { opacity: 1, y: 0, duration: 0.5, stagger: 0.06, overwrite: true, onStart: () => ((h.textContent = NUMBERS[k].heading), (p.textContent = NUMBERS[k].content)) },
+      );
+    };
+    set(0);
+    const st = ScrollTrigger.create({
+      trigger: root,
+      start: "top top",
+      end: "bottom bottom",
+      scrub: true,
+      onUpdate: (s) => {
+        // The stack opens over the first tenth of the section, then one layer lights per step.
+        const wide = window.innerWidth >= 1024;
+        xp.gap(`${0.5 + Math.min(1, s.progress / 0.1) * (wide ? 3.6 : 6.4)}vw`);
+        set(Math.min(n - 1, Math.floor((Math.max(0, s.progress - 0.06) / 0.94) * n)));
+      },
     });
-
-    return () => ctx.revert();
+    return () => st.kill();
   }, []);
 
-  const handleMouseMove = (e) => {
-    const container = containerRef.current;
-    const image = imageWrapperRef.current;
-    if (!container || !image) return;
-
-    const { left, top, width, height } = container.getBoundingClientRect();
-    const x = e.clientX - left;
-    const y = e.clientY - top;
-
-    const normX = (x - width / 2) / (width / 2);
-    const normY = (y - height / 2) / (height / 2);
-
-    const rotateY = baseRotateY + normX * 5;
-    const rotateX = baseRotateX - normY * 5;
-
-    gsap.to(image, {
-      rotateX,
-      rotateY,
-      duration: 0.4,
-      ease: "power2.out",
-      overwrite: "auto",
-    });
-  };
-
-  const handleMouseLeave = () => {
-    const image = imageWrapperRef.current;
-    if (!image) return;
-
-    gsap.to(image, {
-      rotateX: baseRotateX,
-      rotateY: baseRotateY,
-      duration: 0.6,
-      ease: "power2.out",
-      overwrite: "auto",
-    });
-  };
-
   return (
-    <section
-      id="numbers"
-      aria-label="Tredio in numbers"
-      ref={containerRef}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={handleMouseLeave}
-      className="w-screen h-[190vh] bg-[#9C93E8] relative z-55"
-    >
-      <div className="h-screen w-full overflow-hidden sticky top-0 flex items-center justify-between px-[5vw] z-2">
-
-        <div
-          ref={imageWrapperRef}
-          className="w-[33vw] bg-black h-[22vw] absolute z-2 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-[1vw] overflow-hidden shadow-2xl"
-          style={{
-            transformStyle: "preserve-3d",
-            transform: `perspective(800px) rotateX(${baseRotateX}deg) rotateY(${baseRotateY}deg)`,
-          }}
-        >
-          {imageSources.map((src, i) => (
-            <Image
-              key={i}
-              ref={(el) => (imageRefs.current[i] = el)}
-              src={src}
-              width={1000}
-              height={1000}
-              alt={imageAlts[i]}
-              sizes="33vw"
-              className="w-full h-full object-cover absolute top-0 left-0 transition-opacity duration-500"
-              style={{ opacity: i === 0 ? 1 : 0 }}
-            />
+    <section ref={ref} id="numbers" className="nm" aria-labelledby="nm-lead">
+      <div className="nm-stage">
+        <p id="nm-lead" className="serif nm-lead">
+          {NUMBERS_LEAD}
+        </p>
+        <div className="nm-xp" aria-hidden="true" />
+        <div className="nm-big" aria-hidden="true" />
+        <div className="nm-copy" aria-live="polite">
+          <p className="mono nm-count">01 / 05</p>
+          <h3>{NUMBERS[0].heading}</h3>
+          <p className="nm-text">{NUMBERS[0].content}</p>
+        </div>
+        <div className="nm-steps" aria-hidden="true">
+          {NUMBERS.map((x) => (
+            <i key={x.number} />
           ))}
         </div>
-
-        <div className="w-[22%]">
-          <div className="h-[9vw] relative overflow-hidden w-full">
-            {heading.map((no, idx) => (
-              <p
-                key={idx}
-                ref={(el) => (headingRefs.current[idx] = el)}
-                className="text-balance text-black text-[2vw] opacity-0 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 leading-[1.2] font-semibold text-center w-full"
-              >
-                {no}
-              </p>
-            ))}
-          </div>
-        </div>
-
-        <div className="w-[22%]">
-          <div className="h-[9vw]  relative overflow-hidden w-full">
-            {content.map((no, idx) => (
-              <p
-                key={idx}
-                ref={(el) => (contentRefs.current[idx] = el)}
-                className="text-pretty text-black w-full text-[1.3vw] opacity-0 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 leading-[1.3] font-medium text-center"
-              >
-                {no}
-              </p>
-            ))}
-          </div>
-        </div>
-
-        <div className="h-[15vw] w-[30vw] overflow-hidden absolute z-4 top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-          <div className="h-full  w-full relative space-y-[1vw] mid-nos-top">
-            {mids.map((n, idx) => (
-              <p
-  key={idx}
-  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 opacity-0 text-[#9C93E8] text-[10vw] font-bold whitespace-nowrap"
->
-  {n.no}<span className="text-[5vw] align-super ml-[0.3vw]">{n.superScript}</span>
-</p>
-
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="w-full h-full absolute top-0 flex justify-center">
-        <div className="w-[30%] h-full pt-[10vw] space-y-[5vw]">
-          <div>
-            <h2 className="text-[2vw] font-display text-black">
-              Attention has a price. Now it has a market.
-            </h2>
-          </div>
-
-          <div className="h-[15vw] w-full flex justify-center">
-            <div aria-hidden="true" className="h-[55vw]  space-y-[2vw] mid-nos">
-              {mids.map((n, idx) => (
-                <p
-                  key={idx}
-                  className="text-white relative h-[12vw] text-[10vw] font-bold text-center"
-                >
-                     <span className="absolute text-white right-[-3vw] top-[1vw] text-[5vw]">
-    {n.superScript}
-  </span>
-                  {n.no}
-                </p>
-              ))}
-            </div>
-          </div>
-        </div>
+        {/* Every number, for readers that do not see the animation. */}
+        <ul className="sr-only">
+          {NUMBERS.map((x) => (
+            <li key={x.number}>
+              {x.number}: {x.heading}. {x.content}
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );
-};
-
-export default Numbers;
+}

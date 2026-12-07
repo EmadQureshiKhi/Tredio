@@ -2,21 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { useLenis } from "lenis/react";
+import "./home.css";
 import Hero from "@/components/home/Hero";
-import About from "@/components/home/About";
+import Statement from "@/components/home/Statement";
+import HowItWorks from "@/components/home/HowItWorks";
 import Navbar from "@/components/header/Navbar";
 import Tracks from "@/components/home/Tracks";
-import Examples from "@/components/home/Examples";
+import Markets from "@/components/home/Markets";
 import Stack from "@/components/home/Stack";
 import Numbers from "@/components/home/Numbers";
 import Launch from "@/components/home/Launch";
 import Footer from "@/components/footer/Footer";
-import AboutMobile from "@/components/mobile/About";
-import HowItWorksMobile from "@/components/mobile/HowItWorks";
-import MobileTracks from "@/components/mobile/MobileTracks";
-import MobileExamples from "@/components/mobile/MobileExamples";
-import MobileNumbers from "@/components/mobile/MobileNumbers";
-import MobileLaunch from "@/components/mobile/MobileLaunch";
 import MobileFooter from "@/components/footer/MobileFooter";
 import WaitlistSection from "@/components/waitlist/WaitlistSection";
 
@@ -32,29 +28,26 @@ export default function Home() {
     return () => clearTimeout(timer);
   }, [lenis]);
 
+  // Every section lays itself out for phones; only the footer has a separate phone version.
   useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth <= 768);
-    };
-
+    const checkMobile = () => setIsMobile(window.innerWidth <= 768);
     checkMobile();
     window.addEventListener("resize", checkMobile);
-
     return () => window.removeEventListener("resize", checkMobile);
   }, []);
 
   return (
     <>
       <Navbar />
-      <main>
+      <main className="home">
         <Hero />
-        {isMobile ? <AboutMobile /> : <About />}
-        {isMobile && <HowItWorksMobile />}
-        {isMobile ? <MobileTracks /> : <Tracks />}
-        {isMobile ? <MobileExamples /> : <Examples />}
+        <Statement />
+        <HowItWorks />
+        <Tracks />
+        <Markets />
         <Stack />
-        {isMobile ? <MobileNumbers /> : <Numbers />}
-        {isMobile ? <MobileLaunch /> : <Launch />}
+        <Numbers />
+        <Launch />
         <WaitlistSection />
       </main>
       {isMobile ? <MobileFooter /> : <Footer />}

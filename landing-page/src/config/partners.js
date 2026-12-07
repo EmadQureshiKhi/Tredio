@@ -1,13 +1,34 @@
 // The "Built with" section: what Tredio runs on and where its attention data comes from.
-// The stack is set as names; the data sources' logo files live in public/assets/logos, each taken
-// unmodified from the vendor's own brand kit or site, with sources and terms in ASSETS.md.
+// Logo files live in public/assets/logos, each taken unmodified from the vendor's own brand kit, site or repository,
+// with sources and terms in ASSETS.md. Lean publishes no logo for dark backgrounds and Solana Verify has no mark,
+// so both are set as names.
 // `ratio` is the logo file's width / height, so every logo can be sized to the same optical area;
 // `scale` corrects for padding and visual weight inside each file; `withName` sets a symbol-only mark beside the name.
 export const STACK = [
-  { name: "Solana", role: "Accounts, markets, the index and settlement", href: "https://solana.com" },
-  { name: "Solflare", role: "The first wallet Tredio offers", href: "https://solflare.com" },
-  { name: "Helius", role: "RPC for the app and every service", href: "https://www.helius.dev" },
-  { name: "Anchor", role: "The framework of both programs", href: "https://www.anchor-lang.com" },
+  {
+    name: "Solana",
+    role: "Accounts, markets, the index and settlement",
+    logo: { src: "/assets/logos/solana-light.svg", ratio: 646 / 96, scale: 0.92 },
+    href: "https://solana.com",
+  },
+  {
+    name: "Solflare",
+    role: "The first wallet Tredio offers",
+    logo: { src: "/assets/logos/solflare-light.svg", ratio: 169 / 40, scale: 0.96 },
+    href: "https://solflare.com",
+  },
+  {
+    name: "Helius",
+    role: "RPC for the app and every service",
+    logo: { src: "/assets/logos/helius-light.svg", ratio: 562 / 118, scale: 0.9 },
+    href: "https://www.helius.dev",
+  },
+  {
+    name: "Anchor",
+    role: "The framework of both programs",
+    logo: { src: "/assets/logos/anchor-light.svg", ratio: 542 / 108, scale: 0.9 },
+    href: "https://www.anchor-lang.com",
+  },
   { name: "Solana Verify", role: "Reproducible builds of the programs", href: "https://github.com/Ellipsis-Labs/solana-verifiable-build" },
   { name: "Lean 4", role: "Proofs about the money rules", href: "https://lean-lang.org" },
 ];
