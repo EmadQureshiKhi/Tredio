@@ -73,27 +73,16 @@
   mask-image: radial-gradient(ellipse 80% 100% at 50% 0%, #000 71%, transparent 100%);
 }
 .hx-rays {
-  position: absolute; top: 0; left: 0; width: 100vw; height: 100vw; pointer-events: none; filter: blur(0.3vw); mix-blend-mode: screen;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 26.5vw, #000 36vw);
-  mask-image: linear-gradient(180deg, transparent 0, transparent 26.5vw, #000 36vw);
+  position: absolute; top: 0; left: 0; width: 100vw; height: 100vw; pointer-events: none; filter: blur(0.55vw); mix-blend-mode: screen;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, transparent 26.5vw, #000 37vw);
+  mask-image: linear-gradient(180deg, transparent 0, transparent 26.5vw, #000 37vw);
 }
-.hx-rays i { position: absolute; inset: 0; transform-origin: 50% 15%; animation: hx-breathe 7s ease-in-out infinite alternate; }
-.hx-rays i:nth-child(1) { clip-path: polygon(50% 15%, -4% 78%, 13% 100%, 22% 100%); background: linear-gradient(180deg, rgba(156, 147, 232, 0) 18%, rgba(170, 160, 240, 0.66) 44%, rgba(156, 147, 232, 0.32) 100%); animation-delay: -1s; }
-.hx-rays i:nth-child(2) { clip-path: polygon(50% 15%, 29% 100%, 38.5% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0.42) 44%, rgba(255, 255, 255, 0.14) 100%); animation-delay: -3.5s; }
-.hx-rays i:nth-child(3) { clip-path: polygon(50% 15%, 45% 100%, 57% 100%); background: linear-gradient(180deg, rgba(210, 205, 250, 0) 18%, rgba(210, 205, 250, 0.58) 42%, rgba(210, 205, 250, 0.26) 100%); animation-delay: -5s; }
-.hx-rays i:nth-child(4) { clip-path: polygon(50% 15%, 63% 100%, 70% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0.38) 44%, rgba(255, 255, 255, 0.12) 100%); animation-delay: -2s; }
-.hx-rays i:nth-child(5) { clip-path: polygon(50% 15%, 79% 100%, 90% 100%, 104% 76%); background: linear-gradient(180deg, rgba(156, 147, 232, 0) 18%, rgba(170, 160, 240, 0.62) 44%, rgba(156, 147, 232, 0.3) 100%); animation-delay: -6s; }
-/* Two thin bright cores inside the fan. */
-.hx-rays i:nth-child(6) { clip-path: polygon(50% 15%, 40.5% 100%, 42.3% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 20%, rgba(255, 255, 255, 0.85) 46%, rgba(255, 255, 255, 0.2) 100%); animation-duration: 5.5s; animation-delay: -2.5s; }
-.hx-rays i:nth-child(7) { clip-path: polygon(50% 15%, 58.6% 100%, 60.2% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 20%, rgba(255, 255, 255, 0.75) 46%, rgba(255, 255, 255, 0.18) 100%); animation-duration: 6.5s; animation-delay: -4s; }
-@keyframes hx-breathe { from { opacity: 0.72; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .hx-rays i { animation: none; } }
-.hx-dust { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 11; pointer-events: none; mix-blend-mode: screen; }
-/* Where the light lands: a soft pool on the wordmark. */
-.hx-pool {
-  position: absolute; left: 50%; bottom: -6vw; width: 86vw; height: 26vw; transform: translateX(-50%); z-index: 9; pointer-events: none; mix-blend-mode: screen;
-  background: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(214, 208, 255, 0.55) 0%, rgba(170, 160, 240, 0.28) 42%, rgba(156, 147, 232, 0) 72%);
-}
+.hx-rays i { position: absolute; inset: 0; transform-origin: 50% 15%; }
+.hx-rays i:nth-child(1) { clip-path: polygon(50% 15%, -4% 78%, 13% 100%, 22% 100%); background: linear-gradient(180deg, rgba(156, 147, 232, 0) 18%, rgba(156, 147, 232, 0.62) 46%, rgba(156, 147, 232, 0.3) 100%); }
+.hx-rays i:nth-child(2) { clip-path: polygon(50% 15%, 29% 100%, 38.5% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0.34) 46%, rgba(255, 255, 255, 0.12) 100%); }
+.hx-rays i:nth-child(3) { clip-path: polygon(50% 15%, 45% 100%, 57% 100%); background: linear-gradient(180deg, rgba(190, 184, 245, 0) 18%, rgba(190, 184, 245, 0.5) 44%, rgba(190, 184, 245, 0.22) 100%); }
+.hx-rays i:nth-child(4) { clip-path: polygon(50% 15%, 63% 100%, 70% 100%); background: linear-gradient(180deg, rgba(255, 255, 255, 0) 18%, rgba(255, 255, 255, 0.3) 46%, rgba(255, 255, 255, 0.1) 100%); }
+.hx-rays i:nth-child(5) { clip-path: polygon(50% 15%, 79% 100%, 90% 100%, 104% 76%); background: linear-gradient(180deg, rgba(156, 147, 232, 0) 18%, rgba(156, 147, 232, 0.58) 46%, rgba(156, 147, 232, 0.28) 100%); }
 .hx-word { position: absolute; left: 0; right: 0; bottom: 1.4vw; padding: 0 2vw; z-index: 10; pointer-events: none; }
 .hx-word svg { width: 100%; height: auto; overflow: visible; display: block; }
 .hx-card {
@@ -126,8 +115,6 @@
   .hx-stage { position: relative; height: auto; min-height: 100svh; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 6vw; }
   .hx-eye { position: relative; width: 100%; height: 72vw; max-height: 62svh; object-position: 50% 30%; flex: none; order: 1; }
   .hx-rays { top: 20vw; height: 160vw; -webkit-mask-image: none; mask-image: none; opacity: 0.8; }
-  .hx-dust { display: none; }
-  .hx-pool { bottom: -10vw; height: 50vw; }
   .hx-card-in { position: relative; inset: auto; z-index: 3; order: 2; }
   .hx-card { position: relative; width: 90vw; height: auto; aspect-ratio: 16 / 10; margin: -16vw auto 0; transform: none !important; border-radius: 4vw; flex: none; }
   .hx-copy { position: relative; inset: auto; padding: 7vw 5vw 2vw; display: flex; flex-direction: column; gap: 5vw; order: 3; }
@@ -156,7 +143,7 @@
   .st h2 { font-size: 9.4vw; }
 }
 
-/* ---------- how it works: the jet over a dotted world, five scenes sliding beneath ---------- */
+/* ---------- how it works: five scenes sliding past over a dotted world ---------- */
 .hw { position: relative; height: 540vh; background: #050507; color: #fff; }
 .hw-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; }
 .hw-ascii { position: absolute; inset: 0; }
@@ -164,22 +151,20 @@
 .hw-ascii canvas.on { opacity: 0.5; }
 .hw-stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(5, 5, 7, 0.35) 0%, rgba(5, 5, 7, 0.1) 30%, rgba(5, 5, 7, 0.55) 70%, #050507 100%); }
 .hw-eye { position: absolute; top: 5.2vw; left: 4.6vw; opacity: 0.6; z-index: 5; }
-.hw-jet { position: absolute; top: 3vh; left: 0; width: 108vw; z-index: 4; pointer-events: none; will-change: transform; }
-.hw-jet img { width: 100%; height: auto; display: block; }
-.hw-track { position: absolute; top: 31vh; left: 0; height: 56vh; display: flex; align-items: stretch; gap: 2.2vw; padding: 0 25vw; z-index: 3; will-change: transform; }
-.hw-card { position: relative; flex: none; width: 50vw; border-radius: 1.3vw; overflow: hidden; background: #111; will-change: transform, opacity; }
+.hw-track { position: absolute; top: 0; left: 0; height: 100%; display: flex; align-items: center; gap: 2.2vw; padding: 0 19vw; z-index: 3; will-change: transform; }
+.hw-card { position: relative; flex: none; width: 62vw; height: 70vh; margin-top: 1vh; border-radius: 1.3vw; overflow: hidden; background: #111; will-change: transform, opacity; }
 .hw-card img { position: absolute; inset: -4% -6%; width: 112%; height: 108%; max-width: none; object-fit: cover; }
 .hw-card::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.12) 46%, rgba(0, 0, 0, 0.84) 100%); }
-.hw-num { position: absolute; top: 1vw; left: 2vw; z-index: 2; font-family: var(--serif); font-style: italic; font-size: 5.4vw; line-height: 1; color: var(--beige); }
-.hw-meta { position: absolute; top: 2.2vw; right: 2vw; z-index: 2; display: flex; gap: 0.5vw; }
+.hw-num { position: absolute; top: 1.1vw; left: 2.2vw; z-index: 2; font-family: var(--serif); font-style: italic; font-size: 6.4vw; line-height: 1; color: var(--beige); }
+.hw-meta { position: absolute; top: 2.4vw; right: 2.2vw; z-index: 2; display: flex; gap: 0.5vw; }
 .hw-meta span {
   padding: 0.45vw 0.9vw; border: 1px solid rgba(255, 255, 255, 0.55); border-radius: 99px; font-size: clamp(9px, 0.7vw, 12px); font-weight: 600; letter-spacing: 0.12em;
   text-transform: uppercase; backdrop-filter: blur(6px); background: rgba(0, 0, 0, 0.2);
 }
 .hw-meta span:first-child { background: var(--beige); color: var(--ink); border-color: var(--beige); }
-.hw-txt { position: absolute; left: 2.2vw; right: 2.2vw; bottom: 2.1vw; z-index: 2; display: grid; grid-template-columns: 1.55fr 1fr; gap: 3vw; align-items: end; }
-.hw-txt h3 { font-weight: 500; font-size: 1.9vw; line-height: 1.14; letter-spacing: -0.012em; }
-.hw-txt p { font-size: 0.95vw; line-height: 1.5; opacity: 0.82; }
+.hw-txt { position: absolute; left: 2.4vw; right: 2.4vw; bottom: 2.3vw; z-index: 2; display: grid; grid-template-columns: 1.55fr 1fr; gap: 3.4vw; align-items: end; }
+.hw-txt h3 { font-weight: 500; font-size: 2.25vw; line-height: 1.13; letter-spacing: -0.012em; }
+.hw-txt p { font-size: 1.02vw; line-height: 1.5; opacity: 0.82; }
 .hw-nav { position: absolute; left: 4.6vw; right: 4.6vw; bottom: 2.6vh; display: flex; align-items: center; gap: 0.7vw; z-index: 5; }
 .hw-nav .rbtn { background: rgba(255, 255, 255, 0.1); color: #fff; }
 .hw-nav .rbtn:hover { background: var(--lav); color: #000; }
@@ -192,9 +177,8 @@
   .hw-stage { position: relative; height: auto; overflow: visible; }
   .hw-stage::after, .hw-ascii, .hw-nav { display: none; }
   .hw-eye { position: relative; top: auto; left: auto; padding: 0 5vw; }
-  .hw-jet { position: relative; top: auto; width: 190vw; margin: 4vw 0 6vw -30vw; transform: none !important; }
-  .hw-track { position: relative; top: auto; height: auto; flex-direction: column; gap: 5vw; padding: 0 5vw; transform: none !important; }
-  .hw-card { width: auto; aspect-ratio: 4 / 5; border-radius: 4vw; transform: none !important; opacity: 1 !important; }
+  .hw-track { position: relative; top: auto; height: auto; flex-direction: column; gap: 5vw; padding: 6vw 5vw 0; transform: none !important; }
+  .hw-card { width: auto; height: auto; margin-top: 0; aspect-ratio: 4 / 5; border-radius: 4vw; transform: none !important; opacity: 1 !important; }
   .hw-card img { transform: none !important; }
   .hw-num { top: 3vw; left: 4.5vw; font-size: 15vw; }
   .hw-meta { top: 5vw; right: 4.5vw; gap: 6px; }
@@ -300,21 +284,15 @@
   .mc-body p { font-size: clamp(19px, 5.2vw, 26px); }
 }
 
-/* ---------- built with: cells light under the cursor; pulses run up the traces from the data to the stack ---------- */
+/* ---------- built with: a soft light follows the cursor across the cells ---------- */
 .bw-cell { position: relative; isolation: isolate; }
-.bw-cell::before, .bw-cell::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.4s; }
-.bw-cell::before { z-index: -1; background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), rgba(156, 147, 232, 0.2), transparent 62%); }
+.bw-cell::before, .bw-cell::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 0.5s; }
+.bw-cell::before { z-index: -1; background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 50%), rgba(156, 147, 232, 0.07), transparent 70%); }
 .bw-cell::after {
-  padding: 1px; background: radial-gradient(220px circle at var(--mx, 50%) var(--my, 50%), rgba(214, 209, 250, 0.95), rgba(156, 147, 232, 0.35) 40%, transparent 65%);
+  padding: 1px; background: radial-gradient(150px circle at var(--mx, 50%) var(--my, 50%), rgba(201, 195, 245, 0.42), transparent 72%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
 .bw-lit .bw-cell::before, .bw-lit .bw-cell::after { opacity: 1; }
-.bw-traces { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.bw-traces .tr-line { fill: none; stroke: rgba(156, 147, 232, 0.38); stroke-width: 1; }
-.bw-traces .tr-pad { fill: #09090b; stroke: rgba(156, 147, 232, 0.55); stroke-width: 1; }
-.bw-traces .tr-pulse { fill: none; stroke: #d6d1fa; stroke-width: 1.6; stroke-linecap: round; filter: drop-shadow(0 0 4px rgba(156, 147, 232, 0.95)); animation: bw-pulse var(--dur, 2.6s) linear infinite; animation-delay: var(--delay, 0s); }
-@keyframes bw-pulse { from { stroke-dashoffset: 0; } to { stroke-dashoffset: var(--len); } }
-@media (prefers-reduced-motion: reduce) { .bw-traces .tr-pulse { animation: none; opacity: 0; } }
 
 /* ---------- numbers: the index taken apart, one layer a number ---------- */
 .nm { position: relative; height: 560vh; background: var(--lav); color: var(--ink); }

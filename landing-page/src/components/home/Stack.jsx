@@ -73,61 +73,13 @@ function Group({ title, items }) {
   );
 }
 
-// Traces between the cells, one per column, drawn from where the cells are: each runs up from a cell to the one above
-// it (across the two groups too), with solder pads at both ends and a pulse travelling up, from the data to the stack.
-function drawTraces(box, svg) {
-  const base = box.getBoundingClientRect();
-  const cells = [...box.querySelectorAll(".bw-cell")].map((el) => {
-    const r = el.getBoundingClientRect();
-    return { x: r.left - base.left + r.width / 2, top: r.top - base.top, bottom: r.bottom - base.top };
-  });
-  const cols = new Map();
-  cells.forEach((c) => {
-    const key = Math.round(c.x / 8);
-    if (!cols.has(key)) cols.set(key, []);
-    cols.get(key).push(c);
-  });
-  const parts = [];
-  let n = 0;
-  cols.forEach((col) => {
-    col.sort((a, b) => a.top - b.top);
-    for (let i = 1; i < col.length; i++) {
-      const a = col[i - 1];
-      const b = col[i];
-      const y0 = b.top;
-      const y1 = a.bottom;
-      const len = y0 - y1;
-      if (len < 6) continue;
-      // Across the wider gap between the groups, a small jog halfway, as on a board.
-      const jog = n % 2 ? 14 : -14;
-      const mid = y1 + len * 0.5;
-      const long = len > 40;
-      const d = long ? `M${b.x} ${y0}V${mid + 7}l${jog} -7V${y1 + 10}l${-jog} -7V${y1}` : `M${b.x} ${y0}V${y1}`;
-      const total = long ? len + 2 * Math.hypot(14, 7) - 14 : len;
-      parts.push(
-        `<path class="tr-line" d="${d}"/><path class="tr-pulse" d="${d}" style="--len:${-(total + 40)}px;--dur:${2.2 + (n % 3) * 0.5}s;--delay:${(n * 0.37) % 2.4}s" stroke-dasharray="18 ${Math.round(total + 40)}"/>` +
-          `<circle class="tr-pad" cx="${b.x}" cy="${y0}" r="3"/><circle class="tr-pad" cx="${a.x}" cy="${y1}" r="3"/>`,
-      );
-      n++;
-    }
-  });
-  svg.setAttribute("viewBox", `0 0 ${base.width} ${base.height}`);
-  svg.innerHTML = parts.join("");
-}
-
-// "Built with": the network and services Tredio runs on, and the sources its attention index reads. Cells light up
-// under the cursor (the light spills onto their neighbours), and pulses run up the traces from the data to the stack.
+// "Built with": the network and services Tredio runs on, and the sources its attention index reads. A soft light follows
+// the cursor across the cells.
 export default function Stack() {
   const boxRef = useRef(null);
-  const svgRef = useRef(null);
 
   useEffect(() => {
     const box = boxRef.current;
-    const svg = svgRef.current;
-    const draw = () => drawTraces(box, svg);
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(box);
     let raf = 0;
     const move = (e) => {
       cancelAnimationFrame(raf);
@@ -148,7 +100,6 @@ export default function Stack() {
       box.addEventListener("pointerleave", leave);
     }
     return () => {
-      ro.disconnect();
       cancelAnimationFrame(raf);
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerenter", enter);
@@ -173,7 +124,6 @@ export default function Stack() {
         </div>
 
         <div ref={boxRef} className="relative mt-14 lg:mt-[5vw]">
-          <svg ref={svgRef} className="bw-traces" aria-hidden="true" />
           <Group title="Runs on" items={STACK} />
           <Group title="Attention data" items={DATA_SOURCES} />
         </div>

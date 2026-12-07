@@ -11,8 +11,8 @@ gsap.registerPlugin(ScrollTrigger);
 const ROMAN = ["I", "II", "III", "IV", "V"];
 const ASCII = JSON.stringify({ cell: 12, fg: "#9C93E8", invert: true, gamma: 1.25, lo: 0.12 });
 
-// How it works. Wide screens: a tall section with a sticky stage. The jet flies left across the top on its flare while
-// five scenes slide beneath it, and behind them the current scene is drawn again in dots. Phones stack the scenes.
+// How it works. Wide screens: a tall section with a sticky stage where five scenes slide past, and behind them the
+// current scene is drawn again in dots. Phones stack the scenes.
 export default function HowItWorks() {
   const ref = useRef(null);
   const goRef = useRef(() => {});
@@ -28,7 +28,6 @@ export default function HowItWorks() {
       const cards = [...root.querySelectorAll(".hw-card")];
       const ticks = [...root.querySelectorAll(".hw-ticks b")];
       const arts = [...root.querySelectorAll(".hw-ascii canvas")];
-      const jet = root.querySelector(".hw-jet");
       const n = cards.length;
       let cur = -1;
       const st = ScrollTrigger.create({
@@ -38,7 +37,7 @@ export default function HowItWorks() {
         scrub: true,
         onUpdate: (s) => {
           const pos = s.progress * (n - 1);
-          const stepPx = (52.2 * window.innerWidth) / 100;
+          const stepPx = (64.2 * window.innerWidth) / 100;
           gsap.set(track, { x: -pos * stepPx });
           cards.forEach((c, i) => {
             const d = Math.min(1, Math.abs(i - pos));
@@ -46,8 +45,6 @@ export default function HowItWorks() {
             gsap.set(c.querySelector("img"), { xPercent: (i - pos) * 5 });
           });
           ticks.forEach((t, i) => gsap.set(t, { scaleX: clamp01(pos - i + 1) }));
-          // The jet's nose travels from the right of the screen to its left edge; its flare trails off to the right.
-          gsap.set(jet, { x: `${62 - s.progress * 66}vw`, y: Math.sin(s.progress * 9) * 4 });
           const k = Math.round(pos);
           if (k !== cur) {
             cur = k;
@@ -80,10 +77,6 @@ export default function HowItWorks() {
         <p id="hw-heading" className="eyebrow hw-eye">
           How it works
         </p>
-        <div className="hw-jet" aria-hidden="true">
-          {/* eslint-disable-next-line @next/next/no-img-element -- a wide transparent strip, sized by the stage */}
-          <img src="/assets/img/jet-strip.webp" alt="" width={1590} height={240} />
-        </div>
         <div className="hw-track">
           {HOW_IT_WORKS.map((h, i) => (
             <article key={h.label} className="hw-card">
