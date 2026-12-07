@@ -402,12 +402,14 @@ export class Oracle {
       this.log({ name, enclave: enclaveReason }, "listing without the enclave's signature: not submitted");
       return { tx: null, refusedItems };
     }
-    // With the enclave rule on and the enclave signing recently, a report without its signature would be
-    // refused: when the enclave refused some items (still counting a new reading, say), those are dropped and
-    // the rest asked again, so they go out with its signature and the others follow once it has counted them.
+    // With the enclave rule on, an enclave that answered and refused some items (still counting a new reading,
+    // or a count that failed) is up: those items are dropped and the rest asked again, so they go out with its
+    // signature and the others follow once it has counted them. Host signatures alone go out only when the
+    // enclave did not answer or refused outright; the program takes them only after five minutes of its
+    // silence, which a quiet board reaches between reports, so a live enclave's refusal of one item must not
+    // become a fallback report (one did on 2026-12-07 at 05:20 UTC, after a LunarCrush timeout).
     const enclaveItems = enclaveSigned === false && enclaveReason ? refusedItemsOf([enclaveReason]) : new Set<number>();
-    const ruleHolds = this.enclaveRule !== null && atSec - this.enclaveRule.attestedSignedAt < this.enclaveRule.fallbackAfter;
-    if (proposal.kind === "report" && ruleHolds && enclaveItems.size > 0) {
+    if (proposal.kind === "report" && this.enclaveRule !== null && enclaveItems.size > 0) {
       this.log({ name, enclave: enclaveReason, dropping: [...enclaveItems] }, "the enclave refused items: asking again without them");
       return { tx: null, refusedItems: enclaveItems };
     }

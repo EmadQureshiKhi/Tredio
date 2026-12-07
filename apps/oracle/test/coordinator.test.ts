@@ -175,7 +175,7 @@ describe("the enclave's signature goes on chain whenever the enclave signs", () 
     expect(o.lastProposal?.enclaveSigned).toBe(false);
   });
 
-  test("with the enclave rule on and the enclave signing lately, items it is still counting are dropped instead of going out without it", async () => {
+  test("with the enclave rule on, items the enclave refuses are dropped instead of going out without it, however long since it last signed", async () => {
     // As in production: the hosts turn, so a standby stands in beside the counting enclave and four hosts sign.
     const f = fleet({ "https://enclave": "counting" });
     const o = await recordingFor(f, { hedgeMs: 50, rotationSec: 300 });
@@ -186,12 +186,18 @@ describe("the enclave's signature goes on chain whenever the enclave signs", () 
     expect([...r.refusedItems]).toEqual([0]);
     expect(o.lastProposal?.signatures).toBe(4);
     expect(o.sent).toHaveLength(0);
-    // Silent for longer than the fallback time: the hosts' report goes out for the program to judge.
+    // A quiet board: nothing signed for longer than the fallback time, yet the enclave answered, so it is up.
     o.enclaveRule = { attestedSignedAt: 1_796_325_000 - 400, fallbackAfter: 300 };
-    expect((await o.propose(proposal, bytes, f.signers)).tx).toBe("tx1");
+    expect([...(await o.propose(proposal, bytes, f.signers)).refusedItems]).toEqual([0]);
+    expect(o.sent).toHaveLength(0);
     // The rule off: as before, the hosts' report goes out.
     o.enclaveRule = null;
-    expect((await o.propose(proposal, bytes, f.signers)).tx).toBe("tx2");
+    expect((await o.propose(proposal, bytes, f.signers)).tx).toBe("tx1");
+    // The enclave down (no answer) with the rule on: the hosts' report goes out for the program to judge.
+    const down = fleet({ "https://enclave": "hang" });
+    const o2 = await recordingFor(down, { hedgeMs: 50, signerTimeoutMs: 300, rotationSec: 300 });
+    o2.enclaveRule = { attestedSignedAt: 1_796_325_000 - 400, fallbackAfter: 300 };
+    expect((await o2.propose(proposal, bytes, down.signers)).tx).toBe("tx1");
   });
 
   test("a listing goes out only with the enclave's signature", async () => {
