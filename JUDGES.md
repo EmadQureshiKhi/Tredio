@@ -7,12 +7,12 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 ## Known limits, first
 
 - Devnet only, with test USDC; almost all trading is the team's labelled house and demo accounts (the status page and `pnpm verify` count trading accounts by label).
-- The team runs all six signers, the coordinator and the multisig's member keys; four signers acting together could sign any value (the 20% clamp limits each report, not each hour), and the hourly public audit names who signed what.
-- Four keys sign in practice: the coordinator asks the enclave and signers 1 to 3 first, and signers 4 and 5 stand in only when one of those refuses, fails or is slow; the enclave is not required for a report, since any four of the six reach the threshold.
+- The team runs all six signers, the coordinator and the multisig's member keys. Since 2026-12-07 every report needs the attested enclave's signature (the enclave rule, Squads proposal 23): the team's five host keys can sign without it only once the enclave has signed nothing for five minutes, and then move each trend at most 20% from the last index the enclave signed; the program marks such fallback reports and the hourly public audit names them.
+- Four keys sign each report: the enclave always and three of the five hosts, from a window that slides by one host every five minutes, so every host signs through the day and the public audit shows all six.
 - The coordinator chooses when to report; signers refuse readings they count differently, terms the listing does not bind and windows older than ones they signed, but it can hold a new reading back for a while.
 - A trend few people discuss can still be moved by many Bluesky accounts: one account moves it under half a point however much it posts, a hundred new accounts about 12 points.
 - Anyone counting a raw source can estimate a new reading before the index takes it: about two hours for LunarCrush (with their own key), minutes for a Wikipedia day.
-- One perps pool backs every trend; a winning close the pool cannot pay in full is paid what it holds, first come, until a pro-rata haircut behind an insurance fund replaces that before mainnet.
+- One perps pool backs every trend. Since 2026-12-07 an insurance fund stands in front of it (5,000 test USDC and a tenth of each perp fee), and a close the pool cannot pay in full is paid pro rata, the same in any order (a Lean theorem and a fuzz property; a position under water that nobody liquidated is the exception). The open-interest caps keep a shortfall out of reach on devnet, so the haircut is tested in LiteSVM.
 - The program's fair-value model assumes an index can move every ten minutes; held readings move it less often.
 - The most-discussed trends sit near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88), where the method's sources saturate, which leaves Up series and longs on them little room; a wider scale would be a method change.
 - No independent audit of the program yet; [SECURITY.md](SECURITY.md) lists every review round's findings and what was fixed.

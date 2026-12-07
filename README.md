@@ -30,7 +30,7 @@ You trade that score with attention perps and with Up/Down series on Tredio's ow
 
 Tredio runs on Solana devnet with test USDC.
 Every balance there is a test asset with no monetary value.
-The team runs all six signers, the coordinator and the multisig's keys; four keys sign each report in practice, and the enclave is not required for one ([JUDGES.md](JUDGES.md#known-limits-first) lists the limits first).
+The team runs all six signers, the coordinator and the multisig's keys; every report needs the attested enclave's signature unless the enclave has been silent for five minutes, and every host signs in turn ([JUDGES.md](JUDGES.md#known-limits-first) lists the limits first).
 
 ## Why trade attention
 
@@ -75,7 +75,7 @@ Any Blink client can open the same action (`solana-action:https://api.tredio.bid
 1. **Radar.** The backend reads LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, Wikipedia pageviews, Hacker News and Nansen flows, and proposes trends, which a language model helps review.
    A reading counts until its source sends a newer one, so an index changes only when a new reading arrives, never with the clock alone (a move the clock made could be computed ahead and traded at the next report; [index method](apps/oracle/docs/index-method.md)).
    GDELT news counts were part of the blend until 2026-12-06 and are out: through shared server addresses they came back only now and then, often a tenth of the day before.
-2. **Oracle.** Every signer that signs a report has recomputed its indexes, counted every reading again at its source over the same window with the terms the trend's listing binds, and read the chain itself; the coordinator asks four of the six first (the enclave and three hosts) and the others only in place of one that refuses or is slow. The six: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check; the enclave reads its LunarCrush keys from Secret Manager, which releases them only to its exact image.
+2. **Oracle.** Every signer that signs a report has recomputed its indexes, counted every reading again at its source over the same window with the terms the trend's listing binds, and read the chain itself; the coordinator asks four of the six first, the enclave always and three of the five hosts from a window that turns every five minutes, so every host signs through the day; the others sign only in place of one that refuses, fails or is slow, and the program refuses a report without the enclave's signature unless the enclave has been silent for five minutes. The six: five on their own machines in five regions, and one inside a Google Cloud Confidential Space enclave whose attestation anyone can check; the enclave reads its LunarCrush keys from Secret Manager, which releases them only to its exact image.
    Signers answer only requests the coordinator signed over the exact body, so no signer holds a secret that opens another.
    The coordinator submits a report once four have signed, as one transaction: an Ed25519 precompile instruction carrying the signatures, then `submit_report` over the same bytes.
 3. **Registry.** The program counts distinct members of its signer set whose signatures cover exactly the report it received, clamps each move, and keeps a 96-point history for every live trend.
