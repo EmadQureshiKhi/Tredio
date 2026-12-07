@@ -4,13 +4,15 @@
  * USDC to the house funder's wallet, which opens its trading account if needed, deposits it and moves it
  * into the pool. Devnet only: the test USDC has no value.
  *
- *   bun scripts/fund-pool.ts                  print the pool's cash
- *   bun scripts/fund-pool.ts 50000 --send     add 50,000 test USDC
+ *   bun scripts/fund-pool.ts                              print the pool's cash
+ *   bun scripts/fund-pool.ts 50000 --send                 add 50,000 test USDC
+ *   bun scripts/fund-pool.ts 5000 --insurance --send      add 5,000 test USDC to the insurance fund in front of the pool
+ *                                                         (pool.rs: it covers a shortfall before any haircut)
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Address } from "@solana/kit";
-import { createRpc, faucet, keysFrom, liveTrendCount, loadKeypair, oiCap, pdas, send, tredio, walletUsdcAccount } from "@tredio/sdk";
+import { createRpc, faucet, keysFrom, liveTrendCount, loadKeypair, oiCap, pdas, poolExtensionOf, send, tredio, walletUsdcAccount } from "@tredio/sdk";
 import { readFileSync } from "node:fs";
 
 const D = JSON.parse(readFileSync(join(import.meta.dir, "../deployments/devnet.json"), "utf8"));
@@ -32,7 +34,14 @@ if (!(await tredio.fetchMaybeTradingAccount(rpc, account)).exists) ixs.push(awai
 ixs.push(await faucet.getDripInstructionAsync({ wallet: admin, payer: admin, amount: 1n }));
 ixs.push(await faucet.getAdminMintInstructionAsync({ admin, destination: ata, amount: amount - 1n }));
 ixs.push(await tredio.getDepositInstructionAsync({ account, depositor: admin, source: ata, amount }));
-ixs.push(await tredio.getDepositPoolInstructionAsync({ account, owner: admin, amount }));
+const insurance = process.argv.includes("--insurance");
+ixs.push(insurance ? await tredio.getDepositInsuranceInstructionAsync({ account, owner: admin, amount }) : await tredio.getDepositPoolInstructionAsync({ account, owner: admin, amount }));
 const sent = await send(rpc, admin, ixs);
+if (insurance) {
+  const raw = (await rpc.getAccountInfo(D.accounts.pool as Address, { encoding: "base64" }).send()).value;
+  const ext = raw ? poolExtensionOf(Uint8Array.from(Buffer.from(raw.data[0], "base64"))) : null;
+  console.log(`added ${usdc(amount)} USDC to the insurance fund (${sent.signature}); insurance ${ext ? usdc(ext.insurance) : "?"} USDC`);
+  process.exit(0);
+}
 const after = await pool();
 console.log(`added ${usdc(amount)} USDC (${sent.signature}); pool cash ${usdc(after.cash)}; one side of one trend at 100 points may hold ${usdc(oiCap(after.cash, after.maxOiPerSide, 100_000_000n, live))} USDC`);

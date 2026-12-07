@@ -16,7 +16,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Address, fetchEncodedAccount } from "@solana/kit";
-import { countMarker, createRpc, fetchRegistryWithExtension, keysFrom, loadKeypair, pdas, poolExtensionOf, programAccounts, RULE_HAIRCUT, RULE_OPEN_FILLS, send, tredio } from "@tredio/sdk";
+import { countMarker, createRpc, failureLine, fetchRegistryWithExtension, keysFrom, loadKeypair, pdas, poolExtensionOf, programAccounts, RULE_HAIRCUT, RULE_OPEN_FILLS, send, tredio } from "@tredio/sdk";
 import { asAdmin } from "./lib/admin";
 
 const ROOT = join(import.meta.dir, "..");
@@ -67,13 +67,24 @@ if (args.includes("--register")) {
     process.exit(0);
   }
   const payer = await loadKeypair(process.env.PAYER_KEYPAIR ?? join(KEYS, "deployer.json"));
+  // The keeper registers and reconciles too: a position it counted first is skipped; a slot whose positions are
+  // not all counted yet is left for a later run (or the keeper).
+  const tryOne = async (what: string, ixs: Parameters<typeof send>[2], done: RegExp) => {
+    try {
+      console.log(`  ${what}: ${(await send(rpc, payer, ixs)).signature}`);
+    } catch (e) {
+      const line = failureLine(e);
+      if (!done.test(line)) throw e;
+      console.log(`  ${what}: skipped (${line.split(":")[0]})`);
+    }
+  };
   for (const p of unregistered) {
     const ix = await tredio.getRegisterPositionInstructionAsync({ market: await pdas.perpMarket(p.data.trendNumber), position: p.address, payer });
-    console.log(`  counted ${p.address}: ${(await send(rpc, payer, [ix])).signature}`);
+    await tryOne(`counted ${p.address}`, [ix], /AlreadyCounted/);
   }
   for (const { t, i } of unreconciled) {
     const ix = await tredio.getReconcilePerpsInstructionAsync({ registry, market: await pdas.perpMarket(t.number), slot: i });
-    console.log(`  reconciled slot ${i} (trend ${t.number}): ${(await send(rpc, payer, [ix])).signature}`);
+    await tryOne(`reconciled slot ${i} (trend ${t.number})`, [ix], /NotReconciled/);
   }
   process.exit(0);
 }

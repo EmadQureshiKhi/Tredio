@@ -187,6 +187,8 @@ export class Oracle {
   private signerInfoAt = 0;
   /** Signatures gathered for the last proposal, which signers it went to first and which were asked, for /health. */
   lastProposal: { name: string; signatures: number; threshold: number; primary: string[]; asked: string[]; enclaveSigned: boolean | null; at: number } | null = null;
+  /** The program's enclave rule as the last run read it: null while it is off. */
+  enclaveRule: { attestedSignedAt: number; fallbackAfter: number } | null = null;
   /** The chain's threshold and live trends at the last run, and when a report or listing last landed, for /health. */
   threshold: number | null = null;
   liveTrends = 0;
@@ -400,7 +402,16 @@ export class Oracle {
       this.log({ name, enclave: enclaveReason }, "listing without the enclave's signature: not submitted");
       return { tx: null, refusedItems };
     }
-    // A report the enclave refused, failed or did not answer in time still goes out with host
+    // With the enclave rule on and the enclave signing recently, a report without its signature would be
+    // refused: when the enclave refused some items (still counting a new reading, say), those are dropped and
+    // the rest asked again, so they go out with its signature and the others follow once it has counted them.
+    const enclaveItems = enclaveSigned === false && enclaveReason ? refusedItemsOf([enclaveReason]) : new Set<number>();
+    const ruleHolds = this.enclaveRule !== null && atSec - this.enclaveRule.attestedSignedAt < this.enclaveRule.fallbackAfter;
+    if (proposal.kind === "report" && ruleHolds && enclaveItems.size > 0) {
+      this.log({ name, enclave: enclaveReason, dropping: [...enclaveItems] }, "the enclave refused items: asking again without them");
+      return { tx: null, refusedItems: enclaveItems };
+    }
+    // A report the enclave refused outright, failed or did not answer in time still goes out with host
     // signatures only: the program accepts it once the enclave has signed nothing for its fallback
     // time, and otherwise refuses it in simulation, which costs nothing.
     if (enclaveSigned === false) this.log({ name, enclave: enclaveReason }, "submitting without the enclave's signature");
@@ -474,6 +485,9 @@ export class Oracle {
       }),
     ]);
     this.threshold = chain.threshold;
+    // The program's enclave rule (ext.rs): while it is on and the enclave signed recently, a report without its
+    // signature is refused, so items the enclave refused are dropped and the rest asked again (see submit).
+    this.enclaveRule = chain.ext?.attested ? { attestedSignedAt: chain.ext.attestedSignedAt, fallbackAfter: chain.ext.fallbackAfter } : null;
     this.liveTrends = chain.trends.filter((t) => t.status !== "retired").length;
     const rotating = new Set(queue.rotating);
     // Perp requests fill only at the next report and expire before a steady trend's heartbeat: a

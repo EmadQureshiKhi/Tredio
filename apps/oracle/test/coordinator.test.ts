@@ -175,6 +175,25 @@ describe("the enclave's signature goes on chain whenever the enclave signs", () 
     expect(o.lastProposal?.enclaveSigned).toBe(false);
   });
 
+  test("with the enclave rule on and the enclave signing lately, items it is still counting are dropped instead of going out without it", async () => {
+    // As in production: the hosts turn, so a standby stands in beside the counting enclave and four hosts sign.
+    const f = fleet({ "https://enclave": "counting" });
+    const o = await recordingFor(f, { hedgeMs: 50, rotationSec: 300 });
+    // The rule holds: the enclave signed 60 s before this proposal's observation time (1_796_325_000).
+    o.enclaveRule = { attestedSignedAt: 1_796_325_000 - 60, fallbackAfter: 300 };
+    const r = await o.propose(proposal, bytes, f.signers);
+    expect(r.tx).toBeNull();
+    expect([...r.refusedItems]).toEqual([0]);
+    expect(o.lastProposal?.signatures).toBe(4);
+    expect(o.sent).toHaveLength(0);
+    // Silent for longer than the fallback time: the hosts' report goes out for the program to judge.
+    o.enclaveRule = { attestedSignedAt: 1_796_325_000 - 400, fallbackAfter: 300 };
+    expect((await o.propose(proposal, bytes, f.signers)).tx).toBe("tx1");
+    // The rule off: as before, the hosts' report goes out.
+    o.enclaveRule = null;
+    expect((await o.propose(proposal, bytes, f.signers)).tx).toBe("tx2");
+  });
+
   test("a listing goes out only with the enclave's signature", async () => {
     const refusing = fleet({ "https://enclave": "refuse" });
     const o = await recordingFor(refusing, { hedgeMs: 50 });
