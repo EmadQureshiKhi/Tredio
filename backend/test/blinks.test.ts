@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { address, getCompiledTransactionMessageDecoder, getTransactionDecoder, type V0CompiledTransactionMessage } from "@solana/kit";
-import { pdas, TREDIO_FAUCET_PROGRAM_ADDRESS, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
+import { DEFAULT_FAIR_PARAMS, pdas, TREDIO_FAUCET_PROGRAM_ADDRESS, TREDIO_PROGRAM_ADDRESS } from "@tredio/sdk";
 import { ACTION_VERSION, BLINK_UNSEEN_MS, type BlinkChain, blinkAmount, blinkRoutes, PAUSE_PERPS, SolanaBlinkChain } from "../src/api/blinks";
 import { rateLimit } from "../src/api/rate-limit";
 
@@ -26,6 +26,7 @@ function chain(over: Partial<BlinkChain> = {}): BlinkChain & { simulated: string
     perpRequest: async () => ({ state: "pending-open", isLong: true, margin: 10_000_000n }),
     lookupTable: async () => null,
     paused: async () => 0,
+    fairParams: async () => DEFAULT_FAIR_PARAMS,
   };
   return Object.assign({ ...base, ...over }, { simulated });
 }
@@ -52,6 +53,16 @@ describe("Blinks (Solana Actions)", () => {
     expect(a.links.actions[0]!.href).toBe("/v1/actions/trend/person%3Ajensen-huang/up?amount=5");
     expect(a.links.actions[4]!.parameters).toHaveLength(2);
     expect((await app.request("/trend/topic:nothing")).status).toBe(404);
+  });
+
+  test("with nobody selling, the estimate uses the fair-value parameters the registry holds", async () => {
+    const description = async (over: Partial<BlinkChain>) => ((await (await routes(chain({ bestAsks: async () => ({ up: null, down: null }), ...over })).request("/trend/person:jensen-huang")).json()) as { description: string }).description;
+    const usual = await description({});
+    expect(usual).toMatch(/Up about \d+¢, Down about \d+¢/);
+    // A strong downward drift (the index fades) makes Up cheaper than the defaults say.
+    const fading = await description({ fairParams: async () => ({ ...DEFAULT_FAIR_PARAMS, driftPerSec: -1 / 86_400 }) });
+    const up = (d: string) => Number(/Up about (\d+)¢/.exec(d)![1]);
+    expect(up(fading)).toBeLessThan(up(usual));
   });
 
   test("a new wallet's trade is one transaction it signs and pays: open, faucet, deposit and an Up order capped at the ask plus 2¢", async () => {
@@ -190,7 +201,7 @@ describe("Blinks (Solana Actions)", () => {
   test("the chain reader stops looking for a signature Solana does not show once the unseen wait is over, well before the full wait", async () => {
     let calls = 0;
     const rpc = { getSignatureStatuses: () => ({ send: async () => (calls++, { value: [null] }) }) } as never;
-    const reader = new SolanaBlinkChain(rpc, { trends: async () => [], name: async (i) => i, usdcMint, lookupTable: null, faucetDailyLimit: 0n, config: registry });
+    const reader = new SolanaBlinkChain(rpc, { trends: async () => [], name: async (i) => i, usdcMint, lookupTable: null, faucetDailyLimit: 0n, config: registry, registry });
     const started = Date.now();
     expect(await reader.confirmation("x", 20_000, 1)).toBe("unknown");
     expect(calls).toBeLessThanOrEqual(2);

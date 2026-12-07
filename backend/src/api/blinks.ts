@@ -27,7 +27,10 @@ import {
   blinkOrder,
   blinkTick,
   faucet,
+  type FairParams,
+  fairParamsFloat,
   fairPrices,
+  fetchFairParams,
   PAUSE,
   pdas,
   planBlinkFunding,
@@ -95,6 +98,8 @@ export interface BlinkSeries {
 /** What the routes read from the chain; the server reads Solana, tests give fixed answers. */
 export interface BlinkChain {
   trend(identifier: string): Promise<BlinkTrend | null>;
+  /** The fair-value model's parameters the registry holds (set_fair_params; the defaults before it is set). */
+  fairParams(): Promise<FairParams>;
   /** The newest 24-hour series of a trend, or null. */
   daySeries(trendNumber: number): Promise<BlinkSeries | null>;
   /** The best (lowest) ask of each side, in ticks, or null when nobody sells it. */
@@ -205,7 +210,7 @@ export function blinkRoutes(d: BlinkDeps): Hono {
       return c.json({ type: "action", icon: icon(trend.identifier), title, label: "Retired", disabled: true, description: `${trend.name} is no longer a live trend on Tredio; it retired at ${points(trend.index)}.`, links: { actions: [{ type: "external-link", label: "Open on Tredio", href: page(trend.identifier) }] } });
     }
     const opening = series ? Number(series.openingIndex) / 1e6 : trend.index;
-    const fair = series ? fairPrices(trend.index, opening, Math.max(0, series.expiry - now())) : null;
+    const fair = series ? fairPrices(trend.index, opening, Math.max(0, series.expiry - now()), await d.chain.fairParams()) : null;
     const price = (side: "up" | "down") => {
       const ask = asks?.[side] ?? null;
       return ask !== null ? cents(ask) : fair ? `about ${Math.round(fair[side] * 100)}¢` : "no seller yet";
@@ -347,9 +352,18 @@ export class SolanaBlinkChain implements BlinkChain {
   private tableCache: { at: number; table: Awaited<ReturnType<typeof fetchAddressesForLookupTables>> } | null = null;
   constructor(
     private readonly rpc: Rpc<SolanaRpcApi>,
-    private readonly o: { trends: () => Promise<Array<{ identifier: string; number: number; slot: number | null; status: string; index: number; updatedAt: number }>>; name: (identifier: string) => Promise<string>; usdcMint: Address; lookupTable: Address | null; faucetDailyLimit: bigint; config: Address },
+    private readonly o: { trends: () => Promise<Array<{ identifier: string; number: number; slot: number | null; status: string; index: number; updatedAt: number }>>; name: (identifier: string) => Promise<string>; usdcMint: Address; lookupTable: Address | null; faucetDailyLimit: bigint; config: Address; registry: Address },
     private readonly now: () => number = Date.now,
   ) {}
+
+  private fairCache: { at: number; params: FairParams } | null = null;
+  /** The registry's fair-value parameters, read at most every minute. */
+  async fairParams(): Promise<FairParams> {
+    if (this.fairCache && this.now() - this.fairCache.at < 60_000) return this.fairCache.params;
+    const params = fairParamsFloat(await fetchFairParams(this.rpc, this.o.registry));
+    this.fairCache = { at: this.now(), params };
+    return params;
+  }
 
   private pausedCache: { at: number; bits: number } | null = null;
   /** The config's pause bits, read at most every 30 seconds (a Blink client may poll the GET). */
