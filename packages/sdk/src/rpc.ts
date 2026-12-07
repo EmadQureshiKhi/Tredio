@@ -264,11 +264,13 @@ export function poolTransport(o: RpcPoolOptions): PoolTransport {
         }
         if ((pick.kind === "key" || pick.kind === "extra") && (status === null || status >= 500) && !isAbort(e)) {
           // A key's or extra endpoint's own failure (a dropped connection, a server error): it rests briefly,
-          // doubling, and the next endpoint answers, so one provider's hiccup never fails a read. A send that
-          // may have gone out is safe to send again: it carries the same signature.
+          // doubling, and this request goes to the next endpoint (never back to this one), so one provider's
+          // hiccup never fails a read; with no other endpoint it fails at once, as before. A send that may
+          // have gone out is safe to send again: it carries the same signature.
           pick.strikes += 1;
           pick.restUntil = now() + Math.min(5_000 * 2 ** (pick.strikes - 1), 120_000);
           o.log?.("rpc endpoint resting", { endpoint: pick.label, status, method });
+          skip.add(pick);
           continue;
         }
         if (pick.kind === "relay") {

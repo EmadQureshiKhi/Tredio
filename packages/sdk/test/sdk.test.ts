@@ -102,6 +102,14 @@ describe("rpc pool", () => {
     expect((await again.call("sendTransaction")).result).toBe("public");
   });
 
+  test("a key's failure with nothing else to try fails at once instead of waiting for the key's rest", async () => {
+    const pool = poolTransport({ cluster: "devnet", extraUrls: ["http://127.0.0.1:1/x"], publicFallback: false, now: () => 0, sleep: async () => {} });
+    pool.endpoints[0]!.transport = (async () => {
+      throw new TypeError("fetch failed");
+    }) as never;
+    await expect(pool({ payload: { method: "getSlot" }, signal: undefined } as never)).rejects.toThrow("fetch failed");
+  });
+
   test("the caller's own abort fails at once, and no key rests for it", async () => {
     const { pool, call } = fakePool(["aaaa-1111"], { "helius:...1111": ["abort"] });
     await expect(call()).rejects.toThrow("aborted");
