@@ -45,7 +45,7 @@ describe("rpc pool", () => {
   });
 
   // A pool over fake endpoints on a fake clock: `answers` per endpoint label, each "ok" or an HTTP status.
-  function fakePool(keys: string[], answers: Record<string, Array<"ok" | number>>, maxWaitMs = 60_000) {
+  function fakePool(keys: string[], answers: Record<string, Array<"ok" | "drop" | "abort" | number>>, maxWaitMs = 60_000) {
     let t = 0;
     const slept: number[] = [];
     const pool = poolTransport({ cluster: "devnet", heliusKeys: keys, now: () => t, sleep: async (ms) => void (slept.push(ms), (t += ms)), maxWaitMs });
@@ -53,6 +53,8 @@ describe("rpc pool", () => {
       e.transport = (async () => {
         const a = answers[e.label]?.shift() ?? "ok";
         if (a === "ok") return { result: e.label } as never;
+        if (a === "drop") throw new TypeError("fetch failed");
+        if (a === "abort") throw Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
         throw new Error(`HTTP error (${a}): refused`);
       }) as never;
     }
@@ -87,6 +89,23 @@ describe("rpc pool", () => {
   test("a request fails once it has waited past the deadline", async () => {
     const { call } = fakePool([], { public: Array(20).fill(429) }, 10_000);
     await expect(call()).rejects.toThrow("429");
+  });
+
+  test("a key that drops the connection or answers a server error rests briefly and the next endpoint answers", async () => {
+    const { pool, call, slept } = fakePool(["aaaa-1111", "bbbb-2222"], { "helius:...1111": ["drop"], "helius:...2222": [503] });
+    expect((await call()).result).toBe("public");
+    expect(slept).toEqual([]);
+    expect(pool.endpoints[0]!.restUntil).toBe(5_000);
+    expect(pool.endpoints[1]!.restUntil).toBe(5_000);
+    // A send goes on too (it carries its signature, so sending it again is safe).
+    const again = fakePool(["aaaa-1111"], { "helius:...1111": ["drop"] });
+    expect((await again.call("sendTransaction")).result).toBe("public");
+  });
+
+  test("the caller's own abort fails at once, and no key rests for it", async () => {
+    const { pool, call } = fakePool(["aaaa-1111"], { "helius:...1111": ["abort"] });
+    await expect(call()).rejects.toThrow("aborted");
+    expect(pool.endpoints[0]!.restUntil).toBe(0);
   });
 
   test("other errors fail at once", async () => {

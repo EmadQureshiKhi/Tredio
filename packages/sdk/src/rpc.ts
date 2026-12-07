@@ -125,6 +125,9 @@ export function statusOf(e: unknown): number | null {
   return m ? Number(m[1] ?? m[2] ?? m[3]) : null;
 }
 
+/** The caller's own abort (its signal), which no endpoint is to blame for. */
+const isAbort = (e: unknown) => (e as { name?: unknown } | null)?.name === "AbortError";
+
 /** The relay declined a request it does not carry (its JSON-RPC error names `data.relay`): the next endpoint gets it. */
 class Declined extends Error {}
 
@@ -198,8 +201,8 @@ export interface PoolTransport extends RpcTransport {
  * A transport that rotates over the endpoints: round-robin among those with budget, resting refused
  * ones. While every endpoint is resting or out of budget it waits for the first to come back, so a
  * burst against the public endpoint alone slows down instead of failing; a request fails only after
- * `maxWaitMs`, or at once on an error that is not a refusal. The relay is the exception: any failure
- * of it rests it and passes the request on.
+ * `maxWaitMs`, or at once on the public endpoint's own error that is not a refusal. A key, an extra
+ * endpoint or the relay that fails (unreachable, a server error) rests and passes the request on.
  */
 export function poolTransport(o: RpcPoolOptions): PoolTransport {
   const eps = endpoints(o);
@@ -257,6 +260,15 @@ export function poolTransport(o: RpcPoolOptions): PoolTransport {
           pick.restUntil = now() + (status === 429 ? Math.min(1000 * 2 ** (pick.strikes - 1), 30_000) : refusedRest);
           o.log?.("rpc endpoint resting", { endpoint: pick.label, status, method });
           if (now() > deadline) throw e;
+          continue;
+        }
+        if ((pick.kind === "key" || pick.kind === "extra") && (status === null || status >= 500) && !isAbort(e)) {
+          // A key's or extra endpoint's own failure (a dropped connection, a server error): it rests briefly,
+          // doubling, and the next endpoint answers, so one provider's hiccup never fails a read. A send that
+          // may have gone out is safe to send again: it carries the same signature.
+          pick.strikes += 1;
+          pick.restUntil = now() + Math.min(5_000 * 2 ** (pick.strikes - 1), 120_000);
+          o.log?.("rpc endpoint resting", { endpoint: pick.label, status, method });
           continue;
         }
         if (pick.kind === "relay") {
