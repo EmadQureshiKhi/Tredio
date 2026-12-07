@@ -63,17 +63,17 @@ The Nansen component is `0.5 + 0.5 * tanh(F / scale)` for net flow `F`: neutral 
 
 `index = 100 * sum(share * n)` over the components that count.
 
-| Source | Weight | Clip | Saturation `K` | `maxAgeSec` |
-| - | - | - | - | - |
-| LunarCrush | 0.6 | 200,000 | 20,000 | 57,600 |
-| Bluesky (people, unit 10, at most a quarter) | 0.2 | 1,000 | 1,000 | 7,200 |
-| GDELT | 0 (out) | 20,000 | 3,000 | 43,200 |
-| Wikipedia | 0.25 | 5,000,000 | 150,000 | 172,800 |
-| Nansen (crypto) | 0.2 | | scale 500,000 USD | 43,200 |
-| Hacker News (boost) | 0.15 | 5,000 | 300 | 10,800 |
+| Source | Weight | Clip | Saturation `K` | `K` for trends listed from the wider-scale switch | `maxAgeSec` |
+| - | - | - | - | - | - |
+| LunarCrush | 0.6 | 200,000 | 20,000 | 100,000 | 57,600 |
+| Bluesky (people, unit 10, at most a quarter) | 0.2 | 1,000 | 1,000 | 1,000 | 7,200 |
+| GDELT | 0 (out) | 20,000 | 3,000 | 3,000 | 43,200 |
+| Wikipedia | 0.25 | 5,000,000 | 150,000 | 300,000 | 172,800 |
+| Nansen (crypto) | 0.2 | | scale 500,000 USD | scale 500,000 USD | 43,200 |
+| Hacker News (boost) | 0.15 | 5,000 | 300 | 300 | 10,800 |
 
 A source reads 1 at its saturation `K`, and the most-discussed trends reach it on several sources at once: on 2026-12-06, 11 of 25 live trends stood above 88 and 9 above 90 (Donald Trump 95.7, Jensen Huang 96.3).
-Up series and longs on those have little room to pay, and shorts and Down little to fear from the top; higher saturations would spread them out, but that is a method change (every signer and a new enclave image, switching at one report with trading paused), not made for this build.
+Up series and longs on those have little room to pay, and shorts and Down little to fear from the top, so trends listed from the wider-scale switch on are measured against higher saturation points (below).
 
 `maxAgeSec` comes from one table in the SDK (`SOURCE_MAX_AGE_SEC`), which the oracle, every signer, the backend's queue and the app all read.
 Since readings are held it no longer removes a reading from the index: it sets how often the collector refreshes a source, which readings a candidate may list on, and which readings the app shows as held past their window.
@@ -81,6 +81,55 @@ The collector refreshes LunarCrush every 6 hours, Bluesky every 30 minutes and H
 
 The value is rounded to 0.01 points and bounded to [0.01, 100] points, which the registry stores as `points * 1,000,000`.
 The registry also clamps each update to `max_move_bps` of the last value (20% on devnet), so a sudden step is spread over a few reports, and while the clamp is catching up a move, perp opens in that move's direction wait.
+
+### The wider scale, by listing time
+
+A trend listed at or after `WIDE_SCALE_FROM_SEC` is measured against LunarCrush's saturation at 100,000 creators and Wikipedia's at 300,000 views (`listedFrom` on each source in `packages/sdk/src/method.ts`); every trend listed before is measured exactly as before, value for value.
+The listing time is the listing's own observation time, which the program keeps as the slot's `created_at` (and the trend account's), so it is signed, never changes, and every signer reads it from the chain itself; the API publishes it as each trend's `createdAt`.
+A listing is measured at its own observation time, which becomes its listing time, so a listing and every report after it share one scale.
+Going by listing time rather than by observation time means the scale never moves an open position: an existing trend, its series and its perps keep the scale they were opened on, and a trend reaches the wider scale only by listing again (a new version, `<base>.2`, whose markets start from its first value).
+So the switch needs no trading pause, but every signer and the coordinator must run the method before `WIDE_SCALE_FROM_SEC`: a signer that does not know the wider scale would refuse every listing after it (reports on earlier trends are the same either way).
+The SDK sets `WIDE_SCALE_FROM_SEC` far in the future until the rollout names the date; each signer's and the coordinator's `/health` shows it (`wideScaleFromSec`).
+
+The points come from the live trends of 2026-12-07 (`packages/sdk/test/fixtures/live-trends-2026-12-07.json`, pinned in `packages/sdk/test/wide-scale.test.ts`).
+Of the eleven trends above 88, five read LunarCrush at or past its saturation of 20,000 creators (Fortnite 59,633, Donald Trump 45,671) and five more at 11,900 to 18,200, 0.95 to 0.99 of the way up its log scale; over the week before, LunarCrush's busiest reading was 61,168.
+Wikipedia's busiest steady articles were Warren Buffett at 134,235 views and Jensen Huang at 83,070 to 175,820 (with a one-day outlier of 1.9 million).
+At 100,000 and 300,000 the eleven spread from 88.7 to 96.3 over 80.8 to 92.4, three of them still above 88, and the others come down by 0.7 to 7.4 points with their order unchanged.
+A log scale divides every unsaturated component by the same ratio (`ln(1 + 20,000) / ln(1 + 100,000)` is 0.86 for LunarCrush), so widening the top lowers the rest in proportion.
+Smaller points lower the rest less but leave the top little room: at 50,000 and 300,000 five trends stay above 88 (the others come down by at most 4.9 points), at 75,000 creators LunarCrush's weekly peak would sit at 0.98 of the scale, and at 200,000 views Jensen Huang's busiest day at 0.99; 100,000 and 300,000 put the week's busiest readings at 0.96 on both sources, with room above them.
+Bluesky keeps 1,000 people: its count stops there (`BLUESKY_AUTHORS_CAP`, at most 200 searches), and 11 of the 25 trends sat on it, so it gives every busy trend the same 17 to 25 points on either scale; counting further would multiply every signer's searches.
+Hacker News, a boost, keeps 300: a higher point moved no trend's place.
+
+| Trend | LunarCrush | Wikipedia | Bluesky | HN | Signed (today's scale) | Wider scale |
+| - | -: | -: | -: | -: | -: | -: |
+| `person:jensen-huang` | - | 83,070 | 1,000 | 18 | 96.28 | 92.36 |
+| `person:donald-trump` | 45,671 | 23,605 | 1,000 | 79 | 95.69 | 91.00 |
+| `equity:nvda` | 17,319 | 19,884 | 1,000 | 71 | 94.56 | 86.41 |
+| `topic:openai` | 25,871 | 5,707 | 1,000 | 180 | 93.17 | 86.47 |
+| `equity:rddt` | 15,198 | 9,221 | 1,000 | 23 | 92.11 | 84.15 |
+| `topic:premier-league` | 14,255 | 10,337 | 1,000 | 1 | 92.06 | 84.12 |
+| `equity:googl` | 20,254 | 2,369 | 1,000 | 210 | 91.97 | 84.29 |
+| `topic:fortnite` | 59,633 | 4,339 | 1,000 | 1 | 91.74 | 88.43 |
+| `commodity:gold` | 26,683 | 1,765 | 1,000 | 40 | 89.65 | 82.95 |
+| `topic:manchester-united` | 11,948 | 23,599 | 399 | 0 | 88.74 | 80.82 |
+| `topic:playstation` | 18,182 | 1,448 | 1,000 | 14 | 88.71 | 80.85 |
+| `topic:nintendo` | 8,001 | 3,343 | 1,000 | 6 | 86.51 | 79.13 |
+| `equity:msft` | 6,268 | 2,624 | 789 | 75 | 83.59 | 76.41 |
+| `person:taylor-swift` | 5,173 | 16,121 | 367 | 0 | 83.23 | 75.95 |
+| `topic:warren-buffett` | 1,547 | 134,235 | 350 | 1 | 81.86 | 75.16 |
+| `topic:grand-theft-auto-vi` | 1,510 | 56,109 | 252 | 2 | 78.17 | 71.60 |
+| `crypto:eth` (Nansen +16,442 USD) | 14,148 | 907 | 233 | 14 | 77.08 | 69.97 |
+| `person:lionel-messi` | 5,405 | 9,597 | 74 | 8 | 75.01 | 67.77 |
+| `topic:dune-part-three` | 995 | 36,628 | 161 | 0 | 73.02 | 66.80 |
+| `person:jeff-bezos` | 447 | 45,970 | 172 | 0 | 69.81 | 64.13 |
+| `topic:spotify-wrapped` | 1,286 | 1,177 | 237 | 0 | 68.07 | 62.11 |
+| `equity:orcl` | 804 | 2,147 | 246 | 16 | 67.27 | 61.57 |
+| `equity:uber` | 8,211 | 1,001 | 1 | 0 | 62.07 | 54.82 |
+| `topic:star-wars-starfighter` | 85 | 11,028 | 26 | 0 | 50.35 | 46.01 |
+| `topic:jensen-huang-s-congressional-testimony.2` | 1 | - | 5 | 0 | 7.45 | 6.71 |
+
+Every signed index in the table recomputes exactly on today's scale from these readings (the test checks it), and so does any trend listed before the switch, at any later time.
+While trends on both scales are live, a trend on the wider scale reads lower than one on today's scale with the same attention (by the ratio above), so the board mixes two scales until the earlier trends retire or list again.
 
 ### Why these weights
 
@@ -118,6 +167,9 @@ For the 14:00 UTC switch they were paused at 13:45 UTC and resumed at 15:08 UTC 
 For the 17:30 UTC hashtag switch they were paused at 17:15 UTC and resumed at 17:34 UTC through Squads proposal 19, once both trends bound to a hashtag had a reading with the new query in a report (Premier League's Bluesky reading went from 5 people to 1,000 and its index from 71.5 to 91.8 over two reports; Spotify Wrapped's from 10 to 281 and 56.0 to 68.9) and that report recomputed exactly.
 A trend only one of two blended methods can measure takes that one's.
 
+A change of scale goes by listing time instead (`listedFrom` on a source, above): it leaves every listed trend as it was, so it needs no pause, only every signer and the coordinator running it before its date.
+A later method change by observation time builds on this method's sources, `listedFrom` included, so both scales move to the new method together and each trend keeps its own scale across it.
+
 ### Bluesky readings
 
 A reading is the number of distinct accounts (DIDs) that posted about the trend's keywords in the 24 hours ending at the reading, up to 1,000, where the scale saturates (`countBlueskyAuthors` in `packages/sdk/src/readings.ts`).
@@ -143,11 +195,15 @@ Tredio uses several accounts' keys, with LunarCrush's permission for the hackath
 Each answer says how many calls its key has left (`x-rate-limit-day-remaining`); the collector keeps a reserve over all keys (`LUNARCRUSH_RESERVE`, 150) and takes at most eight readings a tick, and the signers stop counting at 60 calls left, so every reading the collector takes, the signers can still count again.
 A key whose plan does not cover an endpoint (LunarCrush answers 402 to it but not to another key) sits out a day; a topic every key is refused sits out, and the trend keeps its other sources.
 The collector renews a live trend's reading every six hours and a candidate's every twelve, and serves live trends that wait for a second source first.
-A reading costs one call at the collector and one at each signer that counts it again: the coordinator asks four signers first (the enclave and three hosts) and the other two only in place of one that refuses, fails or is slow, so a reading normally costs five calls (seven before 2026-12-04, when every signer was asked and a host's counts did not outlive a restart).
+A reading costs one call at the collector and one at each signer that counts it again.
+The coordinator asks four signers first, the enclave and three hosts from a window that turns every five minutes (below), so every host is in the window within fifteen minutes and counts each live reading once: a reading costs seven calls, the collector's and one per signer.
+With a fixed set of four (`SIGNER_PRIMARY_URLS`) it cost five, the other two hosts counting only when they stood in.
+With about 25 live trends renewed every six hours, that is about 100 readings a day, so about 700 calls a day (500 with a fixed set), plus the collector's twelve-hourly candidate readings, a stalled trend's re-read (seven calls, at most every three hours a trend) and the odd recount or retry.
 A host keeps its counts on disk across restarts, a window is fetched once per signer (apart from one deliberate recount on disagreement, below), and a window that keeps failing costs a signer at most three calls.
 Each LunarCrush count is logged by every signer with the time, the key's fingerprint, the value and the hour-by-hour counts, so a signer that counts a window differently from the collector can be told apart afterwards.
-On the free plan the calls are a one-time allowance of about a thousand per account, not a daily one (the remaining count fell with every call and did not return): three usable keys held about 2,750 calls on 2026-12-04, about nine days at that pace; with no calls left each trend keeps its last LunarCrush reading (readings are held) until the keys refill or the team takes LunarCrush out with a method change.
-Renewing live trends every twelve hours instead (`LUNARCRUSH_REFRESH_SEC`; the 16-hour window allows it) roughly halves the cost; LunarCrush's Light plan (2,000 calls a day) keeps it going for good.
+On the free plan each key's allowance refills daily: the remaining count falls with every call and comes back after 00:00 UTC, the reset each answer names (on 2026-12-06 and 2026-12-07 every signer was back at 350 to 824 calls left per key after it; on 2026-12-04, before a reset had been seen, it looked like a one-time allowance).
+A day's calls are what the keys hold together after the reset; with none left until the next one, each trend keeps its last LunarCrush reading (readings are held), and a signer that cannot count a reading leaves it unverified.
+Renewing live trends every twelve hours instead (`LUNARCRUSH_REFRESH_SEC`; the 16-hour window allows it) roughly halves the cost; LunarCrush's Light plan (2,000 calls a day) gives more room.
 
 The enclave cannot hold a key in its environment, which its attestation publishes: it reads the keys from Secret Manager through its own attestation (`apps/oracle/src/enclave-secret.ts`).
 Google's token service exchanges the launcher's token only through a workload identity provider that trusts production Confidential Space, and Secret Manager releases the keys only to the enclave image's digest, so no other image, nor anyone holding the VM, can read them.
@@ -156,7 +212,7 @@ Google's token service exchanges the launcher's token only through a workload id
 
 Every signer (the five hosts and the enclave) runs `src/signer-server.ts`:
 
-1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along (`src/proposal.ts`).
+1. The bytes: this registry, a run id above the chain's, an observation time near its own clock, live trends in their slots, and each index exactly what the method gives for the readings sent along, on the scale of the trend's listing time as the signer reads it from the registry (the slot's `created_at`; a listing's own observation time), never a time the proposal names (`src/proposal.ts`).
 2. Each reading's window is the method's (24 hours ending at the reading, or one whole UTC day for Wikipedia), and its terms are the ones the trend's listing binds; otherwise the item is refused.
    A reading that names no window or terms at all is refused too (Nansen's flows aside, which cannot be counted again), so the coordinator cannot set an invented reading beside a true one.
 3. It counts each reading that can count under the method in force again itself (`readingCounts`: not a source at weight 0, such as GDELT now), over the same window with the same request (`src/verify.ts`): Bluesky, Hacker News and Wikipedia with no key (GDELT too, under a method that weighs it), LunarCrush with `LUNARCRUSH_API_KEYS` on the hosts and the keys Secret Manager releases to the enclave's image (each stops counting when its keys are down to `LUNARCRUSH_MIN_REMAINING` calls together).
@@ -192,12 +248,25 @@ Every signer's `/health` counts, per source, the requests it sent, the values it
 
 ## Which signers sign
 
-The coordinator sends each proposal to a primary set first: as many signers as the registry's threshold, the enclave and then the hosts in `SIGNER_URLS` order (or `SIGNER_PRIMARY_URLS`), the same set every time, so each reading is counted by the same signers.
-The others are asked one at a time, each the moment a primary refuses, fails or has not answered within `SIGNER_HEDGE_MS` (8 s), and the report goes out as soon as a threshold of distinct keys signed.
-A primary that refused an item only while its own counts were under way is not stood in for: the item is dropped and offered again at the next run, by when that signer has counted it.
-A signer whose key is not in the registry's set (read from each signer's `/health`) is asked last.
+The coordinator sends each proposal to a primary set first, as many signers as the registry's threshold: the enclave always, and hosts from a window that slides along `SIGNER_URLS` by one host every `SIGNER_ROTATION_SEC` (300 s).
+With five hosts and a threshold of four the window holds three, so consecutive turns differ by one host and every host is a primary in three turns out of five: every host signs reports all through the day, and each is in the window within fifteen minutes of any reading.
+The turn comes from the run's observation time, so every batch and retry of one run asks the same set, and a restarted coordinator picks up the same turn.
+The others are asked one at a time, the host that left the window last first (it has counted the most recent readings), each the moment a primary refuses, fails or has not answered within `SIGNER_HEDGE_MS` (8 s), and the report goes out as soon as a threshold of distinct keys signed.
+A host that has just come into the window may still be counting readings that arrived while it was out; it says so, and a standby signs in its place, which costs no extra count since every host counts every reading anyway.
+`SIGNER_PRIMARY_URLS` (or `SIGNER_ROTATION_SEC=0`) fixes the primary set instead; then a primary still counting is not stood in for, and the item is offered again at the next run, so that only the primaries spend LunarCrush calls.
+A signer whose key is not in the registry's set (read from each signer's `/health`) leaves the window and is asked last.
 Every signer counts and checks everything it signs itself; none relies on another's count.
-The signatures that go on chain are the first threshold to arrive, normally the primaries', so signers 4 and 5 appear in the public audit only when they stood in for one.
+The signatures that go on chain are the enclave's whenever it signed, then the first hosts to sign, normally the primaries', so the public audit shows every host signing over a day.
+
+The program's enclave rule, once switched on, refuses a report the attested enclave key did not sign unless the enclave has signed nothing for its fallback time, and every listing without it.
+So every proposal asks the enclave at once and waits for its answer, up to its own timeout (`signerTimeoutMs`, 10 s), even after three or four hosts have signed; its signature then goes on chain with three hosts'.
+A report the enclave refused, failed or did not answer in time still goes out with four hosts' signatures and the program decides: inside the fallback time it refuses it in simulation, which costs nothing, and the next run tries again.
+A listing without the enclave's signature is not sent; its slot stays free for the next run.
+A stack with no enclave URL (the deployment's `enclave.url`, or a signer whose `/health` shows an attestation) waits for no enclave, as before.
+
+The turning window keeps the rule that a signer never signs a window older than one it signed for that trend and source (above).
+A host out of the window signs nothing and records nothing, so its record lags; a lagging record only makes it accept more, never refuse the newest window, so it signs again as soon as it is back.
+Its protection holds by quorum: a report carrying a newer window was signed by four of the six signers, who all refuse an older window from then on, which leaves at most two that could sign one, short of the four a report needs; a host down for a while changes who those four are, not how many (`apps/oracle/test/signer-state.test.ts`).
 
 ## Run ids
 

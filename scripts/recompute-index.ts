@@ -13,8 +13,9 @@
  * report; a trend listed since its last report took its index from the listing, which is matched the
  * same way), checks each one's Ed25519 signatures against the registry's signer set, measures each
  * trend from its published readings at its report's observation time (`measure` in
- * packages/sdk/src/method.ts, the dated method in force then) and compares with the signed index, to
- * 0.01 points. A report with 25 or more live trends splits over transactions, and a trend that did not
+ * packages/sdk/src/method.ts, the dated method in force then, on the scale of the trend's listing time:
+ * its slot's `created_at` on chain, which the API's `createdAt` must equal) and compares with the
+ * signed index, to 0.01 points. A report with 25 or more live trends splits over transactions, and a trend that did not
  * change waits for a heartbeat, so the newest report alone may carry a single trend: every live trend
  * is checked at its own latest report. When the API and the chain are read across a new report, it
  * reads both again. The readings come from the API (a Tredio server); the signed values come from the
@@ -24,7 +25,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Address, Signature } from "@solana/kit";
-import { type CheckedTx, checkTransaction, decodeListing, Identifiers, measure, methodAt, type Readings, readRegistry, signaturesOf, toIndexUnits } from "@tredio/sdk";
+import { type CheckedTx, checkTransaction, decodeListing, Identifiers, measure, methodAt, type Readings, readRegistry, STATUS, signaturesOf, toIndexUnits, wideScale } from "@tredio/sdk";
 import { readRpc } from "./lib/read-rpc";
 
 const ROOT = join(import.meta.dir, "..");
@@ -42,6 +43,8 @@ interface ApiTrend {
   identifier: string;
   number: number;
   assetClass: string;
+  /** Seconds: when the trend was listed (its slot's `created_at`), which decides its scale. */
+  createdAt: number;
   /** Seconds: the observation time of the trend's latest report, whose readings `readings` are. */
   updatedAt: number | null;
   readings: Readings;
@@ -50,6 +53,8 @@ interface ApiTrend {
 const rpc = readRpc(CLUSTER, { maxWaitMs: 120_000 });
 const registry = D.accounts.registry;
 const reg = await readRegistry(rpc, registry, new Identifiers(rpc), Math.floor(Date.now() / 1000));
+/** Each live trend's listing time on chain (its slot's `created_at`, the listing's signed observation time), by trend number. */
+const listedOnChain = new Map(reg.raw.slots.filter((s) => STATUS[s.status]).map((s) => [s.number, Number(s.createdAt)]));
 const seen = new Map<string, CheckedTx | null>();
 
 async function readApi(): Promise<ApiTrend[]> {
@@ -121,6 +126,11 @@ if (trends.length === 0) {
   console.log(`recompute: ${problem} (tried ${ATTEMPTS} times)`);
   process.exit(1);
 }
+// A trend listed after the registry was read: read it once more for its listing time.
+if (trends.some((t) => !listedOnChain.has(t.number))) {
+  const again = await readRegistry(rpc, registry, new Identifiers(rpc), Math.floor(Date.now() / 1000));
+  for (const s of again.raw.slots) if (STATUS[s.status]) listedOnChain.set(s.number, Number(s.createdAt));
+}
 
 const runs = new Map<string, Signed>();
 for (const f of found.values()) if (!runs.has(f.tx.signature)) runs.set(f.tx.signature, f);
@@ -151,13 +161,19 @@ for (const t of [...trends].sort((a, b) => a.identifier.localeCompare(b.identifi
     continue;
   }
   const observedAt = f.observedAt;
+  // The scale is the listing time's: the chain's (a listing's own observation time, for a trend checked at its listing).
+  const onChain = f.kind === "listing" ? f.observedAt : (listedOnChain.get(t.number) ?? null);
+  if (onChain !== null && t.createdAt !== onChain) failures.push(`${t.identifier}: the API says it was listed at ${t.createdAt}, the chain at ${onChain}`);
+  // Not in either registry read (its slot taken over between them): the API's, said so.
+  if (onChain === null) notes.push(`${t.identifier}: listing time from the API, not found in the registry reads`);
+  const listedAt = onChain ?? t.createdAt;
   const readings = Object.fromEntries(Object.entries(t.readings).filter(([, r]) => r)) as Readings;
-  const m = measure(readings, t.assetClass === "crypto", observedAt);
+  const m = measure(readings, t.assetClass === "crypto", observedAt, listedAt);
   const mine = m.points === null ? null : toIndexUnits(m.points);
   const signed = Number(f.index) / 1e6;
   if (mine === f.index) {
     same++;
-    console.log(`  same    ${t.identifier.padEnd(46)} ${signed.toFixed(2).padStart(6)}  from ${m.sources.join(", ")}${f.kind === "listing" ? " (its listing)" : ""}`);
+    console.log(`  same    ${t.identifier.padEnd(46)} ${signed.toFixed(2).padStart(6)}  from ${m.sources.join(", ")}${f.kind === "listing" ? " (its listing)" : ""}${wideScale(listedAt) ? " (wider scale)" : ""}`);
   } else {
     failures.push(`${t.identifier}: signed ${signed.toFixed(2)}, recomputed ${mine === null ? "nothing (too few sources)" : (Number(mine) / 1e6).toFixed(2)}`);
     console.log(`  DIFFERS ${t.identifier.padEnd(46)} signed ${signed.toFixed(2)}, recomputed ${mine === null ? "-" : (Number(mine) / 1e6).toFixed(2)}`);

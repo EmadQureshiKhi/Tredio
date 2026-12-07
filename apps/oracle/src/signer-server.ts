@@ -35,7 +35,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { type Address, getAddressDecoder, getAddressEncoder } from "@solana/kit";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf } from "@tredio/sdk";
+import { COORDINATOR_HEADERS, COORDINATOR_SKEW_SEC, coordinatorMessage, createRpc, ENCLAVE_AUDIENCE, Identifiers, isAttestationNonce, keysFrom, METHOD, readRegistry, seedOf, WIDE_SCALE } from "@tredio/sdk";
 import { Hono } from "hono";
 import { checkListing, checkReport, type CheckContext, MAX_RUN_ID_LEAD, parseReport, type Proposal, type ReportProposal } from "./proposal";
 import { enclaveSecret, keepReading } from "./enclave-secret";
@@ -284,6 +284,8 @@ app.get("/health", (c) =>
       reviewsUrl,
       toleranceIndexPoints: INDEX_TOLERANCE_POINTS,
       maxUnverifiedShare: MAX_UNVERIFIED_SHARE,
+      // Trends listed from this time on are measured on the wider scale: every signer and the coordinator must name the same.
+      wideScaleFromSec: WIDE_SCALE.fromSec,
       waitMs: verifyWaitMs,
       ...verifier.stats,
       // Per source: requests sent, values found, failures by why, answers without a request, cache hits, recounts.

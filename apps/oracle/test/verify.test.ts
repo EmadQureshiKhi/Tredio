@@ -25,6 +25,7 @@ import {
   unitsToPoints, type Method
 } from "@tredio/sdk";
 import { refusedItemsOf } from "../src/oracle";
+import { rawOf } from "./registry-slots";
 import {
   INDEX_TOLERANCE_POINTS,
   keyFingerprint,
@@ -45,7 +46,9 @@ const DAY = 86_400;
 const METHOD: Method = { ...METHOD_NOW, transition: null, heldFromSec: NOW - DAY };
 /** The method before readings were held (their weight faded over the last quarter of each window), kept so its reports can be recomputed. */
 const FADING: Method = { ...METHOD_LUNARCRUSH, transition: null };
-const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
+/** The trends in these tests were listed a day before their clock, before any wider scale. */
+const LISTED = NOW - DAY;
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, LISTED, m);
 /** The method with GDELT weighed as before it left the blend: how a signer counts any source in the blend, with GDELT standing in. */
 const WITH_GDELT: Method = { ...METHOD, gdelt: { ...METHOD.gdelt, weight: 0.15 } };
 
@@ -289,7 +292,7 @@ const gtaReadings = (bluesky: number, views: number, extra: Readings = {}): Read
   hn: kw(0, ["Grand Theft Auto VI"]),
   ...extra,
 });
-const item = (readings: Readings, terms = GTA, crypto = false) => ({ readings, crypto, observedAt: NOW, points: measure(readings, crypto, NOW).points!, terms });
+const item = (readings: Readings, terms = GTA, crypto = false) => ({ readings, crypto, observedAt: NOW, listedAt: LISTED, points: measure(readings, crypto, NOW).points!, terms });
 const soon = () => Date.now() + 2_000;
 
 describe("a signer counts the readings again", () => {
@@ -504,7 +507,7 @@ describe("a signer's answer to a whole report", () => {
     { slot: 0, number: 1, id: "topic:grand-theft-auto-vi", status: "active" as const, index: 50_000_000, updated_at: NOW - 600, status_since: NOW - 3600, pendingDue: 0 },
     { slot: 1, number: 2, id: "topic:star-wars-starfighter", status: "active" as const, index: 50_000_000, updated_at: NOW - 600, status_since: NOW - 3600, pendingDue: 0 },
   ];
-  const chain = { trends, signers: [], threshold: 4, lastRunId: 1n, nextNumber: 3, freeSlots: [], params: {} } as unknown as RegistryView;
+  const chain = { trends, signers: [], threshold: 4, lastRunId: 1n, nextNumber: 3, freeSlots: [], params: {}, raw: rawOf(trends.map((t) => ({ slot: t.slot, number: t.number, listedAt: LISTED }))) } as unknown as RegistryView;
   const listingOf = async (n: number) => record(trends[n - 1]!.id, null);
 
   test("names every item it refuses, so the coordinator drops those and signs the rest", async () => {
@@ -522,6 +525,30 @@ describe("a signer's answer to a whole report", () => {
     expect(reason).toStartWith("update 1: index ");
     expect([...refusedItemsOf([reason!])]).toEqual([1]);
     expect(unitsToPoints(updates[0]!.index)).toBeCloseTo(verdicts[0]!.ownPoints!, 0);
+  });
+
+  test("counts each item on the scale of the trend's listing time in its own registry read; the proposal cannot choose it", async () => {
+    // A switch inside these tests' clock: trends listed from SWITCH on are measured against wider saturation points.
+    const SWITCH = NOW - 3_600;
+    const SCALED: Method = {
+      ...METHOD,
+      lunarcrush: { ...METHOD.lunarcrush, listedFrom: { fromSec: SWITCH, saturation: 100_000 } },
+      wikipedia: { ...METHOD.wikipedia, listedFrom: { fromSec: SWITCH, saturation: 300_000 } },
+    };
+    const gta = gtaReadings(400, 30_000);
+    const indexListedAt = (listedAt: number) => toIndexUnits(measureAt(gta, false, NOW, listedAt, SCALED).points!);
+    const answer = (listedAt: number, index: bigint) => {
+      const c = { ...chain, raw: rawOf([{ slot: 0, number: 1, listedAt }]) } as RegistryView;
+      const bytes = reportBytes(REGISTRY, 2n, BigInt(NOW), [{ slot: 0, number: 1, index }]);
+      const p = { kind: "report" as const, bytes: Buffer.from(bytes).toString("base64"), items: [{ slot: 0, number: 1, id: trends[0]!.id, readings: gta }] };
+      return verifyProposal(p, c, new Verifier({ fetchImpl: apis({ bluesky: 400, wikipedia: 30_000 }).impl, spacingMs: quick }), listingOf, SCALED, soon());
+    };
+    // Wikipedia's 30,000 views weigh less against 300,000 than against 150,000: over two points, past a signer's tolerance.
+    expect(Number(indexListedAt(SWITCH - 1) - indexListedAt(SWITCH)) / 1e6).toBeGreaterThan(2);
+    expect((await answer(SWITCH, indexListedAt(SWITCH))).reason).toBeNull();
+    expect((await answer(SWITCH - 1, indexListedAt(SWITCH - 1))).reason).toBeNull();
+    expect((await answer(SWITCH, indexListedAt(SWITCH - 1))).reason).toStartWith("update 0: index ");
+    expect((await answer(SWITCH - 1, indexListedAt(SWITCH))).reason).toStartWith("update 0: index ");
   });
 });
 
@@ -726,7 +753,7 @@ describe("from the switch to authors, a signer counts Bluesky's distinct authors
     bluesky: { value: bluesky, windowSec: DAY, observedAt: to, ref: { keywords: ["Grand Theft Auto VI"], from: to - DAY, to } },
     wikipedia: { value: 30_000, windowSec: DAY, observedAt: day, ref: { article: "Grand_Theft_Auto_VI", project: "en.wikipedia", from: day - DAY, to: day } },
   });
-  const check = (v: Verifier, r: Readings) => v.check({ readings: r, crypto: false, observedAt: T, points: measureAt(r, false, T).points!, terms: GTA }, METHOD_AUTHORS, Date.now() + 5_000, T);
+  const check = (v: Verifier, r: Readings) => v.check({ readings: r, crypto: false, observedAt: T, listedAt: T - DAY, points: measureAt(r, false, T, T - DAY).points!, terms: GTA }, METHOD_AUTHORS, Date.now() + 5_000, T);
 
   test("signs the count of distinct authors, the loud account once", async () => {
     const verdict = await check(new Verifier({ fetchImpl, spacingMs: quick }), readings(61));
@@ -767,7 +794,7 @@ describe("from the hashtag switch, a signer searches a hashtag keyword as its wo
   const check = (to: number, bluesky: number) => {
     const T = to + 60;
     const readings = at(to, bluesky);
-    return new Verifier({ fetchImpl, spacingMs: quick }).check({ readings, crypto: false, observedAt: T, points: measureAt(readings, false, T).points!, terms }, METHOD_AUTHORS, Date.now() + 5_000, T);
+    return new Verifier({ fetchImpl, spacingMs: quick }).check({ readings, crypto: false, observedAt: T, listedAt: T - DAY, points: measureAt(readings, false, T, T - DAY).points!, terms }, METHOD_AUTHORS, Date.now() + 5_000, T);
   };
 
   test("a window ending at the switch counts with the word; one ending before it with the query it was read with", async () => {

@@ -108,6 +108,8 @@ describe("ChainReader", () => {
       status: "Active",
       index: 50,
       peakIndex: 70,
+      // The slot's `created_at`, its listing's observation time: the listing time that decides the trend's scale.
+      createdAt: 1_000,
       updatedAt: 2_000,
       surfacer,
       reviewRequestHash: "01".repeat(32),

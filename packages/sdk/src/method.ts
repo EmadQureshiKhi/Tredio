@@ -3,6 +3,8 @@
 // one module, so they cannot compute differently; changing anything here is a method change that
 // the coordinator, the five signer hosts and the enclave (a new image, so a new key) take together.
 // Pure and deterministic, so anyone can recompute a reported value from the published readings.
+// A trend's index depends on its readings, the observation time and the trend's listing time: trends
+// listed from WIDE_SCALE_FROM_SEC on are measured against wider saturation points (`listedFrom`).
 import { SOURCE_MAX_AGE_SEC as AGE, type AttentionSource } from "./sources";
 
 export type SourceName = AttentionSource;
@@ -25,6 +27,13 @@ export interface CountSource {
   maxShare?: number;
   /** Readings whose window ended before this time (unix seconds) counted something else and never count under this method. */
   fromSec?: number;
+  /**
+   * The wider scale: a trend listed at or after `fromSec` (unix seconds, its listing's observation time,
+   * which the registry keeps as the slot's `created_at`) is measured against `saturation` here instead
+   * of the one above. Every trend listed before keeps the one above, value for value, so a wider scale
+   * never moves an open position on an existing trend. `clip` stays at or above both saturations.
+   */
+  listedFrom?: { fromSec: number; saturation: number };
 }
 
 export interface Method {
@@ -134,16 +143,39 @@ export const METHOD_HELD: Method = {
 export const BLUESKY_AUTHORS_FROM_SEC = Date.UTC(2026, 11, 6, 14, 0, 0) / 1000;
 
 /**
+ * Trends listed at or after this time (unix seconds, compared with a listing's observation time) are
+ * measured on the wider scale (`WIDE_SCALE`). A placeholder far ahead until the rollout sets the date:
+ * the coordinator, every signer host and the enclave must all run it before then.
+ */
+export const WIDE_SCALE_FROM_SEC = Date.UTC(2099, 0, 1) / 1000;
+
+/**
+ * The wider scale's saturation points, calibrated on the 25 live trends of 2026-12-07 (index-method.md):
+ * the most-discussed trends stood at 88 to 96 because LunarCrush saturated at 20,000 creators a day
+ * (Fortnite read 59,633, Donald Trump 45,671) and Wikipedia neared 150,000 views (Warren Buffett
+ * 134,235, Jensen Huang 83,070). At 100,000 creators and 300,000 views the eleven above 88 spread over
+ * 81 to 92, the others come down by 0.7 to 7.4 points (a log scale shrinks every unsaturated component
+ * by the same ratio), and the week's busiest readings (61,168 creators, 175,820 views) sit at 0.96 of
+ * the scale with room above them. Bluesky stays at 1,000 people, where its count stops (readings.ts
+ * `BLUESKY_AUTHORS_CAP`), and Hacker News, a boost, at 300 (a higher point moved no trend's place).
+ */
+export const WIDE_SCALE = { fromSec: WIDE_SCALE_FROM_SEC, lunarcrush: 100_000, wikipedia: 300_000 } as const;
+
+/**
  * The method in force. Readings are held until their source sends a newer one, as in METHOD_HELD.
  * Bluesky counts distinct authors, not posts (readings.ts `countBlueskyAuthors`): until then one
  * account posting twice moved a trend nobody posts about by two to four points, and a hundred posts
  * by fifteen (review of 2026-12-06). Its counts are taken in units of ten authors, so a first few
  * authors weigh little, and it carries at most a quarter of any index, also beside a single other
  * source. Bluesky readings from before the switch counted posts and do not count under it.
+ * Trends listed from WIDE_SCALE_FROM_SEC on are measured against WIDE_SCALE's saturation points
+ * (`listedFrom`); every trend listed before is measured exactly as before.
  */
 export const METHOD: Method = {
   ...METHOD_HELD,
+  lunarcrush: { ...METHOD_HELD.lunarcrush, listedFrom: { fromSec: WIDE_SCALE.fromSec, saturation: WIDE_SCALE.lunarcrush } },
   bluesky: { weight: 0.2, clip: 1_000, saturation: 1_000, scale: 10, maxShare: 0.25, fromSec: BLUESKY_AUTHORS_FROM_SEC, maxAgeSec: AGE.bluesky },
+  wikipedia: { ...METHOD_HELD.wikipedia, listedFrom: { fromSec: WIDE_SCALE.fromSec, saturation: WIDE_SCALE.wikipedia } },
   transition: { fromSec: BLUESKY_AUTHORS_FROM_SEC, toSec: BLUESKY_AUTHORS_FROM_SEC, previous: METHOD_HELD },
 };
 
@@ -182,6 +214,16 @@ const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 export function normalizeCount(x: number, clip: number, saturation: number, scale = 1): number {
   if (!Number.isFinite(x) || x <= 0) return 0;
   return clamp01(Math.log1p(Math.min(x, clip) / scale) / Math.log1p(saturation / scale));
+}
+
+/** The saturation a source measures a trend listed at `listedAt` (unix seconds) against: its wider one from `listedFrom` on, else its own. */
+export function saturationFor(s: Pick<CountSource, "saturation" | "listedFrom">, listedAt: number): number {
+  return s.listedFrom && listedAt >= s.listedFrom.fromSec ? s.listedFrom.saturation : s.saturation;
+}
+
+/** Whether a trend listed at `listedAt` is measured on the wider scale under method `m` (any of its sources' `listedFrom`). */
+export function wideScale(listedAt: number, m: Method = METHOD): boolean {
+  return ([...ATTENTION_SOURCES, "hn"] as const).some((s) => m[s].listedFrom !== undefined && listedAt >= m[s].listedFrom!.fromSec);
 }
 
 /** Normalizes a signed USD flow to [0, 1] around 0.5 with a tanh response of width `scaleUsd`. */
@@ -271,11 +313,15 @@ export function cappedMean(components: readonly Component[], maxShare: number): 
 const fresh = (r: Reading | null | undefined) => (r && Number.isFinite(r.value) && Number.isFinite(r.observedAt) ? r : null);
 
 /**
- * A trend's index from its sources' latest readings at `observedAt`.
+ * A trend's index from its sources' latest readings at `observedAt`, for a trend listed at `listedAt`
+ * (unix seconds: its listing's observation time, the registry slot's `created_at`; for a listing being
+ * proposed, its own observation time).
  *
  * - LunarCrush, GDELT, Wikipedia and Bluesky are the attention sources: each reading is clipped,
  *   log-scaled to [0, 1] and weighted. It counts in full until its source sends a newer one
  *   (`heldFromSec`); under the earlier methods its weight faded over the last part of its window.
+ * - A trend listed from a source's `listedFrom` time on is scaled against that source's wider
+ *   saturation; a trend listed before keeps the source's own.
  * - Fewer than `minSources` of them live: no measurement (null), so the trend is not reported and
  *   its index holds until the registry's own staleness rules pause it.
  * - Nansen's smart-money flow joins as one more component for crypto (it never counts toward the minimum).
@@ -285,12 +331,12 @@ const fresh = (r: Reading | null | undefined) => (r && Number.isFinite(r.value) 
  * - During a transition the index moves linearly from the previous method's to this one's (a step
  *   when the transition has no length); a trend only one of them can measure takes that one's.
  */
-export function measure(readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD): Measurement {
+export function measure(readings: Readings, crypto: boolean, observedAt: number, listedAt: number, m: Method = METHOD): Measurement {
   const t = m.transition;
-  if (!t || observedAt >= t.toSec) return measureWith(readings, crypto, observedAt, m);
-  const before = measure(readings, crypto, observedAt, t.previous);
+  if (!t || observedAt >= t.toSec) return measureWith(readings, crypto, observedAt, listedAt, m);
+  const before = measure(readings, crypto, observedAt, listedAt, t.previous);
   if (observedAt <= t.fromSec) return before;
-  const after = measureWith(readings, crypto, observedAt, m);
+  const after = measureWith(readings, crypto, observedAt, listedAt, m);
   if (before.points === null) return after;
   if (after.points === null) return before;
   const f = (observedAt - t.fromSec) / (t.toSec - t.fromSec);
@@ -336,13 +382,22 @@ export function methodAt(observedAt: number, m: Method = METHOD): Method {
   return t && observedAt < t.toSec && observedAt <= t.fromSec ? methodAt(observedAt, t.previous) : m;
 }
 
-function measureWith(readings: Readings, crypto: boolean, observedAt: number, m: Method): Measurement {
+/**
+ * Whether the method measures these readings at all at `observedAt` (at least `minSources` attention
+ * sources count). The same for every listing time: a wider scale moves saturation points only, never
+ * which readings count, so this needs no trend's listing time.
+ */
+export function measurable(readings: Readings, observedAt: number, m: Method = METHOD): boolean {
+  return measure(readings, false, observedAt, Number.NEGATIVE_INFINITY, m).points !== null;
+}
+
+function measureWith(readings: Readings, crypto: boolean, observedAt: number, listedAt: number, m: Method): Measurement {
   const components: Component[] = [];
   for (const name of ATTENTION_SOURCES) {
     const s = m[name];
     const r = fresh(readings[name]);
     const f = r && s.weight > 0 ? readingFactor(m, s.maxAgeSec, r, observedAt, s.fromSec) : 0;
-    if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, s.saturation, s.scale), weight: s.weight * f, ...(s.maxShare === undefined ? {} : { maxShare: s.maxShare }) });
+    if (r && f > 0) components.push({ source: name, value: normalizeCount(r.value, s.clip, saturationFor(s, listedAt), s.scale), weight: s.weight * f, ...(s.maxShare === undefined ? {} : { maxShare: s.maxShare }) });
   }
   const flowReading = crypto ? fresh(readings.nansen) : null;
   const flowFactor = flowReading ? readingFactor(m, m.nansen.maxAgeSec, flowReading, observedAt) : 0;
@@ -353,7 +408,7 @@ function measureWith(readings: Readings, crypto: boolean, observedAt: number, m:
   const hn = fresh(readings.hn);
   const hnFactor = hn ? readingFactor(m, m.hn.maxAgeSec, hn, observedAt) : 0;
   if (hn && hnFactor > 0) {
-    const all = [...components, { source: "hn" as const, value: normalizeCount(hn.value, m.hn.clip, m.hn.saturation, m.hn.scale), weight: m.hn.weight * hnFactor }];
+    const all = [...components, { source: "hn" as const, value: normalizeCount(hn.value, m.hn.clip, saturationFor(m.hn, listedAt), m.hn.scale), weight: m.hn.weight * hnFactor }];
     const boosted = cappedMean(all, m.maxShare);
     if (boosted.points > best.points) best = { all, ...boosted };
   }

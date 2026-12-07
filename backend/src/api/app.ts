@@ -148,6 +148,7 @@ function trendJson(t: ChainTrend, meta: TrendMeta | undefined, latest: Partial<R
     status: t.status.toLowerCase(),
     index: t.index,
     peakIndex: t.peakIndex,
+    /** When it was listed (unix seconds): the slot's `created_at`, its listing's observation time, which decides the scale its index is measured on (`pnpm recompute`). */
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
     /** The trading account credited for surfacing it, or null. */

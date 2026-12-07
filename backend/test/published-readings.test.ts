@@ -75,7 +75,9 @@ test("a reading taken after the trend's last report waits for the next one, on t
   await add("bluesky", 900, REPORTED_AT + 120);
   await add("gdelt", 40, REPORTED_AT + 200);
   const a = app();
-  const list = (await (await a.request("/v1/trends")).json()) as { trends: Array<{ readings: Record<string, { value: number } | null> }> };
+  const list = (await (await a.request("/v1/trends")).json()) as { trends: Array<{ createdAt: number; updatedAt: number; readings: Record<string, { value: number } | null> }> };
+  // Each trend's listing time (the slot's `created_at`), which decides its scale, beside its last report's time.
+  expect(list.trends[0]).toMatchObject({ createdAt: NOW - 86_400, updatedAt: REPORTED_AT });
   const shown = list.trends[0]!.readings;
   expect(shown.bluesky?.value).toBe(66);
   expect(shown.lunarcrush?.value).toBe(136);

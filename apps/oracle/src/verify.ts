@@ -63,7 +63,7 @@ import {
   windowProblem,
 } from "@tredio/sdk";
 import { assetClassOf } from "./plan";
-import { parseListing, parseReport, type Proposal } from "./proposal";
+import { listedAtOf, parseListing, parseReport, type Proposal } from "./proposal";
 
 /**
  * How far a signer's own index may be from the proposed one, in points. A reading counted again
@@ -301,6 +301,8 @@ export interface ItemCheck {
   crypto: boolean;
   /** The report's observation time (unix seconds). */
   observedAt: number;
+  /** When the trend was listed (unix seconds; the slot's `created_at`, or a proposed listing's own observation time): it decides the trend's scale. */
+  listedAt: number;
   /** The proposed index, in points. */
   points: number;
   terms: BoundTerms;
@@ -865,7 +867,7 @@ export class Verifier {
 
   async check(item: ItemCheck, method: Method, deadlineMs: number, nowSec = Math.floor(this.clock() / 1000)): Promise<Verdict> {
     const verdict: Verdict = { reason: null, counted: {}, unverified: {}, unverifiedShare: 0, ownPoints: null };
-    const claimed = measure(item.readings, item.crypto, item.observedAt, method);
+    const claimed = measure(item.readings, item.crypto, item.observedAt, item.listedAt, method);
     if (claimed.points === null) return { ...verdict, reason: "fewer live sources than the method needs" };
     const jobs: Array<{ source: SourceName; ref: ReadingRef; job: Promise<Outcome> }> = [];
     for (const source of ["lunarcrush", "gdelt", "wikipedia", "bluesky", "hn", "nansen"] as const) {
@@ -923,7 +925,7 @@ export class Verifier {
       const named = Object.entries(verdict.unverified).map(([s, why]) => (why === "still counting" ? `${s} still counting` : s));
       return { ...verdict, counting, reason: `sources this signer could not count carry ${Math.round(verdict.unverifiedShare * 100)}% of the index (${named.join(", ")})` };
     }
-    let mine = measure(own, item.crypto, item.observedAt, method);
+    let mine = measure(own, item.crypto, item.observedAt, item.listedAt, method);
     const off = (points: number | null) => points === null || Math.abs(points - item.points) > INDEX_TOLERANCE_POINTS + 1e-9;
     if (off(mine.points)) {
       // A count that would refuse the item, taken a while ago, is counted once more, so one count that is
@@ -942,7 +944,7 @@ export class Verifier {
             verdict.counted[source] = o.value;
             own[source] = { ...(item.readings[source] as Reading), value: o.value };
           }
-          mine = measure(own, item.crypto, item.observedAt, method);
+          mine = measure(own, item.crypto, item.observedAt, item.listedAt, method);
         }
       }
     }
@@ -976,16 +978,20 @@ export async function verifyProposal(
   if (p.kind === "listing") {
     const l = parseListing(Buffer.from(p.bytes, "base64"));
     const terms = await verifier.terms({ identifier: l.identifier, asset: l.asset, reviewRequestHash: l.reviewRequestHash, reviewResponseHash: l.reviewResponseHash });
-    const v = await verifier.check({ readings: p.readings, crypto: assetClassOf(l.identifier) === "crypto", observedAt: l.observedAt, points: unitsToPoints(l.index), terms }, method, deadlineMs);
+    // The listing's observation time becomes the slot's `created_at`: the new trend's listing time.
+    const v = await verifier.check({ readings: p.readings, crypto: assetClassOf(l.identifier) === "crypto", observedAt: l.observedAt, listedAt: l.observedAt, points: unitsToPoints(l.index), terms }, method, deadlineMs);
     return { reason: v.reason, verdicts: [v], counting: counting([v]) };
   }
   const r = parseReport(Buffer.from(p.bytes, "base64"));
   const verdicts = await Promise.all(
-    r.updates.map(async (u, i) => {
+    r.updates.map(async (u, i): Promise<Verdict> => {
       const item = p.items[i]!;
       const live = chain.trends.find((t) => t.slot === u.slot && t.number === u.number)!;
+      // The scale comes from this signer's own registry read, never from the proposal.
+      const listedAt = listedAtOf(chain, u.slot, u.number);
+      if (listedAt === null) return { reason: `no listing time for trend ${u.number} in slot ${u.slot}`, counted: {}, unverified: {}, unverifiedShare: 0, ownPoints: null };
       const terms = await verifier.terms(await listingOf(live.number));
-      return verifier.check({ readings: item.readings, crypto: assetClassOf(live.id) === "crypto", observedAt: r.observedAt, points: unitsToPoints(u.index), terms }, method, deadlineMs);
+      return verifier.check({ readings: item.readings, crypto: assetClassOf(live.id) === "crypto", observedAt: r.observedAt, listedAt, points: unitsToPoints(u.index), terms }, method, deadlineMs);
     }),
   );
   const refused = verdicts.flatMap((v, i) => (v.reason ? [`update ${i}: ${v.reason}`] : []));

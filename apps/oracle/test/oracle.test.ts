@@ -3,14 +3,17 @@ import { address } from "@solana/kit";
 import { listingBytes, METHOD_HELD as METHOD_NOW, measure as measureAt, normalizeCount, reportBytes, toIndexUnits, type Method, type Readings} from "@tredio/sdk";
 import type { LiveTrend, RegistryView } from "@tredio/sdk";
 import { allocate, assetClassOf, type Candidate, decide, freeListing, freeSlots, payableSurfacer } from "../src/plan";
-import { type CheckContext, checkListing, checkReport, MAX_RUN_ID_LEAD, parseListing, parseReport } from "../src/proposal";
-import { refusedItemsOf, updatesPerReport } from "../src/oracle";
+import { type CheckContext, checkListing, checkReport, listedAtOf, MAX_RUN_ID_LEAD, parseListing, parseReport } from "../src/proposal";
+import { measureSample, refusedItemsOf, updatesPerReport } from "../src/oracle";
+import { rawOf } from "./registry-slots";
 import type { Status } from "../src/types";
 
 const NOW = 1_793_900_000;
 /** The method in force, as if readings had been held since a day before these tests' clock: these tests are about the method, not the switch to it. */
 const METHOD: Method = { ...METHOD_NOW, transition: null, heldFromSec: NOW - 86_400 };
-const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
+/** The live trends in these tests were listed a day before their clock. */
+const LISTED = NOW - 86_400;
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, LISTED, m);
 
 const reading = (value: number, ageSec = 60) => ({ value, windowSec: 86_400, observedAt: NOW - ageSec });
 
@@ -133,17 +136,21 @@ describe("planning a run", () => {
 
 
 const REGISTRY = address("DXT2hPqT82wucwxWPEz7gBdZwSKiSuQwp1BDiBnPwgCc");
-const chain = (over: Partial<RegistryView> = {}): RegistryView => ({
-  params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900, maxFutureSkew: 60, maxReportAge: 600 },
-  raw: {} as RegistryView["raw"],
-  lastRunId: 10n,
-  nextNumber: 3,
-  signers: [],
-  threshold: 3,
-  trends: [{ slot: 0, number: 1, id: "jensen-huang", status: "active", index: 40_000_000, updated_at: NOW - 600, status_since: NOW - 3600, pendingDue: 0 }],
-  freeSlots: [1, 2],
-  ...over,
-});
+const JENSEN = { slot: 0, number: 1, id: "jensen-huang", status: "active" as const, index: 40_000_000, updated_at: NOW - 600, status_since: NOW - 3600, pendingDue: 0 };
+const chain = (over: Partial<RegistryView> = {}, listedAt = LISTED): RegistryView => {
+  const trends = over.trends ?? [JENSEN];
+  return {
+    params: { stalenessLimit: 900, staleRetireWindow: 21_600, retireWindow: 7_200, settlementTolerance: 900, maxFutureSkew: 60, maxReportAge: 600 },
+    raw: rawOf(trends.map((t) => ({ slot: t.slot, number: t.number, listedAt }))),
+    lastRunId: 10n,
+    nextNumber: 3,
+    signers: [],
+    threshold: 3,
+    trends,
+    freeSlots: [1, 2],
+    ...over,
+  };
+};
 const ctx = (over: Partial<CheckContext> = {}): CheckContext => ({ registry: REGISTRY, chain: chain(), now: NOW, method: METHOD, maxSkewSec: 120, minConfirmNetflowUsd: 100_000, ...over });
 const readings = { lunarcrush: reading(2_000), wikipedia: reading(40_000) };
 const points = measure(readings, false, NOW).points!;
@@ -200,6 +207,73 @@ describe("a signer's checks", () => {
   test("refuses an update whose readings leave fewer than two attention sources", () => {
     const one = { kind: "report" as const, bytes: report(good).bytes, items: [{ slot: 0, number: 1, id: "jensen-huang", readings: { lunarcrush: reading(2_000) } }] };
     expect(checkReport(one, ctx())).toBe("update 0: fewer live sources than the method needs");
+  });
+});
+
+describe("the wider scale goes by each trend's listing time, read from the registry", () => {
+  // A switch inside these tests' clock: trends listed from SWITCH on are measured against wider saturation points.
+  const SWITCH = NOW - 3_600;
+  const scaled = (fromSec: number): Method => ({
+    ...METHOD,
+    lunarcrush: { ...METHOD.lunarcrush, listedFrom: { fromSec, saturation: 100_000 } },
+    wikipedia: { ...METHOD.wikipedia, listedFrom: { fromSec, saturation: 300_000 } },
+  });
+  const SCALED = scaled(SWITCH);
+  // Busy enough on LunarCrush and Wikipedia that the two scales differ.
+  const busy = { lunarcrush: reading(40_000), wikipedia: reading(60_000), bluesky: reading(1_000) };
+  const indexListedAt = (listedAt: number, m = SCALED) => toIndexUnits(measureAt(busy, false, NOW, listedAt, m).points!);
+  const narrow = indexListedAt(SWITCH - 1);
+  const wide = indexListedAt(SWITCH);
+  const report = (index: bigint) => ({ kind: "report" as const, bytes: Buffer.from(reportBytes(REGISTRY, 11n, BigInt(NOW), [{ slot: 0, number: 1, index }])).toString("base64"), items: [{ slot: 0, number: 1, id: "jensen-huang", readings: busy }] });
+  const listedAtSlot = (listedAt: number) => ctx({ chain: chain({}, listedAt), method: SCALED });
+
+  test("a signer checks a report on the scale of the trend's listing time in its own registry read", () => {
+    expect(wide).toBeLessThan(narrow);
+    expect(checkReport(report(narrow), listedAtSlot(SWITCH - 1))).toBeNull();
+    expect(checkReport(report(wide), listedAtSlot(SWITCH - 1))).toContain("is not the method's");
+    expect(checkReport(report(wide), listedAtSlot(SWITCH))).toBeNull();
+    expect(checkReport(report(narrow), listedAtSlot(SWITCH))).toContain("is not the method's");
+  });
+
+  test("a slot that does not hold the trend gives no listing time, and its update is refused", () => {
+    const c = ctx({ chain: chain({ raw: rawOf([{ slot: 0, number: 9, listedAt: LISTED }]) }), method: SCALED });
+    expect(listedAtOf(c.chain, 0, 1)).toBeNull();
+    expect(listedAtOf(chain({}, SWITCH), 0, 1)).toBe(SWITCH);
+    expect(checkReport(report(narrow), c)).toBe("update 0: no listing time for trend 1 in slot 0");
+  });
+
+  test("a listing is measured on the scale of its own observation time, which the registry keeps as the slot's created_at", () => {
+    const listing = (index: bigint) => ({
+      kind: "listing" as const,
+      bytes: Buffer.from(listingBytes(REGISTRY, { slot: 1, number: 3, observedAt: BigInt(NOW), index, assetClass: 6, smartMoneyConfirmed: false, surfacer: REGISTRY, reviewRequestHash: new Uint8Array(32), reviewResponseHash: new Uint8Array(32), asset: "", identifier: "nvidia" })).toString("base64"),
+      readings: busy,
+      pinned: false,
+    });
+    // Listed after the switch: the wider scale.
+    expect(checkListing(listing(indexListedAt(NOW)), ctx({ method: SCALED }))).toBeNull();
+    expect(indexListedAt(NOW)).toBe(wide);
+    expect(checkListing(listing(narrow), ctx({ method: SCALED }))).toBe("index is not the method's");
+    // At the switch: the wider scale; a second before it: the old one.
+    expect(checkListing(listing(wide), ctx({ method: scaled(NOW) }))).toBeNull();
+    expect(checkListing(listing(narrow), ctx({ method: scaled(NOW + 1) }))).toBeNull();
+    expect(checkListing(listing(wide), ctx({ method: scaled(NOW + 1) }))).toBe("index is not the method's");
+  });
+
+  test("the coordinator measures each trend on the scale the signers check it on, so its reports pass their checks", () => {
+    const before = { ...JENSEN, updated_at: NOW - 600 };
+    const after = { ...JENSEN, slot: 1, number: 2, id: "nvidia" };
+    const c = chain({ trends: [before, after], raw: rawOf([{ slot: 0, number: 1, listedAt: SWITCH - 1 }, { slot: 1, number: 2, listedAt: SWITCH }]) });
+    const sample = measureSample(c, [before, after], [{ identifier: "topic:fresh" }], () => busy, NOW, SCALED);
+    expect(sample.trends.map((x) => toIndexUnits(x.m.points!))).toEqual([narrow, wide]);
+    // A listing proposed now is listed now, after the switch.
+    expect(toIndexUnits(sample.listings[0]!.m.points!)).toBe(wide);
+    const { updates } = decide(sample.trends, [], params);
+    expect(updates.map((u) => BigInt(u.index))).toEqual([narrow, wide]);
+    const bytes = reportBytes(REGISTRY, 11n, BigInt(NOW), updates.map((u) => ({ slot: u.slot, number: u.number, index: BigInt(u.index) })));
+    const p = { kind: "report" as const, bytes: Buffer.from(bytes).toString("base64"), items: updates.map((u) => ({ slot: u.slot, number: u.number, id: u.id, readings: busy })) };
+    expect(checkReport(p, ctx({ chain: c, method: SCALED }))).toBeNull();
+    // A trend its slot no longer holds is left out of the run.
+    expect(measureSample({ raw: rawOf([]) }, [before], [], () => busy, NOW, SCALED).trends).toEqual([]);
   });
 });
 

@@ -19,12 +19,15 @@ const schema = z.object({
   SIGNER_URLS: z.string().min(1),
   SIGNER_TOKEN: z.string().min(16),
   /**
-   * The signers a proposal goes to first, comma-separated, in order (each one of SIGNER_URLS). By
-   * default the enclave (the deployment's `enclave.url`) and then SIGNER_URLS in their order, as many
-   * as the registry's threshold. The others are asked only when one of these refuses, fails or has
-   * not answered within SIGNER_HEDGE_MS.
+   * The signers a proposal goes to first, comma-separated, in order (each one of SIGNER_URLS), the
+   * same every time. By default the enclave (the deployment's `enclave.url`) and then hosts from a
+   * window that slides along SIGNER_URLS by one host every SIGNER_ROTATION_SEC, as many as the
+   * registry's threshold. The others are asked only when one of these refuses, fails or has not
+   * answered within SIGNER_HEDGE_MS.
    */
   SIGNER_PRIMARY_URLS: optional(z.string()),
+  /** How long each turn of the hosts' window lasts (seconds); 0 keeps the hosts in SIGNER_URLS order. */
+  SIGNER_ROTATION_SEC: z.coerce.number().int().min(0).default(300),
   SIGNER_HEDGE_MS: z.coerce.number().int().positive().default(8_000),
   BACKEND_URL: z.string().url().default("http://localhost:4000"),
   /** The backend's ORACLE_TOKEN. */

@@ -17,7 +17,9 @@ import {
 
 /** The LunarCrush method once its phase-in was over: these tests are about that method, not the move to it. */
 const METHOD: Method = { ...METHOD_WITH_TRANSITION, transition: null };
-const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, m);
+/** Trends listed before the wider scale. */
+const LISTED = Date.UTC(2026, 11, 3) / 1000;
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, LISTED, m);
 
 const HOUR = 3_600;
 const to = 1_796_342_400; // an hour boundary
@@ -128,27 +130,27 @@ describe("the move to LunarCrush is phased in", () => {
   const at = (f: number) => Math.round(T.fromSec + f * (T.toSec - T.fromSec));
 
   test("the previous method until it starts, the new one once it ends, and a straight line in between", () => {
-    const before = (x: number) => measureAt(readingsAt(x), false, x, METHOD_WITH_TRANSITION.transition!.previous).points!;
-    const after = (x: number) => measureAt(readingsAt(x), false, x, METHOD).points!;
+    const before = (x: number) => measureAt(readingsAt(x), false, x, LISTED, METHOD_WITH_TRANSITION.transition!.previous).points!;
+    const after = (x: number) => measureAt(readingsAt(x), false, x, LISTED, METHOD).points!;
     // The method in force today recomputes those days the same way (each method keeps its own transitions).
-    expect(measureAt(readingsAt(at(0)), false, at(0)).points).toBe(before(at(0)));
-    expect(measureAt(readingsAt(at(0)), false, at(0), METHOD_NOW).points).toBe(before(at(0)));
-    expect(measureAt(readingsAt(at(1)), false, at(1), METHOD_WITH_TRANSITION).points).toBe(after(at(1)));
-    expect(measureAt(readingsAt(at(1)), false, at(1), METHOD_NOW).points).toBe(after(at(1)));
+    expect(measureAt(readingsAt(at(0)), false, at(0), LISTED).points).toBe(before(at(0)));
+    expect(measureAt(readingsAt(at(0)), false, at(0), LISTED, METHOD_NOW).points).toBe(before(at(0)));
+    expect(measureAt(readingsAt(at(1)), false, at(1), LISTED, METHOD_WITH_TRANSITION).points).toBe(after(at(1)));
+    expect(measureAt(readingsAt(at(1)), false, at(1), LISTED, METHOD_NOW).points).toBe(after(at(1)));
     const mid = at(0.5);
-    expect(measureAt(readingsAt(mid), false, mid).points!).toBeCloseTo((before(mid) + after(mid)) / 2, 1);
-    expect(measureAt(readingsAt(mid), false, mid, METHOD_NOW).points!).toBe(measureAt(readingsAt(mid), false, mid, METHOD_WITH_TRANSITION).points!);
+    expect(measureAt(readingsAt(mid), false, mid, LISTED).points!).toBeCloseTo((before(mid) + after(mid)) / 2, 1);
+    expect(measureAt(readingsAt(mid), false, mid, LISTED, METHOD_NOW).points!).toBe(measureAt(readingsAt(mid), false, mid, LISTED, METHOD_WITH_TRANSITION).points!);
     // No step anywhere: an hour moves the index by a twenty-fourth of the gap at most (plus rounding).
     const gap = Math.abs(after(mid) - before(mid));
-    for (let f = 0; f < 1; f += 1 / 24) expect(Math.abs(measureAt(readingsAt(at(f + 1 / 24)), false, at(f + 1 / 24)).points! - measureAt(readingsAt(at(f)), false, at(f)).points!)).toBeLessThan(gap / 24 + 0.05);
+    for (let f = 0; f < 1; f += 1 / 24) expect(Math.abs(measureAt(readingsAt(at(f + 1 / 24)), false, at(f + 1 / 24), LISTED).points! - measureAt(readingsAt(at(f)), false, at(f), LISTED).points!)).toBeLessThan(gap / 24 + 0.05);
   });
 
   test("the previous method never counts LunarCrush, so a reading of it alone beside one source measures nothing yet", () => {
     const x = at(0);
-    expect(measureAt({ lunarcrush: r(5_000, x), bluesky: r(66, x) }, false, x).points).toBeNull();
+    expect(measureAt({ lunarcrush: r(5_000, x), bluesky: r(66, x) }, false, x, LISTED).points).toBeNull();
     // Halfway, a trend only the new method can measure takes the new method's index.
     const y = at(0.5);
-    expect(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y).points).toBe(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y, METHOD).points);
+    expect(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y, LISTED).points).toBe(measureAt({ lunarcrush: r(5_000, y), bluesky: r(66, y) }, false, y, LISTED, METHOD).points);
   });
 });
 

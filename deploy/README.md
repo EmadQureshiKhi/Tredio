@@ -69,7 +69,7 @@ No signer holds a secret that opens another: reading one host's settings gives n
 The registry trusts the keys in `deployments/devnet.json` (`oracle.signers`: the five hosts in `oracle.hosts` and the enclave's) with a threshold of 4; replacing a signer is `set_signers` by the admin.
 
 Each host keeps its counts and the run ids it signed on the `signer-state` volume (`STATE_DIR=/var/lib/tredio-signer`), so a restart or a rebuild does not count every live reading again; `docker compose down -v` removes it.
-The coordinator asks four signers first (the enclave and signers 1 to 3 by default, `SIGNER_PRIMARY_URLS` in `oracle.env` to change them) and the others only in place of one that refuses, fails or is slow (`SIGNER_HEDGE_MS`, 8 s).
+The coordinator asks four signers first, the enclave and three hosts from a window that slides by one host every five minutes (`SIGNER_ROTATION_SEC`), so every host signs reports through the day and counts every live reading once; the others are asked only in place of one that refuses, fails or is slow (`SIGNER_HEDGE_MS`, 8 s), and `SIGNER_PRIMARY_URLS` in `oracle.env` fixes the set instead (`apps/oracle/docs/index-method.md`, "Which signers sign").
 Each signer's `/health` counts, per source, the requests it sent, the values it found, its failures by reason and its cache hits, and each LunarCrush key by a fingerprint (the first 8 hex characters of its SHA-256).
 
 ## The enclave signer

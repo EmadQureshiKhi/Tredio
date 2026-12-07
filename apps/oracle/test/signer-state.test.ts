@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { signerOrder } from "../src/oracle";
 import { MAX_RUN_ID_LEAD, runIdClock } from "../src/proposal";
 import { hashOf, readJson, SignedRuns, SignedWindows, windowEnd, writeAtomic } from "../src/signer-state";
 
@@ -112,6 +113,36 @@ describe("a signer never signs a reading window older than one it signed for tha
     // Recording an older window never lowers the record.
     w.record(7, { lunarcrush: lc(T - DAY) });
     expect(w.problem(7, { lunarcrush: lc(T) })).not.toBeNull();
+  });
+
+  test("while the coordinator's window of hosts turns, a host that has not signed for a while signs the current window, and no four signers step back once a newer window landed", () => {
+    // Six signers under a threshold of four: the enclave always, three hosts from the turning window
+    // (signerOrder), the first standby in place of a host that is down. Each report carries the newest
+    // LunarCrush window of its time; host 5 is down for turns 3 to 9.
+    const names = ["h1", "h2", "h3", "h4", "h5", "e"];
+    const records = new Map(names.map((n) => [n, new SignedWindows()]));
+    const down = (n: string, turn: number) => n === "h5" && turn >= 3 && turn <= 9;
+    let landed: string[] = [];
+    for (let turn = 0; turn < 13; turn++) {
+      const window = { lunarcrush: lc(T + turn * 6 * 3_600) };
+      const { primary, standby } = signerOrder(names, { enclave: ["e"], addressOf: (u) => u, signers: names, threshold: 4, turn });
+      const signing = [...primary.filter((n) => !down(n, turn)), ...standby.filter((n) => !down(n, turn))].slice(0, 4);
+      for (const n of signing) {
+        // Liveness: a lagging record only makes a host more permissive, so it never refuses the newest window
+        // (host 5 signs again at turn 12 with a record from turn 2).
+        expect(records.get(n)!.problem(7, window)).toBeNull();
+        records.get(n)!.record(7, window);
+      }
+      landed = signing;
+    }
+    expect(landed).toContain("h5");
+    // Safety: the four that signed the newest window refuse any older one, so every set of four signers
+    // holds at least two that refuse, and an older window can gather at most two signatures.
+    const older = { lunarcrush: lc(T + 11 * 6 * 3_600) };
+    const refusing = names.filter((n) => records.get(n)!.problem(7, older) !== null);
+    expect(refusing.sort()).toEqual([...landed].sort());
+    const willing = names.filter((n) => !refusing.includes(n));
+    expect(willing.length).toBeLessThan(4);
   });
 
   test("the window's end is its ref's, a Wikipedia day's end, else the reading's time", () => {

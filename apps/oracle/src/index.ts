@@ -1,6 +1,6 @@
 // The oracle coordinator service: a run every RUN_INTERVAL_SEC, and /health with each signer's
 // last answer, the submitter's balance and the last run.
-import { createRpc, Identifiers, loadKeypair, METHOD } from "@tredio/sdk";
+import { createRpc, Identifiers, loadKeypair, METHOD, WIDE_SCALE } from "@tredio/sdk";
 import { Hono } from "hono";
 import { loadConfig } from "./config";
 import { Oracle } from "./oracle";
@@ -29,6 +29,7 @@ const oracle = new Oracle(
     signerToken: cfg.SIGNER_TOKEN,
     primaryUrls: cfg.primaryUrls,
     enclaveUrls: cfg.enclaveUrls,
+    rotationSec: cfg.SIGNER_ROTATION_SEC,
     hedgeMs: cfg.SIGNER_HEDGE_MS,
   },
   fetch,
@@ -80,6 +81,10 @@ app.get("/health", async (c) => {
       startedAt: STARTED_AT,
       submitter: { address: submitter.address, sol },
       signers,
+      // Hosts asked first slide by one each turn (null: SIGNER_PRIMARY_URLS or SIGNER_ROTATION_SEC=0 fixes them).
+      signerRotationSec: oracle.rotating ? cfg.SIGNER_ROTATION_SEC : null,
+      // Trends listed from this time on are measured on the wider scale; every signer's /health names it too.
+      wideScaleFromSec: WIDE_SCALE.fromSec,
       lastProposal: last,
       alerts,
       lastError: oracle.lastError,

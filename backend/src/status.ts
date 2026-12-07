@@ -1,4 +1,4 @@
-import { measure, type Readings } from "@tredio/sdk";
+import { measurable, type Readings } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { addressUrl } from "./deployment";
 
@@ -136,11 +136,12 @@ export const HEAD_STALE_SEC = 60;
 
 /**
  * Live trends the method cannot measure now: fewer than `METHOD.minSources` attention sources have a
- * live reading (the SDK's `measure` gives no points). The oracle holds their index rather than report
- * one source alone, and trading on them pauses; that is the method working, not the oracle down.
+ * live reading (the SDK's `measurable`; a trend's scale moves saturation points only, so its listing
+ * time does not matter here). The oracle holds their index rather than report one source alone, and
+ * trading on them pauses; that is the method working, not the oracle down.
  */
 export function heldTrends(latest: ReadonlyMap<string, Readings>, identifiers: readonly string[], nowSec: number): Set<string> {
-  return new Set(identifiers.filter((id) => measure(latest.get(id) ?? {}, false, nowSec).points === null));
+  return new Set(identifiers.filter((id) => !measurable(latest.get(id) ?? {}, nowSec)));
 }
 
 /**

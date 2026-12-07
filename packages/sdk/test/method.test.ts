@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BLUESKY_AUTHORS_FROM_SEC, HELD_READINGS_FROM_SEC, METHOD, METHOD_HELD, METHOD_LUNARCRUSH, measure, normalizeCount, ownCaps, readingCounts, SOURCE_MAX_AGE_SEC, type Readings } from "../src";
+import { BLUESKY_AUTHORS_FROM_SEC, HELD_READINGS_FROM_SEC, METHOD, METHOD_HELD, METHOD_LUNARCRUSH, type Method, measure as measureAt, normalizeCount, ownCaps, readingCounts, SOURCE_MAX_AGE_SEC, type Readings } from "../src";
 
 /**
  * The index moves only when a new reading arrives, never with the clock alone. Perps fill at the next
@@ -9,6 +9,9 @@ import { BLUESKY_AUTHORS_FROM_SEC, HELD_READINGS_FROM_SEC, METHOD, METHOD_HELD, 
 
 const HOUR = 3_600;
 const SWITCH = HELD_READINGS_FROM_SEC;
+/** These tests are about trends listed before the wider scale (wide-scale.test.ts has the others). */
+const LISTED = Date.UTC(2026, 11, 3) / 1000;
+const measure = (readings: Readings, crypto: boolean, observedAt: number, m: Method = METHOD) => measureAt(readings, crypto, observedAt, LISTED, m);
 const r = (value: number, observedAt: number) => ({ value, windowSec: 86_400, observedAt });
 
 describe("readings are held until their source sends a newer one", () => {

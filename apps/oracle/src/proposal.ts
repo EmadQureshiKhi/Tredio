@@ -4,8 +4,9 @@
 // A signer signs a report only when, by its own reading of the chain and its own computation:
 // the bytes are for this registry with a run id above the chain's last one and an observation
 // time close to its own clock; every update names a live trend in its slot; every index equals
-// what the index method gives for the readings sent along; and its own counts of those readings
-// agree (verify.ts).
+// what the index method gives for the readings sent along, on the scale of the trend's listing
+// time as this signer reads it from the registry; and its own counts of those readings agree
+// (verify.ts).
 import type { Address } from "@solana/kit";
 import { getAddressDecoder } from "@solana/kit";
 import { measure, type Method, type Readings, type RegistryView, toIndexUnits } from "@tredio/sdk";
@@ -144,6 +145,16 @@ export const MAX_RUN_ID_LEAD = 120_000n;
 export const runIdClock = (nowSec: number): bigint => BigInt(Math.floor(nowSec)) * 1000n;
 
 /**
+ * When the trend in `slot` was listed (unix seconds), which decides its scale (the SDK's `measure`):
+ * its listing's observation time, which the registry keeps as the slot's `created_at`. Read from the
+ * registry the caller read itself, never from a proposal. Null when the slot does not hold trend `number`.
+ */
+export function listedAtOf(chain: Pick<RegistryView, "raw">, slot: number, number: number): number | null {
+  const s = chain.raw.slots?.[slot];
+  return s && s.number === number ? Number(s.createdAt) : null;
+}
+
+/**
  * An observation time within the signer's clock and the program's own window: no further ahead than
  * the program's `maxFutureSkew` (bytes it would refuse are never signed), no older than `maxReportAge`.
  */
@@ -179,7 +190,9 @@ export function checkReport(p: ReportProposal, c: CheckContext): string | null {
     const live = c.chain.trends.find((t) => t.slot === u.slot && t.number === u.number);
     if (!live || live.status === "retired") return `update ${i}: no live trend ${u.number} in slot ${u.slot}`;
     if (live.id !== item.id) return `update ${i}: identifier differs from the chain's`;
-    const m = measure(item.readings, assetClassOf(live.id) === "crypto", r.observedAt, c.method);
+    const listedAt = listedAtOf(c.chain, u.slot, u.number);
+    if (listedAt === null) return `update ${i}: no listing time for trend ${u.number} in slot ${u.slot}`;
+    const m = measure(item.readings, assetClassOf(live.id) === "crypto", r.observedAt, listedAt, c.method);
     if (m.points === null) return `update ${i}: fewer live sources than the method needs`;
     if (toIndexUnits(m.points) !== u.index) return `update ${i}: index ${u.index} is not the method's ${toIndexUnits(m.points)}`;
   }
@@ -201,7 +214,8 @@ export function checkListing(p: ListingProposal, c: CheckContext): string | null
   if (c.chain.trends.some((t) => t.id === l.identifier && t.status !== "retired")) return "already live";
   const cls = assetClassOf(l.identifier);
   if (ASSET_CLASSES[l.assetClass] !== cls) return "asset class does not match the identifier";
-  const m = measure(p.readings, cls === "crypto", l.observedAt, c.method);
+  // A listing's observation time becomes the slot's `created_at`, so it is the new trend's listing time.
+  const m = measure(p.readings, cls === "crypto", l.observedAt, l.observedAt, c.method);
   if (m.points === null || toIndexUnits(m.points) !== l.index) return "index is not the method's";
   if (cls === "crypto") {
     const confirmed = m.netflowUsd !== null && m.netflowUsd >= c.minConfirmNetflowUsd;
