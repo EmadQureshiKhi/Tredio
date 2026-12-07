@@ -408,7 +408,7 @@ function Trade({ trend, series: s, book, up, down, initialSide, onFilled, onFina
       <Note>
         Each {sideName} token pays 1 USDC if attention closes {side === "up" ? "above" : "at or below"} {points(opening(s))}, and nothing otherwise. Your session signs orders without a prompt and the program keeps them within 0.10 of the attention-implied price.
       </Note>
-      {trend.status !== "active" ? <Note tone="warn">This trend is {trend.status}: new pairs cannot be minted, but the book stays open until the series closes.</Note> : null}
+      {trend.status !== "active" ? <Note tone="warn">This trend is {trend.status}: new pairs cannot be minted, and orders fill only while its index is fresh.</Note> : null}
     </div>
   );
 }

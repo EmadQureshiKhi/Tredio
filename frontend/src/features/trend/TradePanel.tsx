@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { AnimateHeight, Card, cn, Segmented } from "@/components/ui";
+import { AnimateHeight, ButtonLink, Card, cn, Segmented } from "@/components/ui";
 import type { Trend } from "@/lib/api";
 import CoinTicket from "./CoinTicket";
 import OutcomeTicket from "./OutcomeTicket";
 import PerpTicket from "./PerpTicket";
+import { Note } from "./ticket";
 
 type Tab = "outcome" | "perp" | "coin";
 
@@ -75,10 +76,39 @@ export default function TradePanel({ trend, className }: { trend: Trend; classNa
         */}
         <AnimateHeight>
           <div key={current} className="transition-opacity duration-150 ease-out starting:opacity-0" data-testid="trade-ticket" data-ticket={current}>
-            {current === "outcome" ? <OutcomeTicket trend={trend} /> : current === "perp" ? <PerpTicket trend={trend} /> : <CoinTicket trend={trend} />}
+            {trend.status === "retired" && current !== "coin" ? (
+              <Retired trend={trend} kind={current} />
+            ) : current === "outcome" ? (
+              <OutcomeTicket trend={trend} />
+            ) : current === "perp" ? (
+              <PerpTicket trend={trend} />
+            ) : (
+              <CoinTicket trend={trend} />
+            )}
           </div>
         </AnimateHeight>
       </div>
     </Card>
+  );
+}
+
+/**
+ * A retired listing takes no orders (the program needs a live, fresh index for every order and perp
+ * request): its series settle at the final reading when they close, its perps settled at it, and what
+ * someone held is in their portfolio. A coin can still be sold, so the Coin tab keeps its ticket.
+ */
+function Retired({ trend, kind }: { trend: Trend; kind: "outcome" | "perp" }) {
+  const final = trend.index.toFixed(2);
+  return (
+    <div className="flex flex-col gap-3" data-testid="retired-ticket">
+      <Note>
+        {kind === "outcome"
+          ? `Trading stopped when this listing retired at ${final}. Its Up/Down series settle at that final reading when they close; tokens you hold redeem from your portfolio.`
+          : `This listing retired at ${final}, and its perps settled at that final index with no fee; positions you held are in your portfolio.`}
+      </Note>
+      <ButtonLink href="/portfolio" size="sm" tone="secondary" className="self-start">
+        Open your portfolio
+      </ButtonLink>
+    </div>
   );
 }
