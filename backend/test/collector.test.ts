@@ -529,6 +529,17 @@ describe("retired trends", () => {
     return c;
   };
 
+  test("a topic re-approved by an admin with terms of its own loses its AI review and goes back in the queue", async () => {
+    const review = await store.saveReview({ provider: "anthropic", model: "test", request: '{"q":"uber"}', response: '{"keywords":["Uber Technologies"]}' } as never);
+    const c = await live("equity:uber", { assetClass: 1, ticker: "UBER", keywords: ["Uber Technologies"], article: "Uber", review });
+    await store.unlist(c.id, "retired");
+    const row = await store.decide(c.id, "approved", "admin-1", { keywords: ["Uber", "$UBER"] }, true);
+    expect(row).toMatchObject({ status: "approved", keywords: ["Uber", "$UBER"], reviewRequestHash: null, reviewResponseHash: null });
+    // Without the drop, the review stays.
+    const kept = await store.decide(c.id, "approved", "admin-1", { summary: "Ride-hailing" });
+    expect(kept?.reviewRequestHash).toBeNull();
+  });
+
   test("a trend the oracle let go stale puts its topic back in the queue, measured and listed again as .2", async () => {
     const eth = await live("crypto:eth", { assetClass: 0, ticker: "ETH", keywords: ["$ETH"], article: null });
     // The oracle stopped at T - 9 h; the keeper retired the trend 2 h 1 s later.

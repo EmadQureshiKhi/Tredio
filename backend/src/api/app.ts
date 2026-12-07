@@ -44,6 +44,7 @@ import { ADMIN_SESSION_SEC, adminAuth, bearer, issueSession, tokenExpiry, tokenH
 import { byIp, rateLimit } from "./rate-limit";
 import { rpcRelayRoutes } from "./rpc-relay";
 import { SponsoredTokenAccounts, sponsoredTokenAccountRoutes } from "./sponsored-token-accounts";
+import { adminTermsEdit } from "../admin-terms";
 import type { IndexerReader } from "../indexer";
 import { depositRoutes } from "../deposits/routes";
 import { type ActivationTickets, activationTicketRoutes } from "../activation/tickets";
@@ -820,14 +821,18 @@ export function createApp(d: AppDeps): Hono {
     if (!Number.isInteger(id) || !parsed.success) return c.json({ error: parsed.success ? "bad id" : (parsed.error.issues[0]?.message ?? "bad request") }, 400);
     const b = parsed.data;
     if (b.identifier && b.identifier !== baseOf(b.identifier)) return c.json({ error: "use the base identifier; versions are assigned on listing" }, 400);
+    // Terms an admin changes on a reviewed candidate drop its review (src/admin-terms.ts).
+    const current = Number.isInteger(id) ? await d.store.candidate(id) : null;
+    const terms = current ? adminTermsEdit(current, { identifier: b.identifier, keywords: b.keywords, article: b.article }) : { drop: false, wrong: [] };
+    if (b.decision === "approve" && terms.wrong.length) return c.json({ error: `without the AI review, each keyword and the article must spell the trend's name (or be its ticker's cashtag): ${terms.wrong.join(", ")}` }, 400);
     const row = await d.store
-      .decide(id, b.decision === "approve" ? "approved" : "rejected", c.get("admin"), {
-        identifier: b.identifier,
-        displayName: b.displayName,
-        keywords: b.keywords,
-        article: b.article,
-        summary: b.summary,
-      })
+      .decide(
+        id,
+        b.decision === "approve" ? "approved" : "rejected",
+        c.get("admin"),
+        { identifier: b.identifier, displayName: b.displayName, keywords: b.keywords, article: b.article, summary: b.summary },
+        terms.drop,
+      )
       .catch((e: Error) => {
         if (/unique/i.test(e.message)) return "duplicate" as const;
         throw e;

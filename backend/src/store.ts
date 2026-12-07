@@ -242,6 +242,8 @@ export class Store {
     status: "approved" | "rejected",
     by: string,
     edits: Partial<Pick<Candidate, "identifier" | "displayName" | "keywords" | "article" | "summary">> = {},
+    /** Drop the AI review: an admin's own terms are no longer the review's, so the listing binds the identifier's name instead. */
+    dropReview = false,
   ): Promise<Candidate | null> {
     const sql = this.sql;
     const rows = await sql<CandidateRow[]>`
@@ -254,6 +256,8 @@ export class Store {
         keywords = COALESCE(${edits.keywords ? sql.array(edits.keywords) : null}, keywords),
         article = CASE WHEN ${edits.article !== undefined} THEN ${edits.article ?? null} ELSE article END,
         summary = COALESCE(${edits.summary ?? null}, summary),
+        review_request_hash = CASE WHEN ${dropReview} THEN NULL ELSE review_request_hash END,
+        review_response_hash = CASE WHEN ${dropReview} THEN NULL ELSE review_response_hash END,
         updated_at = now()
       WHERE id = ${id} AND status IN ('pending', 'approved', 'rejected', 'retired')
       RETURNING *`;
