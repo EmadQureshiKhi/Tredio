@@ -45,6 +45,7 @@ if (args.includes("--local")) {
     lookupTable: address(deployment.accounts.lookupTable),
     faucetDailyLimit: BigInt(deployment.params.faucetDailyLimit),
     config: address(deployment.accounts.config),
+    registry: address(deployment.accounts.registry),
   });
   const routes = blinkRoutes({ chain, cluster: "devnet", registry: address(deployment.accounts.registry), usdcMint: address(deployment.accounts.usdcMint), appUrl: "https://app.tredio.bid" });
   call = (path, init) => Promise.resolve(routes.request(path.replace(/^\/v1\/actions/, ""), init));

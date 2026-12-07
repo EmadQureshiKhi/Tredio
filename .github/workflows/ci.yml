@@ -139,6 +139,13 @@ jobs:
           FUZZ_RUNS: "20"
           FUZZ_STEPS: "60"
         run: cargo test --release --locked
+      - name: The same suite on extended accounts (every registry and pool grown at creation, every rule off)
+        working-directory: programs/tests
+        env:
+          TREDIO_EXTENDED: "1"
+          FUZZ_RUNS: "20"
+          FUZZ_STEPS: "60"
+        run: cargo test --release --locked
 
   security:
     name: Security

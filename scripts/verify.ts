@@ -385,6 +385,8 @@ if (!process.argv.includes("--chain-only")) {
   if (lakeBin) run("Lean model builds (proofs/)", [lakeBin, "build"], join(ROOT, "proofs"));
   if (existsSync(join(ROOT, "programs/target/deploy/tredio.so"))) {
     run(`Program tests in LiteSVM (programs/tests)${lakeBin ? "" : ", without the model's differential tests"}`, ["cargo", "test", "--release", "--quiet"], join(ROOT, "programs/tests"), lakeBin ? {} : { TREDIO_SKIP_MODEL: "1" });
+    // The same suite with every registry and pool grown at creation and every rule off: the release's accounts.
+    run(`Program tests on extended accounts (TREDIO_EXTENDED=1)${lakeBin ? "" : ", without the model's differential tests"}`, ["cargo", "test", "--release", "--quiet"], join(ROOT, "programs/tests"), { TREDIO_EXTENDED: "1", ...(lakeBin ? {} : { TREDIO_SKIP_MODEL: "1" }) });
   } else info("Program tests", "skipped: build the programs first (programs/target/deploy)");
   run("Program unit tests", ["cargo", "test", "--release", "--quiet", "-p", "tredio", "--lib"], join(ROOT, "programs"));
   if (!lakeBin) info("Lean model (proofs/)", "skipped: lake is not installed, so were the model's differential tests");
