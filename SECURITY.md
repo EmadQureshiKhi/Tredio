@@ -322,8 +322,8 @@ Triage:
 - **Duplicate mutable accounts.** In `Deposit` the source's authority is the depositor and the vault's authority is the config, so they cannot alias; in `WithdrawFees` the vault is a PDA and the treasury account is checked against `config.treasury`; the faucet's accounts are PDAs with distinct seeds.
 - **Signer authorization.** Permissionless by design: the cranks (`settle_series`, `collect`, `cancel_expired`, `prune_order`, `sweep_fees`, `close_market`, `execute_perp`, `liquidate`, `poke_perp`, `sync_floor`, `graduate`, `register_position`, `reconcile_perps`, `resize_registry`, `resize_pool`), opening one's own account, deposits, and the oracle instructions, which the Ed25519 threshold authorises.
 - **Integer overflow.** Overflow checks are on in release; flagged constants are compile-time.
-- **Precision loss.** The one finding triaged earlier is in `math.rs`'s test module.
-- **Not triaged one by one yet:** the counts above (taken on 2026-12-07, with the release's code) include Account Reloading (6) and two more Precision Loss findings that have not been read one by one; they stay informational, like the rest, until they are.
+- **Precision loss.** All three findings (`math.rs` lines 315, 351 and 352) are floating-point divisions in the test module's reference models (`float_model`, `float_model_with`), not integer arithmetic in the program.
+- **Account reloading.** All six findings are a raw `AccountInfo` that receives lamports through a System Program transfer before it is resized (`upgrade_account` in `account.rs`, `grow` in `ext.rs`): the runtime updates that account's lamports in place after the CPI, and no deserialized copy is read afterwards (`.reload()` refreshes Anchor's typed `Account`, which these are not).
 
 ### Dependencies
 
