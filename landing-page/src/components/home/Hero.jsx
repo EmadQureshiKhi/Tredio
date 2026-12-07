@@ -22,7 +22,7 @@ const SOUND_ON_PATH =
 // The hero's film, when there is one ({ src, poster }); without it the hero shows a still of the markets.
 const HERO_FILM = null;
 const HERO_STILL = "/assets/img/hero.webp";
-// The owner's painting of an eye looking through a torn sky (ASSETS.md), 1400 x 589.
+// The owner's painting of an eye looking through a torn sky (ASSETS.md), upscaled with Real-ESRGAN to 4200 x 1767.
 const SKY = "/assets/img/eye-in-the-clouds.webp";
 
 const Hero = () => {
@@ -292,8 +292,8 @@ const Hero = () => {
         <Image
           src={SKY}
           alt="A painted eye looking through a torn hole in a sky of clouds, three fingers holding the edge"
-          width={1400}
-          height={589}
+          width={4200}
+          height={1767}
           priority
           quality={90}
           sizes="100vw"

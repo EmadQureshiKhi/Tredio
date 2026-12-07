@@ -21,8 +21,8 @@ Every picture on the home page is listed here with its source; the rendered scen
 | File | Where it is used | Source |
 | --- | --- | --- |
 | `public/assets/art/*.webp` (twelve engravings: athena, beam, hall, harbor, helmet, island, library, pool, pyramid, rider, temple, vesuvius) | Statement pictures, How it works, Tracks, Markets, Launch backdrop, the waitlist statue, and the halftone and ASCII drawings made from them in the browser | The owner's own, cleared for use |
-| `public/assets/img/eye-in-the-clouds.webp` | The hero | Provided by the owner for the site |
-| `public/assets/img/menu-sky.webp` | The menu panel | Cut from `eye-in-the-clouds.webp` (sky only) |
+| `public/assets/img/eye-in-the-clouds.webp` | The hero | Provided by the owner for the site; upscaled four times with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (model realesrgan-x4plus, BSD-3-Clause) and saved at 4200 px wide |
+| `public/assets/img/menu-sky.webp` | The menu panel | Cut from the upscaled painting (sky only) |
 | `public/assets/img/launch-thumbnails.jpg` | Launch, the panel that opens on hover | Generated with Higgsfield |
 
 The pictures marked as the owner's own belong to the owner, who confirmed that Tredio may use them.
