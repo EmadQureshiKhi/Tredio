@@ -111,7 +111,10 @@ describe("nextAction", () => {
     // A coin whose curve was not read is not sold.
     for (let i = 0; i < 300; i++) expect(nextAction("coins", state({ coins: [coin(null)] }), Z, rng)?.kind ?? "none").not.toBe("coinSell");
     expect(coinsSellable(coin(0.2), 3)).toBe(15);
-    expect(coinsSellable(coin(0), 0)).toBe(50);
+    // Worth under a cent, or a coin with no price: nothing to sell (the program would answer ZeroAmount).
+    expect(coinsSellable(coin(0.0001), 100)).toBe(0);
+    expect(coinsSellable(coin(0), 100)).toBe(0);
+    expect(coinsSellable({ trend: 1, coins: 0.002, price: 1 }, 100)).toBe(0);
   });
 
   test("while areas are paused, it chooses nothing they stop", () => {

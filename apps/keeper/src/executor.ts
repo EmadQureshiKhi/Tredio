@@ -2,7 +2,7 @@
 // time, never the same key twice at once, and a failing key waits longer after each failure.
 import { type Address, generateKeyPairSigner, type KeyPairSigner, type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { getCreateAccountInstruction } from "@solana-program/system";
-import { MARKET_SPACE, pdas, send, tredio, TREDIO_PROGRAM_ADDRESS, TxError, withCountMarker } from "@tredio/sdk";
+import { failureLine, MARKET_SPACE, pdas, send, tredio, TREDIO_PROGRAM_ADDRESS, withCountMarker } from "@tredio/sdk";
 import type { Action } from "./plan";
 
 type Ix = Parameters<typeof send>[2][number];
@@ -143,8 +143,8 @@ export class Executor {
       f.until = at + Math.min(1_800, 15 * 2 ** f.count);
       this.failures.set(a.key, f);
       this.failed++;
-      const logs = e instanceof TxError ? e.logs.filter((l) => l.includes("Error") || l.includes("failed")).slice(-2).join(" | ") : "";
-      const error = `${(e as Error).message.slice(0, 160)}${logs ? ` (${logs.slice(0, 200)})` : ""}`;
+      // The program's error name first (a refused simulation carries its logs in the error's context).
+      const error = failureLine(e, 360);
       this.log({ kind: a.kind, key: a.key, error, retryInSec: f.until - at }, "failed");
       return { key: a.key, kind: a.kind, ok: false, error, at };
     } finally {

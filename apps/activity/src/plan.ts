@@ -72,9 +72,14 @@ export interface CoinHolding {
  * above what a sale brings in after fees and the curve's slope; none when the price is not known.
  */
 export function coinsSellable(c: CoinHolding, capLeft: number): number {
-  if (c.price === null) return 0;
-  return floor3(c.price > 0 ? Math.min(c.coins, capLeft / c.price) : c.coins);
+  if (c.price === null || c.price <= 0) return 0;
+  const coins = floor3(Math.min(c.coins, capLeft / c.price));
+  // A sale worth under a cent brings in nothing after the curve's fee (the program refuses it: ZeroAmount).
+  return coins * c.price >= MIN_COIN_SALE_USDC ? coins : 0;
 }
+
+/** The least a demo trader sells coins for: smaller sales round to nothing. */
+export const MIN_COIN_SALE_USDC = 0.01;
 
 export interface PerpView {
   seq: bigint;
@@ -280,7 +285,7 @@ export function nextAction(style: Style, s: State, z: Sizing, rng: Rng): Action 
     case "coinSell": {
       const c = coinsHeld[Math.floor(rng() * coinsHeld.length)]!;
       const coins = floor3(Math.min(c.coins * between(rng, 0.3, 1), coinsSellable(c, s.capLeft)));
-      return coins > 0 ? { kind: "coinSell", trend: c.trend, coins } : null;
+      return coins > 0 && coins * (c.price ?? 0) >= MIN_COIN_SALE_USDC ? { kind: "coinSell", trend: c.trend, coins } : null;
     }
     default:
       return null;
