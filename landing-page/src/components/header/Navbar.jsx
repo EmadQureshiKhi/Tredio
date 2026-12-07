@@ -93,7 +93,7 @@ export default function Navbar() {
     }
   };
 
-  const tab = "h-[clamp(40px,3vw,56px)] bg-[#9C93E8] max-sm:h-[46px]";
+  const tab = "h-[clamp(40px,3vw,56px)] bg-[#F6F3EC] text-[#101417] shadow-[0_8px_28px_rgba(10,30,70,0.18)] max-sm:h-[46px]";
 
   return (
     <header id="site-header">

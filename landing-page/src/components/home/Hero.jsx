@@ -9,9 +9,70 @@ import { WIDE_LETTERS, WIDE_VIEWBOX } from "@/components/brand/Logo";
 
 gsap.registerPlugin(ScrollTrigger);
 
-// TRE in a light lavender, DIO in beige, on the deep sky at the foot of the stage.
-const LETTER_FILLS = ["#BDB6F5", "#BDB6F5", "#BDB6F5", "#DACEC1", "#DACEC1", "#DACEC1"];
+// TRE in a light lavender, DIO in beige, on the deep sky at the foot of the stage, each lit from above by the light
+// falling from the hole in the clouds.
+const LETTER_FILLS = ["url(#hx-lit-tre)", "url(#hx-lit-tre)", "url(#hx-lit-tre)", "url(#hx-lit-dio)", "url(#hx-lit-dio)", "url(#hx-lit-dio)"];
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+
+// Dust in the beams: small motes that fall slowly from the hole in the clouds and spread with the light, brightest in
+// the middle of the fan. Drawn on a canvas the size of the stage; paused when the hero is off screen or motion is reduced.
+function dust(cv, hero) {
+  if (!cv || window.innerWidth < 1024 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
+  const ctx = cv.getContext("2d");
+  let w = 0;
+  let h = 0;
+  let d = 1;
+  let raf = 0;
+  let on = true;
+  const motes = [];
+  const size = () => {
+    const r = cv.getBoundingClientRect();
+    d = Math.min(window.devicePixelRatio || 1, 2);
+    w = cv.width = Math.round(r.width * d);
+    h = cv.height = Math.round(r.height * d);
+  };
+  // The fan's apex sits below the fingertips, at the middle of the screen.
+  const spawn = (m, fresh) => {
+    m.t = fresh ? Math.random() : 0;
+    m.spread = (Math.random() - 0.5) * 1.7;
+    m.r = (0.6 + Math.random() * 1.6) * d;
+    m.speed = 0.00045 + Math.random() * 0.0009;
+    m.sway = Math.random() * Math.PI * 2;
+    m.a = 0.35 + Math.random() * 0.55;
+    return m;
+  };
+  for (let i = 0; i < 70; i++) motes.push(spawn({}, true));
+  const tick = () => {
+    raf = requestAnimationFrame(tick);
+    if (!on || document.hidden) return;
+    ctx.clearRect(0, 0, w, h);
+    const top = w * 0.3;
+    for (const m of motes) {
+      m.t += m.speed;
+      m.sway += 0.01;
+      if (m.t > 1) spawn(m, false);
+      const y = top + (h - top) * m.t;
+      const x = w / 2 + m.spread * (y - top) * 0.62 + Math.sin(m.sway) * 6 * d;
+      const fade = Math.min(1, m.t * 6) * Math.min(1, (1 - m.t) * 4) * (1 - Math.min(1, Math.abs(m.spread) * 0.55));
+      ctx.globalAlpha = m.a * fade;
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x, y, m.r, 0, 6.2832);
+      ctx.fill();
+    }
+  };
+  size();
+  const ro = new ResizeObserver(size);
+  ro.observe(cv);
+  const io = new IntersectionObserver(([e]) => (on = e.isIntersecting));
+  io.observe(hero);
+  tick();
+  return () => {
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+    io.disconnect();
+  };
+}
 
 // Material speaker icons (sound off and sound on).
 const SOUND_OFF_PATH =
@@ -31,6 +92,7 @@ const Hero = () => {
   const videoElRef = useRef(null);
   const cursorRef = useRef(null);
   const heroRef = useRef(null);
+  const dustRef = useRef(null);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
@@ -178,7 +240,7 @@ const Hero = () => {
             onUpdate: (st) => {
               setScrollProgress(st.progress);
               gsap.set(".hx-eye", { scale: 1 + st.progress * 0.07 });
-              gsap.set(".hx-rays", { opacity: 1 - clamp(st.progress * 1.6) });
+              gsap.set(".hx-rays, .hx-dust, .hx-pool", { opacity: 1 - clamp(st.progress * 1.6) });
             },
           },
         });
@@ -212,6 +274,9 @@ const Hero = () => {
       };
     });
 
+    // Motes of dust drift down through the light, only while the hero is on screen.
+    const stopDust = dust(dustRef.current, heroRef.current);
+
     // The first screen arrives: the painting settles, the light fans out, the letters rise.
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const ctx = gsap.context(() => {
@@ -226,6 +291,7 @@ const Hero = () => {
         .from(".hx-l > *, .hx-r", { opacity: 0, y: 18, duration: 0.8, ease: "power2.out", stagger: 0.09 }, "-=.8");
     }, heroRef);
     return () => {
+      stopDust();
       ctx.revert();
       mm.revert();
     };
@@ -289,16 +355,41 @@ const Hero = () => {
       <div className="fixed inset-0 bg-[#9C93E8] pointer-events-none h-full w-full hero-veil z-[99999]"></div>
 
       <div className="hx-stage">
-        <Image src={SKY} alt="A painted eye looking through a torn hole in a sky of clouds, three fingers holding the edge" width={1400} height={589} priority sizes="100vw" className="hx-eye" />
+        <Image
+          src={SKY}
+          alt="A painted eye looking through a torn hole in a sky of clouds, three fingers holding the edge"
+          width={4200}
+          height={1767}
+          priority
+          quality={90}
+          sizes="100vw"
+          className="hx-eye"
+        />
         <div className="hx-rays" aria-hidden="true">
           <i />
           <i />
           <i />
           <i />
           <i />
+          <i />
+          <i />
         </div>
+        <canvas ref={dustRef} className="hx-dust" aria-hidden="true" />
+        <div className="hx-pool" aria-hidden="true" />
         <div className="hx-word" aria-hidden="true">
           <svg viewBox={WIDE_VIEWBOX} fillRule="evenodd">
+            <defs>
+              <linearGradient id="hx-lit-tre" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#F1EFFF" />
+                <stop offset="0.45" stopColor="#C9C3F8" />
+                <stop offset="1" stopColor="#A79FEE" />
+              </linearGradient>
+              <linearGradient id="hx-lit-dio" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#FFF8EF" />
+                <stop offset="0.45" stopColor="#E6DCCF" />
+                <stop offset="1" stopColor="#CFC1B1" />
+              </linearGradient>
+            </defs>
             {WIDE_LETTERS.map((d, i) => (
               <path key={i} d={d} fill={LETTER_FILLS[i]} />
             ))}

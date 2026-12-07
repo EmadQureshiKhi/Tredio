@@ -48,16 +48,17 @@
 .navbar-clip-path {
   clip-path: polygon(0% 0%, 9% 0%, 100% 25.75%, 100% 100%, 65% 100%, 0% 7%);
   background:
-    linear-gradient(200deg, rgba(246, 243, 236, 0) 6%, rgba(246, 243, 236, 0.42) 30%, rgba(246, 243, 236, 0.86) 52%, #f6f3ec 72%),
-    url("/assets/img/menu-sky.webp") center top / cover no-repeat,
-    #8fc0ee;
+    radial-gradient(ellipse 34% 44% at 74% 70%, rgba(246, 243, 236, 0.62) 0%, rgba(246, 243, 236, 0.34) 55%, rgba(246, 243, 236, 0) 100%),
+    linear-gradient(180deg, rgba(30, 95, 176, 0.35) 0%, rgba(30, 95, 176, 0) 45%),
+    url("/assets/img/menu-sky.webp") right bottom / cover no-repeat,
+    #2f7fd0;
 }
 @media (max-width: 639px) {
   .navbar-clip-path {
     background:
-      linear-gradient(180deg, rgba(246, 243, 236, 0) 0%, rgba(246, 243, 236, 0.75) 26%, #f6f3ec 46%),
-      url("/assets/img/menu-sky.webp") center top / 100% auto no-repeat,
-      #f6f3ec;
+      linear-gradient(180deg, rgba(30, 95, 176, 0.3) 0%, rgba(246, 243, 236, 0) 40%, rgba(246, 243, 236, 0.55) 100%),
+      url("/assets/img/menu-sky.webp") center / cover no-repeat,
+      #2f7fd0;
   }
 }
 

@@ -21,8 +21,8 @@ Every picture on the home page is listed here with its source; the rendered scen
 | File | Where it is used | Source |
 | --- | --- | --- |
 | `public/assets/art/*.webp` (twelve engravings: athena, beam, hall, harbor, helmet, island, library, pool, pyramid, rider, temple, vesuvius) | Statement pictures, How it works, Tracks, Markets, Launch backdrop, the waitlist statue, and the halftone and ASCII drawings made from them in the browser | The owner's own, cleared for use |
-| `public/assets/img/eye-in-the-clouds.webp` | The hero | Provided by the owner for the site |
-| `public/assets/img/menu-sky.webp` | The menu panel | Cut from `eye-in-the-clouds.webp` (sky only), softened |
+| `public/assets/img/eye-in-the-clouds.webp` | The hero | Provided by the owner for the site; enlarged from 1400 to 4200 px wide (denoised, Lanczos, sharpened) |
+| `public/assets/img/menu-sky.webp` | The menu panel | Cut from `eye-in-the-clouds.webp` (sky only) |
 | `public/assets/img/launch-thumbnails.jpg` | Launch, the panel that opens on hover | Generated with Higgsfield |
 | `public/assets/img/jet-strip.webp` | How it works, the jet across the top | Cut from a screenshot of another site's hero, which the owner supplied as a reference and asked to use as is; its sky was keyed out. The owner is to confirm the right to use it or replace it with the original file. |
 
