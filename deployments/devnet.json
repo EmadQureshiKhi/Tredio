@@ -41,7 +41,52 @@
       "77oTpHqeSoWSKnZHq1Yw3GFYCeycLiVf2HFXzfMbhMBv",
       "8eGK1BNnDPs6dPcXmUsj8SHmjcCK8i459ULJ9FW8v8Pt"
     ],
-    "threshold": 4
+    "threshold": 4,
+    "operators": [
+      {
+        "address": "AjMMEss8dd4NKji8bevRY6Q4tyS1AQsQ7J2myjfXBjYB",
+        "url": "https://signer-1.tredio.bid",
+        "kind": "host",
+        "operator": "Tredio team",
+        "where": "Google Cloud us-central1-a"
+      },
+      {
+        "address": "5bjFwkeguxDubGWFeVvBLNgkW6rRu7wJBmFPhBwGhBB7",
+        "url": "https://signer-2.tredio.bid",
+        "kind": "host",
+        "operator": "Tredio team",
+        "where": "Google Cloud us-east1-b"
+      },
+      {
+        "address": "HdRKK9adLz6T4Gjc8s2RrcqVyV1zswBYKqzWFNYxy2pG",
+        "url": "https://signer-3.tredio.bid",
+        "kind": "host",
+        "operator": "Tredio team",
+        "where": "Google Cloud us-west1-b"
+      },
+      {
+        "address": "6QPiB42qEcKSLF3z9CQjNdViLU3CRLG16N6vf9vKtM8t",
+        "url": "https://signer-4.tredio.bid",
+        "kind": "host",
+        "operator": "Tredio team",
+        "where": "Google Cloud europe-west1-b"
+      },
+      {
+        "address": "77oTpHqeSoWSKnZHq1Yw3GFYCeycLiVf2HFXzfMbhMBv",
+        "url": "https://signer-5.tredio.bid",
+        "kind": "host",
+        "operator": "Tredio team",
+        "where": "Google Cloud asia-southeast1-b"
+      },
+      {
+        "address": "8eGK1BNnDPs6dPcXmUsj8SHmjcCK8i459ULJ9FW8v8Pt",
+        "url": "https://signer-6.tredio.bid",
+        "kind": "enclave",
+        "operator": "Tredio team",
+        "where": "Google Cloud europe-west4-a",
+        "note": "attested Confidential Space enclave; its key is made inside it"
+      }
+    ]
   },
   "params": {
     "registry": {

@@ -11,7 +11,8 @@ export interface Deployment {
   programs: { tredio: Address; faucet: Address };
   accounts: { config: Address; vault: Address; registry: Address; pool: Address; usdcMint: Address; lookupTable?: Address };
   roles: { admin: Address; upgradeAuthority: Address; sponsor: Address; ticketSigner: Address; treasury: Address };
-  oracle: { signers: Address[]; threshold: number };
+  /** `operators`: who runs each signer key and where (deploy/signer/OPERATORS.md). */
+  oracle: { signers: Address[]; threshold: number; operators: Array<{ address: string; url: string; kind: "host" | "enclave"; operator: string; where: string; note?: string }> };
   /** The Squads multisig whose vault holds the programs' upgrade authority (scripts/squads.ts). */
   squads?: { program: Address; multisig: Address; vault: Address; threshold: number; members: Address[] };
   params: { passkeyRpId: string; faucetDailyLimit?: number; seriesTestWindow?: number; bookTakerFeeBps?: number; maxOpenInterestPerSide?: number } & Record<string, unknown>;

@@ -43,6 +43,8 @@ if (JSON.stringify([...before.signers].sort()) === JSON.stringify([...signers].s
   const signature = await asAdmin(`signer set ${threshold} of ${signers.length}`, async (admin) => [await tredio.getSetSignersInstructionAsync({ registry: D.accounts.registry, admin, signers, threshold })]);
   console.log(`signer set is now ${threshold} of ${signers.length}: ${signature}`);
 }
-D.oracle = { hosts, signers, threshold };
+// Who runs each signer (deploy/signer/OPERATORS.md): the enclave's entry follows its new key.
+const operators = (D.oracle.operators ?? []).map((o: { kind: string }) => (o.kind === "enclave" ? { ...o, address: att.address } : o));
+D.oracle = { ...D.oracle, hosts, signers, threshold, operators };
 D.enclave = { ...D.enclave, signer: att.address };
 writeFileSync(FILE, `${JSON.stringify(D, null, 2)}\n`);

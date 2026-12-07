@@ -48,6 +48,7 @@ curl https://api.tredio.bid/v1/status
 ## The signers
 
 Five of the six signers run [signer/docker-compose.yml](signer/docker-compose.yml), each on its own host (the sixth is the enclave signer, below): the signer server and Caddy for TLS, under a name such as `signer-1.tredio.bid`.
+Someone outside the team who runs a signer follows [signer/OPERATORS.md](signer/OPERATORS.md): their key is made on their host and never leaves it, and `deployments/devnet.json` (`oracle.operators`) names who runs each key.
 
 ```bash
 cd deploy/signer

@@ -215,6 +215,8 @@ function Explorers({ address, testId }: { address: string; testId?: string }) {
 /** The oracle's signer set as the registry holds it, and the threshold a report needs. */
 function SignersCard({ s }: { s: SystemStatus }) {
   const signers = s.oracle.signers.length ? s.oracle.signers : DEPLOYMENT.oracle.signers;
+  // Who runs each key and where (deployments/<cluster>.json `oracle.operators`; deploy/signer/OPERATORS.md).
+  const operatorOf = (k: string) => DEPLOYMENT.oracle.operators.find((o) => o.address === k);
   const threshold = s.oracle.threshold ?? DEPLOYMENT.oracle.threshold;
   const enclave = useEnclave().data;
   return (
@@ -237,6 +239,11 @@ function SignersCard({ s }: { s: SystemStatus }) {
                 <Badge tone={enclave.verified ? "up" : "warn"} data-testid="signer-enclave-badge">
                   {enclave.verified ? "Enclave, attested" : "Enclave"}
                 </Badge>
+              ) : null}
+              {operatorOf(k) ? (
+                <span className="basis-full font-normal text-[12px] leading-4 text-text-3" data-testid="signer-operator">
+                  {operatorOf(k)!.operator}, {operatorOf(k)!.where.replace(/^Google Cloud /, "")}
+                </span>
               ) : null}
             </span>
             <Explorers address={k} />
