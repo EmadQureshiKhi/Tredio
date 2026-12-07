@@ -187,6 +187,8 @@ export class Oracle {
   private signerInfoAt = 0;
   /** Signatures gathered for the last proposal, which signers it went to first and which were asked, for /health. */
   lastProposal: { name: string; signatures: number; threshold: number; primary: string[]; asked: string[]; enclaveSigned: boolean | null; at: number } | null = null;
+  /** The trends rotating out as the API last named them, kept for a run that cannot reach it. */
+  lastRotating: string[] = [];
   /** The program's enclave rule as the last run read it: null while it is off. */
   enclaveRule: { attestedSignedAt: number; fallbackAfter: number } | null = null;
   /** The chain's threshold and live trends at the last run, and when a report or listing last landed, for /health. */
@@ -208,6 +210,22 @@ export class Oracle {
     const res = await this.fetchImpl(`${this.o.backendUrl}${path}`, { headers: { authorization: `Bearer ${this.o.backendToken}` }, signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`backend ${path.split("?")[0]}: HTTP ${res.status}`);
     return (await res.json()) as T;
+  }
+
+  /**
+   * The API's candidate queue and the trends rotating out. When the API cannot answer, no candidates this
+   * run, but the trends rotating out stay out: reporting one would reset its stale window and undo its
+   * rotation (a run while the API restarted did, on 2026-12-07).
+   */
+  async candidateQueue(): Promise<{ candidates: Array<{ identifier: string; surfacer?: string; ticker?: string | null; reviewRequestHash?: string | null; reviewResponseHash?: string | null; pinned?: boolean; pick?: boolean }>; rotating: string[] }> {
+    try {
+      const q = await this.backend<{ candidates: Array<{ identifier: string; surfacer?: string; ticker?: string | null; reviewRequestHash?: string | null; reviewResponseHash?: string | null; pinned?: boolean; pick?: boolean }>; rotating: string[] }>("/v1/oracle/candidates");
+      this.lastRotating = q.rotating;
+      return q;
+    } catch (e) {
+      this.log({ err: (e as Error).message }, "candidate queue unavailable");
+      return { candidates: [], rotating: this.lastRotating };
+    }
   }
 
   /** Reads each signer's /health (its key, and whether it is the enclave) when the last read is older than SIGNER_INFO_TTL_MS. */
@@ -481,10 +499,7 @@ export class Oracle {
     await this.refreshSigners();
     const [chain, queue] = await Promise.all([
       readRegistry(this.rpc, this.registry, this.ids, nowSec),
-      this.backend<{ candidates: Array<{ identifier: string; surfacer?: string; ticker?: string | null; reviewRequestHash?: string | null; reviewResponseHash?: string | null; pinned?: boolean; pick?: boolean }>; rotating: string[] }>("/v1/oracle/candidates").catch((e: Error) => {
-        this.log({ err: e.message }, "candidate queue unavailable");
-        return { candidates: [], rotating: [] as string[] };
-      }),
+      this.candidateQueue(),
     ]);
     this.threshold = chain.threshold;
     // The program's enclave rule (ext.rs): while it is on and the enclave signed recently, a report without its

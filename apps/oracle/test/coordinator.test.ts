@@ -289,6 +289,21 @@ describe("every host signs: the enclave always, and a window of hosts that turns
   });
 });
 
+describe("the candidate queue", () => {
+  test("a run that cannot reach the API keeps the trends rotating out out of its sample", async () => {
+    let up = true;
+    const f = fleet();
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/v1/oracle/candidates")) return up ? Response.json({ candidates: [{ identifier: "topic:y" }], rotating: ["topic:x.2"] }) : new Response("", { status: 502 });
+      return f.fetchImpl(input, init);
+    }) as typeof fetch;
+    const o = new Oracle({} as never, await generateKeyPairSigner(), REGISTRY, {} as never, optionsFor(f), fetchImpl);
+    expect((await o.candidateQueue()).rotating).toEqual(["topic:x.2"]);
+    up = false;
+    expect(await o.candidateQueue()).toEqual({ candidates: [], rotating: ["topic:x.2"] });
+  });
+});
+
 describe("run ids", () => {
   /** A coordinator whose submissions are scripted: each answer in turn, recording the run id of every set of bytes asked for. */
   class Scripted extends Oracle {
