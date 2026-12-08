@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { band } from "../src/lib/trade/math";
 import { clearCrossing, installTestWallet, liveSeries, makerOrder, seed } from "./devnet";
+import { fetchFairParams } from "@tredio/sdk/browser";
+import { rpc } from "../src/lib/solana/rpc";
+import { DEPLOYMENT } from "../src/lib/config";
+import type { Address } from "@solana/kit";
 
 /**
  * Every trade a session key makes besides buying, on devnet, from the app: sell Up into a resting
@@ -22,7 +26,9 @@ test("a session sells, rests and cancels, collects, closes a perp and redeems", 
   test.skip(!live, "no open series with seven minutes left; start the oracle and keeper");
   const { identifier, series } = live!;
   const trend = (await (await fetch(`${API}/v1/trends/${encodeURIComponent(identifier)}`)).json()) as { trend: { index: number } };
-  const b = band("up", BigInt(Math.round(trend.trend.index * 1e6)), series.openingIndex, series.expiry - Math.floor(Date.now() / 1000));
+  // The registry's own fair-value parameters, as the app prices with (not the bare constants).
+  const fairParams = await fetchFairParams(rpc, DEPLOYMENT.accounts.registry as Address, "confirmed");
+  const b = band("up", BigInt(Math.round(trend.trend.index * 1e6)), series.openingIndex, series.expiry - Math.floor(Date.now() / 1000), fairParams);
   const fair = b.fairTick;
   const cents = (tick: number) => (tick / 10).toFixed(1);
 

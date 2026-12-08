@@ -33,8 +33,9 @@
   --pop: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 40px -14px rgba(0, 0, 0, 0.85);
   --overlay: rgba(0, 0, 0, 0.6);
   /* The owner's engravings behind page heroes (HeroArt): halftone dots, light on dark. */
-  --art-filter: invert(1);
-  --art-opacity: 0.42;
+  --art-opacity: 0.5;
+  --art-light: none;
+  --art-dark: block;
   --art-sky: rgba(76, 147, 214, 0.2);
   --art-dots: rgba(255, 255, 255, 0.035);
   color-scheme: dark;
@@ -67,8 +68,9 @@
   --shadow: 0 1px 2px rgba(9, 9, 11, 0.04), 0 12px 32px -20px rgba(9, 9, 11, 0.25);
   --pop: 0 2px 6px rgba(9, 9, 11, 0.05), 0 16px 36px -14px rgba(9, 9, 11, 0.28);
   --overlay: rgba(9, 9, 11, 0.35);
-  --art-filter: none;
   --art-opacity: 0.6;
+  --art-light: block;
+  --art-dark: none;
   --art-sky: rgba(43, 107, 192, 0.15);
   --art-dots: rgba(9, 9, 11, 0.045);
   color-scheme: light;
@@ -102,8 +104,9 @@
     --shadow: 0 1px 2px rgba(9, 9, 11, 0.04), 0 12px 32px -20px rgba(9, 9, 11, 0.25);
     --pop: 0 2px 6px rgba(9, 9, 11, 0.05), 0 16px 36px -14px rgba(9, 9, 11, 0.28);
     --overlay: rgba(9, 9, 11, 0.35);
-    --art-filter: none;
     --art-opacity: 0.6;
+    --art-light: block;
+    --art-dark: none;
     --art-sky: rgba(43, 107, 192, 0.15);
     --art-dots: rgba(9, 9, 11, 0.045);
     color-scheme: light;
@@ -574,31 +577,26 @@ html[data-waitlist~="row-dismissed"] .when-waitlist-row {
 
 /*
  * HeroArt: one of the owner's engravings behind a page's hero as halftone dots (public/art, drawn from the
- * landing page's art, see landing-page/ASSETS.md) that fade in from the right, with a soft sky light that follows the pointer. Everything after it in
- * the hero sits above it.
+ * landing page's art, see landing-page/ASSETS.md) that fade in from the right. Everything after it in the hero sits above it.
  */
 .hero-art { position: absolute; inset: 0 0 0 auto; width: min(64%, 720px); pointer-events: none; z-index: 0; }
 .hero-art ~ * { position: relative; z-index: 1; }
+.hero-art .art-light { display: var(--art-light); }
+.hero-art .art-dark { display: var(--art-dark); }
 .hero-art img {
   position: absolute; inset: -4%; width: 108%; height: 108%; max-width: none; object-fit: cover; object-position: var(--art-pos, 50% 40%);
-  filter: var(--art-filter); opacity: var(--art-opacity);
+  opacity: var(--art-opacity);
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 55%);
   mask-image: linear-gradient(to right, transparent 0%, #000 55%);
   animation: hero-art-drift 26s ease-in-out infinite alternate;
 }
-.hero-art-light {
-  position: absolute; inset: 0;
-  background: radial-gradient(42% 70% at var(--mx, 78%) var(--my, 22%), var(--art-sky), transparent 70%), radial-gradient(36% 60% at 92% 96%, var(--primary-soft), transparent 70%);
-  animation: hero-art-breathe 9s ease-in-out infinite alternate;
-}
 @keyframes hero-art-drift { from { transform: scale(1) translate3d(0, 0, 0); } to { transform: scale(1.05) translate3d(-1.5%, -1%, 0); } }
-@keyframes hero-art-breathe { from { opacity: 0.75; } to { opacity: 1; } }
 @media (max-width: 639px) {
   .hero-art { width: 100%; }
   .hero-art img { opacity: calc(var(--art-opacity) * 0.5); -webkit-mask-image: linear-gradient(to bottom left, #000 10%, transparent 75%); mask-image: linear-gradient(to bottom left, #000 10%, transparent 75%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hero-art img, .hero-art-light { animation: none; }
+  .hero-art img { animation: none; }
 }
 /* A faint dot grid on the page itself, the same halftone as the heroes. */
 body { background-image: radial-gradient(circle, var(--art-dots) 1px, transparent 1.6px); background-size: 22px 22px; background-attachment: fixed; }

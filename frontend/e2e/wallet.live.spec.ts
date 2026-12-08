@@ -2,7 +2,10 @@ import { expect, test } from "@playwright/test";
 import type { Address } from "@solana/kit";
 import { band } from "../src/lib/trade/math";
 import { readPosition } from "../src/lib/trade/reads";
-import { installTestWallet, liveSeries, restAsk, seed } from "./devnet";
+import { clearCrossing, installTestWallet, liveSeries, restAsk, seed } from "./devnet";
+import { fetchFairParams } from "@tredio/sdk/browser";
+import { rpc } from "../src/lib/solana/rpc";
+import { DEPLOYMENT } from "../src/lib/config";
 
 /**
  * A wallet's whole path on devnet: connect a Wallet Standard wallet (one signature opens the
@@ -19,13 +22,6 @@ test("a wallet opens an account, funds it and trades every market without a prom
   const live = await liveSeries(300);
   test.skip(!live, "no open series with five minutes left; start the oracle and keeper");
   const { identifier, series } = live!;
-
-  // A second account rests an Up ask a little under the attention-implied value, so it stays inside
-  // the session band even if the next report moves the index before the buy lands.
-  const trend = (await (await fetch(`${process.env.E2E_API_URL ?? "http://localhost:4000"}/v1/trends/${encodeURIComponent(identifier)}`)).json()) as { trend: { index: number; updatedAt: number } };
-  const b = band("up", BigInt(Math.round(trend.trend.index * 1e6)), series.openingIndex, series.expiry - Math.floor(Date.now() / 1000));
-  const askTick = Math.max(2, b.fairTick - 10);
-  await restAsk(seed("maker"), series, askTick, 20_000_000n);
 
   // Connect: one wallet signature opens the account and grants the session.
   await page.goto("/");
@@ -61,6 +57,17 @@ test("a wallet opens an account, funds it and trades every market without a prom
   await expect(panel.getByTestId("pairs-tx")).toHaveAttribute("data-stage", /filled|final/, { timeout: 90_000 });
   await expect.poll(shows(upBefore + 5), { timeout: 60_000 }).toBe(true);
 
+  // A second account rests an Up ask a little under the attention-implied value, so it stays inside
+  // the session band even if the next report moves the index before the buy lands. It rests right
+  // before the buy: the team's demo traders trade the same books and take a cheap ask within minutes.
+  const trend = (await (await fetch(`${process.env.E2E_API_URL ?? "http://localhost:4000"}/v1/trends/${encodeURIComponent(identifier)}`)).json()) as { trend: { index: number; updatedAt: number } };
+  // The registry's own fair-value parameters, as the app prices with (not the bare constants).
+  const fairParams = await fetchFairParams(rpc, DEPLOYMENT.accounts.registry as Address, "confirmed");
+  const b = band("up", BigInt(Math.round(trend.trend.index * 1e6)), series.openingIndex, series.expiry - Math.floor(Date.now() / 1000), fairParams);
+  const askTick = Math.max(2, b.fairTick - 10);
+  // Bids at or above the tick (the demo traders bid near fair value) would make the post-only ask cross and skip.
+  await clearCrossing(seed("maker"), series, { side: "up", dir: "sell", tick: askTick });
+  await restAsk(seed("maker"), series, askTick, 20_000_000n);
   await panel.getByTestId("outcome-amount").fill("2");
   await expect(panel.getByTestId("outcome-submit")).toBeEnabled();
   await panel.getByTestId("outcome-submit").click();

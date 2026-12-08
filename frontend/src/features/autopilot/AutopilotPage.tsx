@@ -359,7 +359,7 @@ function SignedOut() {
   return (
     <div className="flex flex-col gap-8">
       <section className="relative overflow-hidden rounded-[24px] border border-line bg-surface px-6 py-8 sm:px-10 sm:py-10">
-        <HeroArt art="beam" position="50% 35%" />
+        <HeroArt art="pool" position="50% 45%" />
         <p className="flex items-center gap-2 font-strong text-[12px] uppercase tracking-[0.14em] text-primary">
           <Bot className="size-4" aria-hidden />
           Autopilot
