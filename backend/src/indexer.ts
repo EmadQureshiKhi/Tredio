@@ -133,6 +133,8 @@ export interface TrendStats {
   perpOpenPositionCount: number;
   curationEarnedUsdc: number;
   coin: { stage: string; spotUsdc: number; reserveUsdc: number; graduatedAt: number | null } | null;
+  /** The team's labelled demo traders on this trend, apart: the figures above count people only. */
+  demo: { volumeUsdc: number; volume24hUsdc: number; tradeCount: number; traderCount: number };
 }
 
 export interface IndexerProgress {
@@ -201,6 +203,11 @@ export class IndexerReader {
   /** People only: an account the indexer labelled as the team's house or bot is left out. */
   private person(column: string) {
     return this.sql`NOT EXISTS (SELECT 1 FROM ${this.t("accounts")} lbl WHERE lbl.account = ${this.sql.unsafe(column)} AND lbl.label <> 0)`;
+  }
+
+  /** The team's labelled demo traders (label 2) only. */
+  private demoOnly(column: string) {
+    return this.sql`EXISTS (SELECT 1 FROM ${this.t("accounts")} lbl WHERE lbl.account = ${this.sql.unsafe(column)} AND lbl.label = 2)`;
   }
 
   /** People and the team's labelled demo traders (label 2): only the house (label 1) is left out. */
@@ -599,7 +606,7 @@ export class IndexerReader {
   }
 
   /** Volume, trades, traders, holders, open interest and curation of a trend, counting people only. */
-  async trend(identifier: string, nowSec: number): Promise<TrendStats | null> {
+  async trend(identifier: string, nowSec: number, o: { withDemo?: boolean } = {}): Promise<TrendStats | null> {
     const [tr] = await this.sql<{ number: number }[]>`SELECT number FROM ${this.t("trends")} WHERE identifier = ${identifier} LIMIT 1`;
     if (!tr) return null;
     const n = tr.number;
@@ -641,7 +648,20 @@ export class IndexerReader {
         (SELECT sum(qty * entry_index / 1e18 / 1e6) FROM ${this.t("perp_positions")} WHERE trend = ${n} AND status IN ('open', 'pending_close') AND NOT is_long) AS short_oi,
         (SELECT count(*)::int FROM ${this.t("perp_positions")} WHERE trend = ${n} AND status IN ('open', 'pending_close')) AS open_perps,
         (SELECT sum(amount) FROM ${this.t("curation")} WHERE trend = ${n}) AS curation`;
-    if (!r || (r.n === 0 && r.holders === 0 && r.open_perps === 0)) return null;
+    const [d] = await this.sql<{ volume: string | null; volume24: string | null; n: number; traders: number }[]>`
+      WITH s AS (SELECT id FROM ${this.t("series")} WHERE trend = ${n}),
+           bt AS (SELECT * FROM ${this.t("book_trades")} b WHERE series IN (SELECT id FROM s) AND ${this.demoOnly("b.taker")}),
+           ct AS (SELECT * FROM ${this.t("coin_trades")} c WHERE trend = ${n} AND ${this.demoOnly("c.trader")}),
+           pp AS (SELECT * FROM ${this.t("perp_positions")} p WHERE trend = ${n} AND opened_at IS NOT NULL AND ${this.demoOnly("p.owner")})
+      SELECT
+        coalesce((SELECT sum(usdc) FROM bt), 0) + coalesce((SELECT sum(usdc) FROM ct), 0) + coalesce((SELECT sum(margin) FROM pp WHERE margin IS NOT NULL), 0) AS volume,
+        coalesce((SELECT sum(usdc) FROM bt WHERE at > to_timestamp(${since})), 0) + coalesce((SELECT sum(usdc) FROM ct WHERE at > to_timestamp(${since})), 0)
+          + coalesce((SELECT sum(margin) FROM pp WHERE margin IS NOT NULL AND opened_at > to_timestamp(${since})), 0) AS volume24,
+        ((SELECT count(*) FROM bt) + (SELECT count(*) FROM ct) + (SELECT count(*) FROM pp))::int AS n,
+        (SELECT count(DISTINCT a)::int FROM (SELECT taker AS a FROM bt UNION SELECT trader FROM ct UNION SELECT owner FROM pp) x) AS traders`;
+    const demoStats = { volumeUsdc: usdc(d?.volume ?? null), volume24hUsdc: usdc(d?.volume24 ?? null), tradeCount: d?.n ?? 0, traderCount: d?.traders ?? 0 };
+    // A trend no person traded or holds answers null (the app hides its strip), unless `withDemo` asks for the demo figures too.
+    if (!r || (r.n === 0 && r.holders === 0 && r.open_perps === 0 && !(o.withDemo && demoStats.tradeCount > 0))) return null;
     const [curve] = await this.sql<{ stage: string; spot: string; reserve: string; graduated_at: Date | null }[]>`
       SELECT stage, spot, reserve, graduated_at FROM ${this.t("curves")} WHERE trend = ${n}`;
     return {
@@ -657,6 +677,7 @@ export class IndexerReader {
       curationEarnedUsdc: usdc(r.curation),
       // Spot is micro-USDC per whole coin times 1e18.
       coin: curve ? { stage: curve.stage, spotUsdc: num(curve.spot) / 1e18 / USDC, reserveUsdc: usdc(curve.reserve), graduatedAt: secs(curve.graduated_at) } : null,
+      demo: demoStats,
     };
   }
 }

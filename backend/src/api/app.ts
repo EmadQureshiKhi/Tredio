@@ -535,8 +535,9 @@ export function createApp(d: AppDeps): Hono {
   );
   app.get("/v1/trends/:identifier/stats", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
-    // A new listing has no trades yet: an empty answer, not an error (the app hides the strip).
-    const stats = await d.indexer.trend(c.req.param("identifier"), Math.floor(now() / 1000));
+    // A new listing has no trades yet: an empty answer, not an error (the app hides the strip). Every answer
+    // carries the team's demo traders' figures apart (`demo`); `?demo=1` also answers for a trend only they traded.
+    const stats = await d.indexer.trend(c.req.param("identifier"), Math.floor(now() / 1000), { withDemo: c.req.query("demo") === "1" });
     return c.json({ stats: stats ?? null });
   });
 

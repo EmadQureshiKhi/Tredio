@@ -204,6 +204,14 @@ describe("IndexerReader", () => {
     // Book volume from people's takes (4 + 2), plus the rival's perp margin (9.9).
     expect(s!.volumeUsdc).toBeCloseTo(15.9);
     expect(s!.perpShortOpenInterestUsdc).toBeCloseTo(200);
+    // The demo trader's closed perp (10 USDC of margin) counts apart, never in the people's figures.
+    expect(s!.demo).toEqual({ volumeUsdc: 10, volume24hUsdc: 10, tradeCount: 1, traderCount: 1 });
     expect(await ix.trend("topic:nothing", NOW)).toBeNull();
+    // A trend only the demo traders traded: null for people, its demo figures when asked.
+    await sql`INSERT INTO trends (number, identifier, status) VALUES (5, 'topic:demo-only', 'active')`;
+    await sql`INSERT INTO perp_positions (owner, seq, trend, is_long, status, requested_margin, qty, margin, fee_open, opened_at, open_signature)
+              VALUES ('Demo111111111111111111111111111111111111111', 2, 5, false, 'closed', 4000000, 1, 4000000, 0, ${at(NOW - 100)}, 'd2')`;
+    expect(await ix.trend("topic:demo-only", NOW)).toBeNull();
+    expect((await ix.trend("topic:demo-only", NOW, { withDemo: true }))!.demo).toEqual({ volumeUsdc: 4, volume24hUsdc: 4, tradeCount: 1, traderCount: 1 });
   });
 });
