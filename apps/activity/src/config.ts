@@ -24,7 +24,7 @@ const schema = z.object({
   /** The last moment the personas act: a UTC date (to the end of that day) or a full timestamp. */
   ACTIVITY_UNTIL: z.string().min(10),
   /** Actions across all personas a day, at random moments over their waking hours. */
-  ACTIONS_PER_DAY: z.coerce.number().positive().default(600),
+  ACTIONS_PER_DAY: z.coerce.number().positive().default(900),
   MIN_GAP_SEC: z.coerce.number().nonnegative().default(5),
   /** Faucet draws: below FAUCET_BELOW_USDC in the account, draw FAUCET_DRAW_USDC (the faucet's daily limit applies). */
   FAUCET_BELOW_USDC: z.coerce.number().nonnegative().default(20),
