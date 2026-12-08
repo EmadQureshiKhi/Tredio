@@ -119,17 +119,21 @@ export function autopilotRoutes(d: AutopilotRouteDeps) {
     const trades = await d.store.closedTrades({ owner });
     return c.json({ owner, stats: stats(trades), equity: equityCurve(trades), followers: await d.store.followerCount(owner) });
   });
-  // People to copy: the indexer's traders by realized PnL, those with a record first (the team's
-  // house and bot accounts are left out; see IndexerReader.traders).
-  let leadersCache: { at: number; body: unknown } | null = null;
+  // People to copy: the indexer's traders by realized PnL, those with a record first (the house is
+  // left out; see IndexerReader.traders). `?demo=1` also lists the team's demo traders, each row
+  // with its label (2), for a screen that tags them.
+  const leadersCache = new Map<boolean, { at: number; body: unknown }>();
   app.get("/autopilot/leaders", async (c) => {
     if (!d.indexer) return c.json({ error: "trade history is not available" }, 503);
-    if (!leadersCache || now() - leadersCache.at > 300_000) {
-      const traders = await d.indexer.traders(50, d.signupNetworks);
+    const demo = c.req.query("demo") === "1";
+    let cached = leadersCache.get(demo);
+    if (!cached || now() - cached.at > 300_000) {
+      const traders = await d.indexer.traders(50, d.signupNetworks, { demo });
       const followers = await Promise.all(traders.map((t) => d.store.followerCount(t.account)));
-      leadersCache = { at: now(), body: { leaders: traders.map((t, i) => ({ ...t, followers: followers[i] ?? 0 })) } };
+      cached = { at: now(), body: { leaders: traders.map((t, i) => ({ ...t, followers: followers[i] ?? 0 })) } };
+      leadersCache.set(demo, cached);
     }
-    return c.json(leadersCache.body);
+    return c.json(cached.body);
   });
 
   app.post("/autopilot/backtests", auth("perps"), backtestLimit, async (c) => {

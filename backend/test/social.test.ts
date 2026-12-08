@@ -198,6 +198,27 @@ describe("leaderboard", () => {
     expect(body.callers[2]!.needs).toEqual([{ what: "activeDays", have: 1, need: 3 }]);
   });
 
+  test("a caller linked to a labelled account carries its label in the leaderboard, threads, profiles and share lookups", async () => {
+    const DEMO_ACCOUNT = addr(42);
+    const PERSON_ACCOUNT = addr(43);
+    const demoCall = await insertCall({ caller: ALICE, outcome: "hit" });
+    await insertCall({ caller: BOB, outcome: "hit" });
+    await insertCall({ caller: CAROL, outcome: "miss" });
+    await sql`UPDATE callers SET linked_account = ${DEMO_ACCOUNT}, handle = 'demo_alice' WHERE address = ${ALICE}`;
+    await sql`UPDATE callers SET linked_account = ${PERSON_ACCOUNT} WHERE address = ${BOB}`;
+    await sql`INSERT INTO posts (caller, identifier, body, signature) VALUES (${ALICE}, 'topic:openai', 'Watching this one', 'post-a'), (${CAROL}, 'topic:openai', 'Me too', 'post-c')`;
+    const labels = async (accounts: string[]) => new Map(accounts.map((a) => [a, a === DEMO_ACCOUNT ? (2 as const) : (0 as const)]));
+    const a = socialRoutes({ sql, chain, approvals: { check: async () => null }, sessionSecret: "s".repeat(64), isRevoked: async () => false, used: new UsedSignatures(sql, () => NOW * 1000), labels, now: () => NOW * 1000 });
+    const board = await get<{ callers: Array<{ address: string; label: number }> }>(a, "/callers/leaderboard");
+    expect(new Map(board.body.callers.map((c) => [c.address, c.label]))).toEqual(new Map([[ALICE, 2], [BOB, 0], [CAROL, 0]]));
+    const thread = await get<{ posts: Array<{ caller: string; label: number }>; calls: Array<{ caller: string; label: number }> }>(a, "/trends/topic:openai/thread");
+    expect(new Map(thread.body.posts.map((p) => [p.caller, p.label]))).toEqual(new Map([[ALICE, 2], [CAROL, 0]]));
+    expect(new Map(thread.body.calls.map((c) => [c.caller, c.label]))).toEqual(new Map([[ALICE, 2], [BOB, 0], [CAROL, 0]]));
+    expect((await get<{ caller: { label: number } }>(a, "/callers/demo_alice")).body.caller.label).toBe(2);
+    expect((await get<{ caller: { label: number } }>(a, `/callers/${BOB}`)).body.caller.label).toBe(0);
+    expect((await get<{ call: { label: number } }>(a, `/calls/${demoCall}`)).body.call.label).toBe(2);
+  });
+
   test("a profile's record counts every call, as the leaderboard does, and lists the newest 100", async () => {
     for (let i = 0; i < 130; i++) await insertCall({ caller: ALICE, calledAt: NOW - 10 * DAY + i * 60, outcome: i < 30 ? "hit" : i < 110 ? "miss" : "open" });
     const { body } = await get<Profile>(app(), `/callers/${ALICE}`);

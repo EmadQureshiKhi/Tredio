@@ -6,8 +6,10 @@ import type { Sql } from "./db";
  * leaderboard, an account's trade history across products, each series' average-cost book, and
  * per-trend volume, open interest and holders. Live balances come from the chain; this is the
  * history. Trends are referred to by number there and by identifier here, joined through
- * `trends`. Statistics and leaderboards count people only: accounts labelled as the team's house
- * liquidity or bots (`label <> 0`) are left out, and every account answer says its label.
+ * `trends`. Statistics count people only: accounts labelled as the team's house liquidity or demo
+ * traders (`label <> 0`) are left out, and every account answer says its label. The trader
+ * leaderboard may also list the demo traders (label 2), each row carrying its label so the app tags
+ * it; the house never ranks.
  */
 
 const USDC = 1e6;
@@ -199,6 +201,11 @@ export class IndexerReader {
   /** People only: an account the indexer labelled as the team's house or bot is left out. */
   private person(column: string) {
     return this.sql`NOT EXISTS (SELECT 1 FROM ${this.t("accounts")} lbl WHERE lbl.account = ${this.sql.unsafe(column)} AND lbl.label <> 0)`;
+  }
+
+  /** People and the team's labelled demo traders (label 2): only the house (label 1) is left out. */
+  private personOrDemo(column: string) {
+    return this.sql`NOT EXISTS (SELECT 1 FROM ${this.t("accounts")} lbl WHERE lbl.account = ${this.sql.unsafe(column)} AND lbl.label NOT IN (0, 2))`;
   }
 
   async progress(): Promise<IndexerProgress | null> {
@@ -458,16 +465,18 @@ export class IndexerReader {
     });
   }
 
-  /** People by realized PnL (perps closed and outcome series settled); house and bot accounts are left out. */
   /**
-   * Traders by realized PnL, ranked ones first: those with the record the SDK's RANKED asks for
-   * (closed trades, days with trades, volume), whose book trades were not mostly with accounts
-   * opened from their own network (`networks` maps accounts to the network that asked for their
-   * activation ticket; without it nothing counts as related). Below the bar a trader is listed
-   * after the ranked ones, by PnL too, with what it still needs. The team's accounts are left out.
+   * Traders by realized PnL (perps closed and outcome series settled), ranked ones first: those with
+   * the record the SDK's RANKED asks for (closed trades, days with trades, volume), whose book trades
+   * were not mostly with accounts opened from their own network (`networks` maps accounts to the
+   * network that asked for their activation ticket; without it nothing counts as related). Below the
+   * bar a trader is listed after the ranked ones, by PnL too, with what it still needs. People only,
+   * unless `demo` also lists the team's demo traders (label 2) by the same rules; every row carries
+   * its account's label, and the house market maker is always left out.
    */
-  async traders(limit: number, networks?: (accounts: string[]) => Promise<Map<string, string>>): Promise<TraderRow[]> {
-    const rows = await this.sql<{ account: string; pnl: string; volume: string; closed: number; wins: number; losses: number }[]>`
+  async traders(limit: number, networks?: (accounts: string[]) => Promise<Map<string, string>>, o: { demo?: boolean } = {}): Promise<TraderRow[]> {
+    const who = o.demo ? this.personOrDemo("trades.account") : this.person("trades.account");
+    const rows = await this.sql<{ account: string; label: number | null; pnl: string; volume: string; closed: number; wins: number; losses: number }[]>`
       WITH trades AS (
         SELECT owner AS account, coalesce(payout, 0) - coalesce(requested_margin, margin + coalesce(fee_open, 0)) AS pnl, coalesce(margin, 0) AS volume
           FROM ${this.t("perp_positions")} WHERE status IN ('closed', 'settled', 'liquidated')
@@ -475,9 +484,9 @@ export class IndexerReader {
         SELECT f.account, sum(f.usdc), coalesce(sum(abs(f.usdc)) FILTER (WHERE f.kind IN ('take', 'fill')), 0) FROM ${this.t("outcome_flows")} f
           JOIN ${this.t("series")} s ON s.id = f.series WHERE s.outcome <> 'open' GROUP BY f.account, f.series
       )
-      SELECT account, sum(pnl) AS pnl, coalesce(sum(volume), 0) AS volume, count(*)::int AS closed,
-             count(*) FILTER (WHERE pnl > 0)::int AS wins, count(*) FILTER (WHERE pnl < 0)::int AS losses
-        FROM trades WHERE ${this.person("trades.account")} GROUP BY account ORDER BY sum(pnl) DESC LIMIT 500`;
+      SELECT account, (SELECT lbl.label FROM ${this.t("accounts")} lbl WHERE lbl.account = trades.account) AS label, sum(pnl) AS pnl, coalesce(sum(volume), 0) AS volume,
+             count(*)::int AS closed, count(*) FILTER (WHERE pnl > 0)::int AS wins, count(*) FILTER (WHERE pnl < 0)::int AS losses
+        FROM trades WHERE ${who} GROUP BY account ORDER BY sum(pnl) DESC LIMIT 500`;
     const accounts = rows.map((r) => r.account);
     const [days, related] = await Promise.all([this.activeDays(accounts), this.relatedShares(accounts, networks)]);
     const out = rows.map((r): TraderRow => {
@@ -486,7 +495,7 @@ export class IndexerReader {
       const isRelated = (related.get(r.account) ?? 0) > RELATED_SHARE;
       return {
         account: r.account,
-        label: 0,
+        label: (r.label ?? 0) as AccountLabel,
         realizedPnlUsdc: usdc(r.pnl),
         volumeUsdc: record.volumeUsdc,
         closedTrades: r.closed,

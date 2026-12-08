@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ownerRequests, RANKED_CALLER } from "@tredio/sdk";
+import { type AccountLabel, ownerRequests, RANKED_CALLER } from "@tredio/sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import { issueSession, tokenHash, verifySession } from "../api/admin-auth";
@@ -58,6 +58,8 @@ export interface SocialDeps {
   used: SignatureLedger;
   /** Days each trading account traded on (the indexer's); without it no caller is ranked. */
   activeDays?: (accounts: string[]) => Promise<Map<string, number>>;
+  /** On-chain labels of trading accounts (the indexer's): a caller linked to a labelled account is the team's, and says so. */
+  labels?: (accounts: string[]) => Promise<Map<string, AccountLabel>>;
   now?: () => number;
 }
 
@@ -117,6 +119,18 @@ export function socialRoutes(d: SocialDeps) {
   /** Spends a verified signature made at `issuedAt`: false when it was already used. */
   const spend = (sig: string, issuedAt: number) => d.used.spend(sig, issuedAt + SIGNED_WINDOW_SEC);
   const ensureCaller = (address: string) => d.sql`INSERT INTO callers (address) VALUES (${address}) ON CONFLICT DO NOTHING`;
+  /**
+   * The label of each caller's linked trading account (0 unlinked or a person's), keyed by caller: the
+   * team's demo traders (2) post calls too, and every view that names a caller carries it so the app tags them.
+   */
+  const callerLabels = async (callers: readonly string[]): Promise<Map<string, AccountLabel>> => {
+    const unique = [...new Set(callers)];
+    if (!d.labels || unique.length === 0) return new Map();
+    const links = await d.sql<{ address: string; linked_account: string }[]>`SELECT address, linked_account FROM callers WHERE address = ANY(${d.sql.array(unique)}) AND linked_account IS NOT NULL`;
+    if (links.length === 0) return new Map();
+    const labels = await d.labels(links.map((l) => l.linked_account));
+    return new Map(links.map((l) => [l.address, labels.get(l.linked_account) ?? 0]));
+  };
 
   // Calls.
   app.post("/calls", async (c) => {
@@ -160,14 +174,16 @@ export function socialRoutes(d: SocialDeps) {
   app.get("/trends/:identifier/thread", async (c) => {
     const id = c.req.param("identifier").toLowerCase();
     const [posts, calls] = await Promise.all([
-      d.sql`
+      d.sql<{ caller: string }[]>`
         SELECT p.id, p.caller, cl.handle, p.body, p.reply_to, p.call_id, p.created_at FROM posts p JOIN callers cl ON cl.address = p.caller
          WHERE p.identifier = ${id} AND p.hidden_at IS NULL ORDER BY p.created_at DESC LIMIT 100`,
-      d.sql`
+      d.sql<{ caller: string }[]>`
         SELECT c.id, c.caller, cl.handle, c.direction, c.horizon_sec, c.note, c.called_at, c.opening_index, c.resolves_at, c.closing_index, c.outcome
           FROM calls c JOIN callers cl ON cl.address = c.caller WHERE c.identifier = ${id} AND c.hidden_at IS NULL ORDER BY c.called_at DESC LIMIT 100`,
     ]);
-    return c.json({ posts, calls });
+    const labels = await callerLabels([...posts, ...calls].map((r) => r.caller));
+    const labelled = <T extends { caller: string }>(rows: readonly T[]) => rows.map((r) => ({ ...r, label: labels.get(r.caller) ?? 0 }));
+    return c.json({ posts: labelled(posts), calls: labelled(calls) });
   });
 
   // Profiles and links.
@@ -220,7 +236,10 @@ export function socialRoutes(d: SocialDeps) {
     // Identities cost nothing to make, so a fresh one's lucky streak lists below the ranked callers
     // instead of on top of them.
     const linked = rows.flatMap((r) => (r.linked_account ? [r.linked_account] : []));
-    const days = d.activeDays && linked.length ? await d.activeDays(linked) : new Map<string, number>();
+    const [days, labels] = await Promise.all([
+      d.activeDays && linked.length ? d.activeDays(linked) : new Map<string, number>(),
+      d.labels && linked.length ? d.labels(linked) : new Map<string, AccountLabel>(),
+    ]);
     const scored = rows.map((r) => {
       const t = trackRecord(r);
       const activeDays = r.linked_account ? (days.get(r.linked_account) ?? 0) : 0;
@@ -228,7 +247,7 @@ export function socialRoutes(d: SocialDeps) {
         ...(t.resolved < RANKED_CALLER.resolvedCalls ? [{ what: "resolvedCalls" as const, have: t.resolved, need: RANKED_CALLER.resolvedCalls }] : []),
         ...(!r.linked_account ? [{ what: "linkedAccount" as const, have: 0, need: 1 }] : activeDays < RANKED_CALLER.activeDays ? [{ what: "activeDays" as const, have: activeDays, need: RANKED_CALLER.activeDays }] : []),
       ];
-      return { ...r, ...t, activeDays, ranked: needs.length === 0, needs };
+      return { ...r, ...t, label: r.linked_account ? (labels.get(r.linked_account) ?? 0) : 0, activeDays, ranked: needs.length === 0, needs };
     });
     const order = (a: (typeof scored)[number], b: (typeof scored)[number]) => b.score - a.score || b.resolved - a.resolved;
     const ranked = [...scored.filter((r) => r.ranked).sort(order), ...scored.filter((r) => !r.ranked).sort(order)];
@@ -245,24 +264,26 @@ export function socialRoutes(d: SocialDeps) {
           FROM calls c JOIN callers cl ON cl.address = c.caller WHERE c.id = ${id} AND c.hidden_at IS NULL`
     )[0];
     if (!row) return c.json({ error: "no such call" }, 404);
-    const [t] = await d.sql<Tally[]>`SELECT ${tally(d.sql)} FROM calls c WHERE c.caller = ${row.caller} AND c.hidden_at IS NULL`;
-    return c.json({ call: callJson(row), record: trackRecord(t!) });
+    const [[t], labels] = await Promise.all([d.sql<Tally[]>`SELECT ${tally(d.sql)} FROM calls c WHERE c.caller = ${row.caller} AND c.hidden_at IS NULL`, callerLabels([row.caller])]);
+    return c.json({ call: { ...callJson(row), label: labels.get(row.caller) ?? 0 }, record: trackRecord(t!) });
   });
 
   app.get("/callers/:address", async (c) => {
     // An address is case-sensitive; a handle is lowercase.
     const address = c.req.param("address");
-    const profile = (await d.sql`SELECT address, handle, bio, linked_account, created_at FROM callers WHERE address = ${address} OR handle = ${address.toLowerCase()}`)[0];
+    const profile = (await d.sql<{ address: string; linked_account: string | null }[]>`SELECT address, handle, bio, linked_account, created_at FROM callers WHERE address = ${address} OR handle = ${address.toLowerCase()}`)[0];
     // ?optional=1: no profile yet is an answer, not an error (the app asks this way).
     if (!profile) return c.req.query("optional") === "1" ? c.json({ caller: null }) : c.json({ error: "no such caller" }, 404);
     // The record counts every call, as the leaderboard does; the list is the newest 100.
-    const [[t], calls] = await Promise.all([
+    const [[t], calls, labels] = await Promise.all([
       d.sql<Tally[]>`SELECT ${tally(d.sql)} FROM calls c WHERE c.caller = ${profile.address} AND c.hidden_at IS NULL`,
       d.sql`
         SELECT id, identifier, direction, horizon_sec, note, called_at, opening_index, resolves_at, closing_index, outcome FROM calls
          WHERE caller = ${profile.address} AND hidden_at IS NULL ORDER BY called_at DESC LIMIT 100`,
+      d.labels && profile.linked_account ? d.labels([profile.linked_account]) : new Map<string, AccountLabel>(),
     ]);
-    return c.json({ caller: profile, stats: { ...trackRecord(t!), total: t!.total }, calls });
+    const label = profile.linked_account ? (labels.get(profile.linked_account) ?? 0) : 0;
+    return c.json({ caller: { ...profile, label }, stats: { ...trackRecord(t!), total: t!.total }, calls });
   });
 
   // The vault: sign in as the identity, then read and write ciphertext.

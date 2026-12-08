@@ -114,6 +114,21 @@ describe("IndexerReader", () => {
     expect(traders.every((t) => t.label === 0)).toBe(true);
   });
 
+  test("with demo, the team's labelled demo traders list beside people with their label; the house never does", async () => {
+    const DEMO = "Demo111111111111111111111111111111111111111";
+    await sql`INSERT INTO accounts (account, kind, wallet, label, opened_at, first_seen) VALUES (${DEMO}, 'wallet', ${DEMO}, 2, ${at(NOW - 9000)}, ${at(NOW - 9000)})`;
+    await sql`INSERT INTO perp_positions (owner, seq, trend, is_long, status, requested_margin, qty, margin, fee_open, opened_at, open_signature, payout, closed_at, close_signature)
+              VALUES (${DEMO}, 1, 1, true, 'closed', 10000000, 1, 10000000, 0, ${at(NOW - 5000)}, 'do', 11000000, ${at(NOW - 4000)}, 'dc')`;
+    expect((await ix.traders(10)).map((t) => t.account)).toEqual([PERSON, RIVAL]);
+    const all = await ix.traders(10, undefined, { demo: true });
+    expect(all.map((t) => [t.account, t.label, t.realizedPnlUsdc])).toEqual([
+      [PERSON, 0, 6],
+      [DEMO, 2, 1],
+      [RIVAL, 0, -3],
+    ]);
+    expect(all.some((t) => t.account === HOUSE)).toBe(false);
+  });
+
   test("traders with a record rank first; a record built against one's own other accounts does not count", async () => {
     // Below the bar: one closed trade on one day each.
     expect((await ix.traders(10)).map((t) => [t.account, t.ranked, t.activeDays])).toEqual([

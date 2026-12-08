@@ -501,7 +501,8 @@ export function createApp(d: AppDeps): Hono {
     if (!isAccount(address)) return c.json({ error: "bad account" }, 400);
     return fromIndexer(c, async (ix) => ({ orders: (await ix.openOrders(address)).map((o) => ({ ...o, explorer: txUrl(d.cfg.cluster, o.tx) })) }));
   });
-  app.get("/v1/leaderboard/traders", (c) => fromIndexer(c, async (ix) => ({ traders: await ix.traders(50, (a) => d.store.signupNetworks(a)), ranked: RANKED })));
+  // The team's demo traders (label 2) are listed beside people, each row with its label, so the app tags them; the house never ranks.
+  app.get("/v1/leaderboard/traders", (c) => fromIndexer(c, async (ix) => ({ traders: await ix.traders(50, (a) => d.store.signupNetworks(a), { demo: true }), ranked: RANKED })));
   // Standing: what the account has done, the sponsor's allowance it earns (the SDK's standing.ts),
   // its trend links a day, and what it still needs for the trader ranking.
   app.get("/v1/accounts/:address/standing", async (c) => {
@@ -1010,13 +1011,13 @@ export function createApp(d: AppDeps): Hono {
   app.route("/v1", autopilotRoutes(autopilotDeps));
   // How USDC reaches an account (the faucet's test USDC on devnet).
   app.route("/v1", depositRoutes({ deployment: d.cfg.deployment }));
-  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), used, activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, now }));
+  app.route("/v1", socialRoutes({ sql: d.store.sql, chain: d.chain, approvals, sessionSecret: d.adminSessionSecret, isRevoked: (h) => d.store.isRevoked(h), used, activeDays: d.indexer ? (a) => d.indexer!.activeDays(a) : undefined, labels: d.indexer ? (a) => d.indexer!.labels(a) : undefined, now }));
   // A signal's price is its attention perp's mark: the index of its topic's live listing (signals name the
   // topic, so a trend that listed again as `<base>.2` keeps its signals).
   const signalMark = async (market: string) => liveListingOf(await d.chain.trends().catch(() => []), market)?.index ?? null;
   app.route(
     "/v1",
-    signalsRoutes({ sql: d.store.sql, secret: signalsSecret, memo: d.memo ?? null, readTx: (sig) => readTransaction(d.chain.rpc, sig), signedIn, used, mark: signalMark, now }),
+    signalsRoutes({ sql: d.store.sql, secret: signalsSecret, memo: d.memo ?? null, readTx: (sig) => readTransaction(d.chain.rpc, sig), signedIn, used, mark: signalMark, labels: d.indexer ? (a) => d.indexer!.labels(a) : undefined, now }),
   );
   app.route("/v1", ownerApprovalRoutes(approvals, signedIn, now));
   // Sign-up: the sponsor pays for a new account only with this API's ticket.

@@ -1,4 +1,5 @@
 import { channelMessage, epochOf, openSignal, sealSignal, type Signal, signalCommitment, signalMessage, viewingKey } from "@tredio/autopilot";
+import type { AccountLabel } from "@tredio/sdk";
 import { Hono } from "hono";
 import { z } from "zod";
 import { isSolanaAddress, verifyMessageSignature } from "../api/solana-auth";
@@ -57,6 +58,8 @@ export interface SignalsDeps {
   used: SignatureLedger;
   /** The attention perp's mark (the trend's index now), stamped on each signal as the price copies are held to. */
   mark: (market: string) => Promise<number | null>;
+  /** On-chain labels of trading accounts (the indexer's), so a channel the team's demo traders run says so. */
+  labels?: (accounts: string[]) => Promise<Map<string, AccountLabel>>;
   now?: () => number;
 }
 
@@ -152,7 +155,9 @@ export function signalsRoutes(d: SignalsDeps) {
              count(g.id) FILTER (WHERE g.hidden_at IS NULL)::int AS signals, max(g.issued_at)::text AS last
         FROM signal_channels s JOIN callers c ON c.address = s.leader LEFT JOIN signals g ON g.leader = s.leader
        GROUP BY s.leader, c.handle, c.linked_account ORDER BY max(g.issued_at) DESC NULLS LAST LIMIT 100`;
-    return c.json({ channels: rows.map((r) => ({ ...r, leaderId: signalLeader(r.leader), last: r.last === null ? null : Number(r.last) })) });
+    const accounts = [...new Set(rows.flatMap((r) => (r.account ? [r.account] : [])))];
+    const labels = d.labels && accounts.length ? await d.labels(accounts) : new Map<string, AccountLabel>();
+    return c.json({ channels: rows.map((r) => ({ ...r, label: r.account ? (labels.get(r.account) ?? 0) : 0, leaderId: signalLeader(r.leader), last: r.last === null ? null : Number(r.last) })) });
   });
 
   // A signal: the caller signs it, the API commits its hash in a memo, then stamps the mark and seals it.

@@ -127,6 +127,14 @@ describe("channels", () => {
     expect(await call("PUT", "/signals/channel", older)).toEqual({ status: 409, body: { error: "this channel change was already applied; sign a new one" } });
     expect((await call<{ channels: Array<{ price_usdc: string }> }>("GET", "/signals/channels")).body.channels[0]?.price_usdc).toBe("9000000");
   });
+
+  test("a channel run from a labelled account carries its label", async () => {
+    await openChannel();
+    const labelled = signalsRoutes({ sql, secret: SECRET, memo, readTx: async () => null, signedIn, used: new UsedSignatures(sql, () => now * 1000), mark: async () => 76, labels: async (a) => new Map(a.map((x) => [x, 2 as const])), now: () => now * 1000 });
+    const res = await labelled.request("/signals/channels");
+    expect(((await res.json()) as { channels: Array<{ label: number }> }).channels.map((c) => c.label)).toEqual([2]);
+    expect((await call<{ channels: Array<{ label: number }> }>("GET", "/signals/channels")).body.channels.map((c) => c.label)).toEqual([0]);
+  });
 });
 
 describe("signals", () => {
