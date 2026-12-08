@@ -54,40 +54,40 @@ function first(templates: readonly string[], t: TrendInfo, rng: Rng, extra?: Rec
 }
 
 const UP_NOTES = [
-  "{name} at {index} and the readers keep arriving. Higher {when}.",
-  "{change} on the day for {name} and both Wikipedia and Bluesky agree. Staying with the move.",
+  "{name} at {index} and I think the readers keep arriving. Higher {when}.",
+  "{change} on the day for {name}. Staying with the move.",
   "{wiki} Wikipedia views in a day for {name}. Attention like that rarely fades overnight.",
   "{bsky} people posting about {name} on Bluesky in the last day. I expect the index to hold above {index} {when}.",
-  "Quiet start for {name}, but mentions keep picking up. Calling it higher {when}.",
-  "Coverage of {name} is broadening, not fading. Up {when}.",
+  "Quiet start for {name}, but I think the mentions pick up. Calling it higher {when}.",
+  "To me the coverage of {name} looks like it is broadening, not fading. Up {when}.",
   "Second wave on {name} looks likely to me. Up from {index}.",
-  "The index for {name} has room above {index}. More sources picking it up each hour.",
-  "Every dip on {name} this week was bought by more attention. Up {when}.",
+  "The index for {name} has room above {index}. I expect more sources to pick it up.",
+  "I expect dips on {name} to keep drawing more attention. Up {when}.",
   "{name} is the story people are still discovering. Above {index} {when}.",
 ];
 const DOWN_NOTES = [
-  "{name} looks tired at {index}. The replies are thinning out.",
+  "{name} looks tired to me at {index}.",
   "Peak attention on {name} is behind us, I think. Lower {when}.",
   "{change} already and little new to say about {name}. Fading it.",
   "The news cycle is moving on from {name}. Drifting below {index} {when}.",
-  "Mentions of {name} are mostly reposts now. That is usually the top.",
-  "{name} at {index} prices in more attention than the sources show. Calling a cool-off.",
-  "Wikipedia views for {name} are off their high. Down {when}.",
-  "{bsky} people posting on {name} is a lot, but fewer than yesterday. Lower {when}.",
+  "The talk about {name} feels like it is repeating itself. That is usually the top.",
+  "{name} at {index} prices in more attention than I think lasts. Calling a cool-off.",
+  "I think Wikipedia interest in {name} has peaked. Down {when}.",
+  "{bsky} people posting on {name} is a lot, and I expect fewer from here. Lower {when}.",
   "Attention on {name} needs a fresh story to hold {index}. I do not see one. Down.",
-  "The spike on {name} came fast and will leave fast. Under {index} {when}.",
+  "Attention that comes this fast to {name} usually leaves fast. Under {index} {when}.",
 ];
 
 const POSTS = [
   "Index check on {name}: {index}, {change} over the day.",
   "{name}: {wiki} Wikipedia views in a day and {bsky} people posting on Bluesky. Index {index}.",
   "Watching {name} today. {index} feels early to me.",
-  "Anyone else trading {name}? The book looks thin for how much people are posting.",
+  "Anyone else trading {name}? Curious how others read it at {index}.",
   "{name} keeps surprising me. {change} on the day.",
-  "The sources for {name} are split: views up, posts flat. Waiting for one to break.",
-  "Rotation out of {name} has not started yet, as far as I can see.",
+  "Watching whether views or posts move first on {name}.",
+  "I do not think the rotation out of {name} has started yet.",
   "{name} at {index}. Curious where the next report lands.",
-  "Slow day for {name}. {change} and not much new on Bluesky.",
+  "{change} on the day for {name}. A slow one, to my eye.",
   "{bsky} distinct people posting about {name} on Bluesky. That is the number I watch.",
   "If {name} holds {index} through the evening, the weekly Up looks cheap.",
   "Funding on {name} perps is worth a look at {index}.",
@@ -98,18 +98,18 @@ const HOLDING_POSTS = [
   "Kept my {side} on {name} open through the last report. {index} now.",
 ];
 const AGREE = [
-  "Agree with @{handle} here. The readers are still arriving for {name}.",
+  "Agree with @{handle} here. I think the readers are still arriving for {name}.",
   "Same read as @{handle} on {name}.",
   "@{handle} has this one right, I think. {name} at {index} looks the same to me.",
-  "With @{handle} on {name}. The sources point the same way.",
+  "With @{handle} on {name}. I read it the same way.",
 ];
 const DISAGREE = [
   "I see {name} the other way, @{handle}. {index} looks stretched to me.",
-  "Not sure about this one, @{handle}. The sources are cooling on {name}.",
+  "Not sure about this one, @{handle}. I think the sources cool on {name} from here.",
   "On the other side of @{handle} on {name}. We will see at the resolve.",
   "Respectfully, @{handle}, {change} on the day says otherwise for {name}.",
 ];
-const SIGNAL_OPEN = ["Attention on {name} keeps building.", "{name} at {index}: taking the {side} side.", "Sources lean {lean} on {name}.", "{change} on the day; {side} {name} from here."];
+const SIGNAL_OPEN = ["I think attention on {name} keeps building.", "{name} at {index}: taking the {side} side.", "I lean {lean} on {name}.", "{change} on the day; {side} {name} from here."];
 const SIGNAL_CLOSE = ["Done with {name} for now.", "Closing {name}: the move played out.", "Taking {name} off at {index}."];
 
 /** A call note under the API's 280 characters. */

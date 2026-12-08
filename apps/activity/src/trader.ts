@@ -126,6 +126,12 @@ export class Trader {
     return this.send("pay", [withdraw, deposit, memoInstruction(memo)], 160_000);
   }
 
+  /** Perps the persona holds or has asked to open, as `<trend number>:<long|short>`. */
+  async perpsHeld(): Promise<Set<string>> {
+    const perps = await ownedBy(this.rpc, tredio.PERP_POSITION_DISCRIMINATOR, tredio.getPerpPositionDecoder(), this.account);
+    return new Set(perps.filter((p) => p.state === 0 || p.state === 1).map((p) => `${p.trendNumber}:${p.isLong ? "long" : "short"}`));
+  }
+
   /** The persona's open perps, by trend number (long or short). */
   async perpSides(): Promise<Map<number, "long" | "short">> {
     const perps = await ownedBy(this.rpc, tredio.PERP_POSITION_DISCRIMINATOR, tredio.getPerpPositionDecoder(), this.account);

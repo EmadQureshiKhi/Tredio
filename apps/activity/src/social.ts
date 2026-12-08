@@ -6,7 +6,7 @@
 // personas' perps or signals. `reconcile` brings all of that to what the persona's config asks for
 // and is safe to repeat; a failure in one part is recorded and the rest goes on.
 import type { Address, KeyPairSigner } from "@solana/kit";
-import { channelMessage, signalMessage } from "@tredio/autopilot";
+import { channelMessage, openSignal, type Signal, signalHoldings, signalMessage } from "@tredio/autopilot";
 import { failureLine, loadOrCreateKeypair, ownerRequests } from "@tredio/sdk";
 import { type Api, ApiError, callMessage, linkMessage, PersonaApi, postMessage, profileMessage } from "./api";
 import { agrees, callDirection, callNote, postBody, replyBody, signalNote, type TrendInfo } from "./content";
@@ -111,6 +111,8 @@ interface Channel {
   reveal_delay_sec: number;
 }
 
+/** How far back a channel's signals count toward what it holds (apps/autopilot `SIGNAL_LOOKBACK_SEC`). */
+const SIGNAL_LOOKBACK_SEC = 30 * 86_400;
 const units = (usdc: number) => BigInt(Math.round(usdc * 1e6));
 const day = (sec: number) => Math.floor(sec / 86_400);
 
@@ -155,7 +157,9 @@ export class SocialAgent {
     await this.load();
     const s = this.persona.social;
     const linked = (await this.step("profile", () => this.profile())) && (await this.step("link", () => this.link()));
-    if (s.channel && linked) await this.step("channel", () => this.channel(s.channel!));
+    if (s.channel && linked) {
+      if (await this.step("channel", () => this.channel(s.channel!))) await this.step("signal", () => this.syncSignals(Math.random));
+    }
     const wantsAutopilot = s.rules > 0 || s.copies.length > 0 || s.buys.some((b) => b.copy);
     const granted = wantsAutopilot ? await this.step("grant", () => this.grant()) : false;
     for (const b of s.buys) await this.step("access", () => this.access(b.handle));
@@ -216,6 +220,34 @@ export class SocialAgent {
       const r = await this.world.api.call<{ signal: { id: number; commitTx: string } }>("POST", "/signals", { caller: signed.caller, signal, issuedAt: signed.issuedAt, signature: signed.signature });
       this.world.done({ persona: this.handle, kind: "signal", detail: `signal ${r.signal.id}: ${o.kind} ${o.side} ${t.identifier}`, ref: r.signal.commitTx });
     });
+  }
+
+  /**
+   * Closes, by signal, what the channel's signals still hold but the seller no longer does: an open
+   * signal goes out with the request, and a perp that was refunded, liquidated or closed without its
+   * own signal would otherwise keep its followers' copies open.
+   */
+  private async syncSignals(rng: Rng): Promise<void> {
+    const me = this.identity.address;
+    const now = this.world.nowSec();
+    const keys = new Map((await this.papi.authed<{ keys: Array<{ epoch: number; key: string }> }>("GET", `/signals/${me}/keys`)).keys.map((k) => [k.epoch, k.key]));
+    const feed = (await this.world.api.call<{ signals: Array<{ epoch: number; iv: string; ciphertext: string; commitment: string; issuedAt: number }> }>("GET", `/signals?leader=${me}&limit=200`)).signals;
+    const signals: Signal[] = [];
+    for (const f of feed.filter((x) => x.issuedAt > now - SIGNAL_LOOKBACK_SEC)) {
+      const key = keys.get(f.epoch);
+      const opened = key ? await openSignal(key, f, f.commitment).catch(() => null) : null;
+      if (opened) signals.push(opened);
+    }
+    const held = signalHoldings(signals);
+    if (held.size === 0) return;
+    const trends = new Map((await this.world.trends()).map((t) => [t.identifier, t]));
+    const onChain = await this.trader.perpsHeld();
+    for (const [market, h] of held) {
+      const t = trends.get(market);
+      // A trend that left the board takes no signal; its copies settle with it.
+      if (!t || onChain.has(`${t.number}:${h.side}`)) continue;
+      await this.signal({ trendNumber: t.number, kind: "close", side: h.side }, rng);
+    }
   }
 
   /** Buys (or renews) early access to another persona's channel a day before it ends. */
@@ -301,20 +333,21 @@ export class SocialAgent {
     const markets = new Set((await this.world.api.call<{ markets: Array<{ identifier: string }> }>("GET", "/autopilot/markets")).markets.map((m) => m.identifier));
     const rules = (await this.papi.authed<{ rules: StoredRule[] }>("GET", "/autopilot/rules")).rules;
     const now = this.world.nowSec();
+    // Every rule on a live trend counts toward the target, enabled or not: one Autopilot paused is
+    // enabled again later instead of being replaced, and rules beyond the target are stopped.
     let running = 0;
     for (const r of rules) {
-      if (!markets.has(r.rule.trend)) {
+      const why = !markets.has(r.rule.trend) ? `${r.rule.trend} left the board` : running >= this.persona.social.rules ? "more rules than the persona keeps" : null;
+      if (why) {
         await this.papi.authed("POST", `/autopilot/rules/${r.id}/status`, { status: "stopped" });
-        this.world.done({ persona: this.handle, kind: "rule", detail: `stopped rule ${r.id}: ${r.rule.trend} left the board`, ref: String(r.id) });
+        this.world.done({ persona: this.handle, kind: "rule", detail: `stopped rule ${r.id}: ${why}`, ref: String(r.id) });
         continue;
       }
-      if (r.status === "enabled") {
-        running++;
-      } else if (now - (this.resumedAt.get(`rule:${r.id}`) ?? 0) >= RESUME_EVERY_SEC && running < this.persona.social.rules) {
+      running++;
+      if (r.status !== "enabled" && now - (this.resumedAt.get(`rule:${r.id}`) ?? 0) >= RESUME_EVERY_SEC) {
         this.resumedAt.set(`rule:${r.id}`, now);
         await this.backtest(r.rule);
         await this.enable(r.id, r.ruleHash, `enabled rule ${r.id} again (${r.statusReason ?? r.status})`);
-        running++;
       }
     }
     const used = new Set(rules.map((r) => r.rule.trend));

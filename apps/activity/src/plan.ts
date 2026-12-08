@@ -133,7 +133,7 @@ const WEIGHTS: Record<Style, Record<"mint" | "buy" | "sell" | "perpOpen" | "perp
   momentum: { mint: 1, buy: 4, sell: 1.5, perpOpen: 1.5, perpClose: 1, coinBuy: 1, coinSell: 0.5 },
   contrarian: { mint: 1, buy: 3, sell: 2, perpOpen: 1.5, perpClose: 1, coinBuy: 0.5, coinSell: 0.7 },
   perps: { mint: 0.5, buy: 1, sell: 0.5, perpOpen: 4, perpClose: 3, coinBuy: 0.5, coinSell: 0.3 },
-  coins: { mint: 0.5, buy: 1, sell: 0.5, perpOpen: 0.5, perpClose: 0.5, coinBuy: 4, coinSell: 2 },
+  coins: { mint: 1, buy: 1.5, sell: 0.5, perpOpen: 1, perpClose: 1, coinBuy: 4, coinSell: 2 },
   swing: { mint: 2, buy: 2, sell: 1, perpOpen: 1.5, perpClose: 0.7, coinBuy: 1, coinSell: 0.5 },
 };
 

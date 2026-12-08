@@ -478,8 +478,8 @@ export class IndexerReader {
    * were not mostly with accounts opened from their own network (`networks` maps accounts to the
    * network that asked for their activation ticket; without it nothing counts as related). Below the
    * bar a trader is listed after the ranked ones, by PnL too, with what it still needs. People only,
-   * unless `demo` also lists the team's demo traders (label 2) by the same rules; every row carries
-   * its account's label, and the house market maker is always left out.
+   * unless `demo` also lists the team's demo traders (label 2) that have a record, in the room people
+   * leave under `limit`; every row carries its account's label, and the house is always left out.
    */
   async traders(limit: number, networks?: (accounts: string[]) => Promise<Map<string, string>>, o: { demo?: boolean } = {}): Promise<TraderRow[]> {
     const who = o.demo ? this.personOrDemo("trades.account") : this.person("trades.account");
@@ -515,8 +515,13 @@ export class IndexerReader {
         related: isRelated,
       };
     });
-    // Stable: within each group the PnL order of the query stands.
-    return [...out.filter((t) => t.ranked), ...out.filter((t) => !t.ranked)].slice(0, limit);
+    // Stable: within each group the PnL order of the query stands. A demo trader lists only once it has a
+    // record (most label-2 accounts are the team's test accounts), and never takes a person's place: demo
+    // rows fill only the room people leave under the limit.
+    const people = out.filter((t) => t.label === 0).length;
+    let room = Math.max(0, limit - people);
+    const shown = out.filter((t) => t.label === 0 || (t.ranked && room-- > 0));
+    return [...shown.filter((t) => t.ranked), ...shown.filter((t) => !t.ranked)].slice(0, limit);
   }
 
   /** UTC days each account traded on: outcome takes and fills, perps opened, coin trades. */

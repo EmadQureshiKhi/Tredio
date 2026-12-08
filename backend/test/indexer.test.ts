@@ -120,13 +120,21 @@ describe("IndexerReader", () => {
     await sql`INSERT INTO perp_positions (owner, seq, trend, is_long, status, requested_margin, qty, margin, fee_open, opened_at, open_signature, payout, closed_at, close_signature)
               VALUES (${DEMO}, 1, 1, true, 'closed', 10000000, 1, 10000000, 0, ${at(NOW - 5000)}, 'do', 11000000, ${at(NOW - 4000)}, 'dc')`;
     expect((await ix.traders(10)).map((t) => t.account)).toEqual([PERSON, RIVAL]);
+    // One closed trade is no record: a demo trader lists only once it has one.
+    expect((await ix.traders(10, undefined, { demo: true })).map((t) => t.account)).toEqual([PERSON, RIVAL]);
+    for (let i = 0; i < 10; i++) {
+      await sql`INSERT INTO perp_positions (owner, seq, trend, is_long, status, requested_margin, qty, margin, fee_open, opened_at, open_signature, payout, closed_at, close_signature)
+                VALUES (${DEMO}, ${10 + i}, 3, true, 'closed', 10000000, 1, 10000000, 0, ${at(NOW - 86_400 * (i % 3) - 50)}, ${`do${i}`}, 10000000, ${at(NOW - 86_400 * (i % 3) - 40)}, ${`dc${i}`})`;
+    }
     const all = await ix.traders(10, undefined, { demo: true });
-    expect(all.map((t) => [t.account, t.label, t.realizedPnlUsdc])).toEqual([
-      [PERSON, 0, 6],
-      [DEMO, 2, 1],
-      [RIVAL, 0, -3],
+    expect(all.map((t) => [t.account, t.label, t.ranked])).toEqual([
+      [DEMO, 2, true],
+      [PERSON, 0, false],
+      [RIVAL, 0, false],
     ]);
     expect(all.some((t) => t.account === HOUSE)).toBe(false);
+    // Demo rows take only the room people leave: with room for two, both people stay.
+    expect((await ix.traders(2, undefined, { demo: true })).map((t) => t.account)).toEqual([PERSON, RIVAL]);
   });
 
   test("traders with a record rank first; a record built against one's own other accounts does not count", async () => {

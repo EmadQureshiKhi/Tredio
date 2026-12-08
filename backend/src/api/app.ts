@@ -501,7 +501,7 @@ export function createApp(d: AppDeps): Hono {
     if (!isAccount(address)) return c.json({ error: "bad account" }, 400);
     return fromIndexer(c, async (ix) => ({ orders: (await ix.openOrders(address)).map((o) => ({ ...o, explorer: txUrl(d.cfg.cluster, o.tx) })) }));
   });
-  // The team's demo traders (label 2) are listed beside people, each row with its label, so the app tags them; the house never ranks.
+  // The team's demo traders (label 2) with a record are listed beside people, each row with its label, so the app tags them; the house never ranks.
   app.get("/v1/leaderboard/traders", (c) => fromIndexer(c, async (ix) => ({ traders: await ix.traders(50, (a) => d.store.signupNetworks(a), { demo: true }), ranked: RANKED })));
   // Standing: what the account has done, the sponsor's allowance it earns (the SDK's standing.ts),
   // its trend links a day, and what it still needs for the trader ranking.
