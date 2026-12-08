@@ -9,8 +9,8 @@ import { WIDE_LETTERS, WIDE_VIEWBOX } from "@/components/brand/Logo";
 
 gsap.registerPlugin(ScrollTrigger);
 
-// TRE in a light lavender, DIO in beige, on the deep sky at the foot of the stage.
-const LETTER_FILLS = ["#BDB6F5", "#BDB6F5", "#BDB6F5", "#DACEC1", "#DACEC1", "#DACEC1"];
+// TRE in the painting's sky blue, DIO in its cloud cream, on the deep sky at the foot of the stage.
+const LETTER_FILLS = ["#9FD0FF", "#9FD0FF", "#9FD0FF", "#F6F1E7", "#F6F1E7", "#F6F1E7"];
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
 // Material speaker icons (sound off and sound on).
@@ -285,8 +285,8 @@ const Hero = () => {
 
   return (
     <section ref={heroRef} id="hero" className="hx">
-      {/* A lavender veil over the first paint, lifted once the page has loaded. */}
-      <div className="fixed inset-0 bg-[#9C93E8] pointer-events-none h-full w-full hero-veil z-[99999]"></div>
+      {/* A sky-blue veil (the painting's deep sky) over the first paint, lifted once the page has loaded. */}
+      <div className="fixed inset-0 bg-[#2770B5] pointer-events-none h-full w-full hero-veil z-[99999]"></div>
 
       <div className="hx-stage">
         <Image
