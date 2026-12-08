@@ -77,6 +77,8 @@ async function reconcileAll() {
   try {
     for (const a of agents.values()) await a.load().catch((e) => social.fail(a.handle, "load", e));
     for (const a of agents.values()) {
+      // A persona in the middle of a turn is waited for (a turn takes seconds), not skipped for the hour.
+      for (let i = 0; i < 240 && busy.has(a.handle); i++) await Bun.sleep(500);
       if (busy.has(a.handle)) continue;
       busy.add(a.handle);
       try {
