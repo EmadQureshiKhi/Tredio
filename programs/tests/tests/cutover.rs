@@ -148,7 +148,10 @@ impl Live {
         self.w.svm.set_sysvar(&c);
         let r = self.reg();
         self.run = self.run.max(r.last_run_id) + 1;
-        let live: Vec<(u8, u32, u64)> = (0..r.slots.len()).filter(|&i| r.slots[i].status != STATUS_EMPTY && r.slots[i].status != STATUS_RETIRED).map(|i| (i as u8, r.slots[i].number, r.slots[i].index)).collect();
+        let live: Vec<(u8, u32, u64)> = (0..r.slots.len())
+            .filter(|&i| r.slots[i].status != STATUS_EMPTY && r.slots[i].status != STATUS_RETIRED)
+            .map(|i| (i as u8, r.slots[i].number, r.slots[i].index))
+            .collect();
         let mut b = b"tredio/report/v1".to_vec();
         b.extend(self.registry.as_ref());
         b.extend(self.run.to_le_bytes());
@@ -192,7 +195,10 @@ fn cutover_on_devnet_dumps() {
     let mut accounts: BTreeMap<Address, solana_account::Account> = BTreeMap::new();
     for a in &raws {
         let data = base64::engine::general_purpose::STANDARD.decode(&a.data).unwrap();
-        accounts.insert(addr_of(&a.address), solana_account::Account { lamports: a.lamports.parse().unwrap(), data, owner: addr_of(&a.owner), executable: false, rent_epoch: 0 });
+        accounts.insert(
+            addr_of(&a.address),
+            solana_account::Account { lamports: a.lamports.parse().unwrap(), data, owner: addr_of(&a.owner), executable: false, rent_epoch: 0 },
+        );
     }
     let (registry, config, pool) = (addr_of(&meta.registry), addr_of(&meta.config), addr_of(&meta.pool));
     // Rewritten: the config's admin, so the rehearsal can act as the admin.
@@ -205,7 +211,12 @@ fn cutover_on_devnet_dumps() {
         .collect();
     let open: Vec<&(Address, PerpPosition)> = positions.iter().filter(|(_, p)| p.state == OPEN_POSITION || p.state == PENDING_CLOSE).collect();
     let usdc_of = |a: &solana_account::Account| u64::from_le_bytes(a.data[8 + 1 + 1 + 32 + 33 + 32 + 8..][..8].try_into().unwrap());
-    let (mine_addr, mine_pos) = open.iter().filter(|(_, p)| p.state == OPEN_POSITION).max_by_key(|(_, p)| usdc_of(&accounts[&addr(p.account)])).map(|(k, p)| (addr(p.account), *k)).expect("an open position");
+    let (mine_addr, mine_pos) = open
+        .iter()
+        .filter(|(_, p)| p.state == OPEN_POSITION)
+        .max_by_key(|(_, p)| usdc_of(&accounts[&addr(p.account)]))
+        .map(|(k, p)| (addr(p.account), *k))
+        .expect("an open position");
     let wallet = Keypair::new();
     svm.airdrop(&wallet.pubkey(), 10_000_000_000).unwrap();
     {
@@ -262,7 +273,11 @@ fn cutover_on_devnet_dumps() {
         l.w.send(&[], vec![ix(tredio_id(), tredio::instruction::ExecutePerp {}, metas)])
     };
     let request_close = |l: &mut Live, pos: Address, long: bool| {
-        let i = ix(tredio_id(), tredio::instruction::RequestClose { acceptable_index: if long { 0 } else { u64::MAX } }, vec![r(config), r(registry), w(mine_addr), w(pos), rs(wallet.pubkey())]);
+        let i = ix(
+            tredio_id(),
+            tredio::instruction::RequestClose { acceptable_index: if long { 0 } else { u64::MAX } },
+            vec![r(config), r(registry), w(mine_addr), w(pos), rs(wallet.pubkey())],
+        );
         l.w.send(&[&wallet], vec![i])
     };
     let request_open = |l: &mut Live, number: u32, slot: u8| {
@@ -270,7 +285,14 @@ fn cutover_on_devnet_dumps() {
         let pos = pda(&[b"position", mine_addr.as_ref(), &seq.to_le_bytes()], &tredio_id());
         let req = PerpRequest { trend_number: number, slot, is_long: true, margin: 5 * USDC, leverage_bps: 10_000, acceptable_index: u64::MAX };
         let payer = l.w.payer.pubkey();
-        let sent = l.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::RequestOpen { request: req }, vec![r(config), r(registry), w(mine_addr), w(pos), rs(wallet.pubkey()), ws(payer), r(system())])]);
+        let sent = l.w.send(
+            &[&wallet],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestOpen { request: req },
+                vec![r(config), r(registry), w(mine_addr), w(pos), rs(wallet.pubkey()), ws(payer), r(system())],
+            )],
+        );
         (sent, pos)
     };
     // A close and an open on the new program before anything is extended (and, for the measure, the
@@ -319,16 +341,44 @@ fn cutover_on_devnet_dumps() {
         if t.status == STATUS_EMPTY {
             continue;
         }
-        let i = ix(tredio_id(), tredio::instruction::ReconcilePerps { slot: slot as u8 }, vec![r(config), r(registry), w(pool), r(pda(&[b"perp", &t.number.to_le_bytes()], &tredio_id()))]);
+        let i = ix(
+            tredio_id(),
+            tredio::instruction::ReconcilePerps { slot: slot as u8 },
+            vec![r(config), r(registry), w(pool), r(pda(&[b"perp", &t.number.to_le_bytes()], &tredio_id()))],
+        );
         l.w.send(&[], vec![i]).ok();
         reconciled += 1;
     }
     println!("{} positions registered, {reconciled} slots reconciled", still_open.len());
-    let rules = ix(tredio_id(), tredio::instruction::SetPerpRules { rules: RULE_HAIRCUT | RULE_OPEN_FILLS, insurance_fee_bps: 1_000 }, vec![r(config), r(registry), w(pool), rs(admin)]);
+    let rules = ix(
+        tredio_id(),
+        tredio::instruction::SetPerpRules { rules: RULE_HAIRCUT | RULE_OPEN_FILLS, insurance_fee_bps: 1_000 },
+        vec![r(config), r(registry), w(pool), rs(admin)],
+    );
     l.w.send(&[], vec![rules]).ok();
     let attested = set[5];
-    l.w.send(&[], vec![ix(tredio_id(), tredio::instruction::SetEnclaveRule { attested, fallback_after: 0, fallback_max_move_bps: 0 }, vec![r(config), w(registry), rs(admin)])]).ok();
-    l.w.send(&[], vec![ix(tredio_id(), tredio::instruction::SetFairParams { variance_per_sec_wad: 0, changes_per_sec_wad: 1_000_000_000_000_000_000 / 1_800, drift_per_sec_wad: -1_000_000_000_000 }, vec![r(config), w(registry), rs(admin)])]).ok();
+    l.w.send(
+        &[],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::SetEnclaveRule { attested, fallback_after: 0, fallback_max_move_bps: 0 },
+            vec![r(config), w(registry), rs(admin)],
+        )],
+    )
+    .ok();
+    l.w.send(
+        &[],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::SetFairParams {
+                variance_per_sec_wad: 0,
+                changes_per_sec_wad: 1_000_000_000_000_000_000 / 1_800,
+                drift_per_sec_wad: -1_000_000_000_000,
+            },
+            vec![r(config), w(registry), rs(admin)],
+        )],
+    )
+    .ok();
 
     // Reports under the enclave rule: with the enclave, refused without it, then a fallback after its window.
     let sent = l.report(&[0, 1, 2, 5], 5);

@@ -53,7 +53,11 @@ pub fn signer_key(o: &Oracle, i: usize) -> anchor_lang::prelude::Pubkey {
 
 /// `set_enclave_rule` by `by` (the admin is the kit's payer).
 pub fn set_enclave_rule_by(o: &mut Oracle, by: &Keypair, attested: anchor_lang::prelude::Pubkey, fallback_after: i64, fallback_max_move_bps: i64) -> Sent {
-    let i = ix(tredio_id(), tredio::instruction::SetEnclaveRule { attested, fallback_after, fallback_max_move_bps }, vec![r(o.s.config), w(o.registry), rs(by.pubkey())]);
+    let i = ix(
+        tredio_id(),
+        tredio::instruction::SetEnclaveRule { attested, fallback_after, fallback_max_move_bps },
+        vec![r(o.s.config), w(o.registry), rs(by.pubkey())],
+    );
     o.s.w.send_by(by, &[by], vec![i])
 }
 
@@ -63,7 +67,11 @@ pub fn set_enclave_rule(o: &mut Oracle, attested: anchor_lang::prelude::Pubkey, 
 }
 
 pub fn set_fair_params_by(o: &mut Oracle, by: &Keypair, variance_per_sec_wad: u64, changes_per_sec_wad: u64, drift_per_sec_wad: i64) -> Sent {
-    let i = ix(tredio_id(), tredio::instruction::SetFairParams { variance_per_sec_wad, changes_per_sec_wad, drift_per_sec_wad }, vec![r(o.s.config), w(o.registry), rs(by.pubkey())]);
+    let i = ix(
+        tredio_id(),
+        tredio::instruction::SetFairParams { variance_per_sec_wad, changes_per_sec_wad, drift_per_sec_wad },
+        vec![r(o.s.config), w(o.registry), rs(by.pubkey())],
+    );
     o.s.w.send_by(by, &[by], vec![i])
 }
 
@@ -75,7 +83,14 @@ pub fn set_signers(o: &mut Oracle, keys: &[usize], threshold: u8) -> Sent {
 
 pub fn set_perp_rules(o: &mut Oracle, rules: u64, insurance_fee_bps: u64) -> Sent {
     let admin = o.s.w.payer.insecure_clone();
-    o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::SetPerpRules { rules, insurance_fee_bps }, vec![r(o.s.config), r(o.registry), w(pool_key()), rs(admin.pubkey())])])
+    o.s.w.send(
+        &[],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::SetPerpRules { rules, insurance_fee_bps },
+            vec![r(o.s.config), r(o.registry), w(pool_key()), rs(admin.pubkey())],
+        )],
+    )
 }
 
 pub fn reset_perp_aggregates(o: &mut Oracle) -> Sent {
@@ -119,13 +134,20 @@ impl Perps {
         o.s.w
             .send(
                 &[],
-                vec![ix(tredio_id(), tredio::instruction::InitPool { max_oi_per_side: 1_000_000 * USDC }, vec![r(o.s.config), w(pool), ws(admin.pubkey()), r(system())])],
+                vec![ix(
+                    tredio_id(),
+                    tredio::instruction::InitPool { max_oi_per_side: 1_000_000 * USDC },
+                    vec![r(o.s.config), w(pool), ws(admin.pubkey()), r(system())],
+                )],
             )
             .ok();
         let mut p = Perps { o, pool, run: 0 };
         if pool_usdc > 0 {
             let (house, _s, acct) = crate::series_kit::trader(&mut p.o, pool_usdc, 0);
-            p.o.s.w.send(&[&house], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: pool_usdc }, vec![w(pool), w(acct), rs(house.pubkey())])]).ok();
+            p.o.s
+                .w
+                .send(&[&house], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: pool_usdc }, vec![w(pool), w(acct), rs(house.pubkey())])])
+                .ok();
         }
         p
     }
@@ -166,7 +188,11 @@ impl Perps {
     pub fn request_close(&mut self, acct: Address, pos: Address, signer: &Keypair, acceptable_index: u64) -> Sent {
         self.o.s.w.send(
             &[signer],
-            vec![ix(tredio_id(), tredio::instruction::RequestClose { acceptable_index }, vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey())])],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::RequestClose { acceptable_index },
+                vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey())],
+            )],
         )
     }
 

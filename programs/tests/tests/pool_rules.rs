@@ -202,7 +202,11 @@ fn short_squeeze(rules: u64, insurance: u64) -> (Perps, Vec<(solana_address::Add
 }
 
 /// Closes `order` and returns what each position was paid (by its index in `positions`).
-fn close_in(p: &mut Perps, positions: &[(solana_address::Address, solana_address::Address)], order: &[usize]) -> (Vec<u64>, Vec<HaircutApplied>, Vec<SocializedLoss>) {
+fn close_in(
+    p: &mut Perps,
+    positions: &[(solana_address::Address, solana_address::Address)],
+    order: &[usize],
+) -> (Vec<u64>, Vec<HaircutApplied>, Vec<SocializedLoss>) {
     let mut paid = vec![0u64; positions.len()];
     let (mut cuts, mut losses) = (vec![], vec![]);
     for &k in order {
@@ -318,7 +322,14 @@ fn p4_a_covered_close_beyond_the_cash_runs_a_deficit_the_losers_repay() {
         for k in 0..6 {
             let (_w, s, a) = trader(&mut p.o, 1_000 * USDC, 1_000 * USDC);
             let short = k < 3;
-            let (sent, pos) = p.request_open(a, &s, !short, if short { 200 * USDC } else { 600 * USDC }, if short { 30_000 } else { 10_000 }, if short { 0 } else { u64::MAX });
+            let (sent, pos) = p.request_open(
+                a,
+                &s,
+                !short,
+                if short { 200 * USDC } else { 600 * USDC },
+                if short { 30_000 } else { 10_000 },
+                if short { 0 } else { u64::MAX },
+            );
             sent.ok();
             accounts.push(a);
             if short { &mut shorts } else { &mut longs }.push((a, pos, s));

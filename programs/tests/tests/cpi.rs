@@ -118,7 +118,12 @@ fn a_passkey_account_cannot_be_emptied_with_an_old_signature_through_cpi() {
 
     // The victim's one real request, as at sign-up: grant its device a session (public on chain).
     let session = Keypair::new();
-    let grant = OwnerAction::GrantSession(SessionGrant { session: pk(&session.pubkey()), expires: NOW + 86_400, allowed: 1 << action::PLACE_ORDER, daily_cap: 25 * USDC });
+    let grant = OwnerAction::GrantSession(SessionGrant {
+        session: pk(&session.pubkey()),
+        expires: NOW + 86_400,
+        allowed: 1 << action::PLACE_ORDER,
+        daily_cap: 25 * USDC,
+    });
     let (auth, json, sig) = assertion(&key, &tredio::instructions::owner_challenge(&pk(&acct), 0, &grant).unwrap());
     let victim_r1 = r1_ix(&passkey, &sig, auth.len() as u16);
     s.w.send(

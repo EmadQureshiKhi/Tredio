@@ -15,7 +15,11 @@ fn set_operator(s: &mut Setup, by: &Keypair, key: &Address) -> Sent {
     let payer = s.w.payer.insecure_clone();
     s.w.send(
         &[by],
-        vec![ix(tredio_id(), tredio::instruction::SetOperator { key: pk(key) }, vec![r(s.config), w(operator_pda()), rs(by.pubkey()), ws(payer.pubkey()), r(system())])],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::SetOperator { key: pk(key) },
+            vec![r(s.config), w(operator_pda()), rs(by.pubkey()), ws(payer.pubkey()), r(system())],
+        )],
     )
 }
 
@@ -77,7 +81,19 @@ fn the_operator_labels_and_pauses_and_only_the_admin_resumes() {
 
 /// A first-layout (209-byte) trading account: one session in place of today's four.
 #[allow(clippy::too_many_arguments)]
-fn first_layout(kind: u8, label: u8, wallet: &Address, rent_payer: &Address, nonce: u64, usdc: u64, session: &Address, expires: i64, cap: u64, perp_seq: u64, bump: u8) -> Vec<u8> {
+fn first_layout(
+    kind: u8,
+    label: u8,
+    wallet: &Address,
+    rent_payer: &Address,
+    nonce: u64,
+    usdc: u64,
+    session: &Address,
+    expires: i64,
+    cap: u64,
+    perp_seq: u64,
+    bump: u8,
+) -> Vec<u8> {
     let mut d = Vec::with_capacity(209);
     d.extend_from_slice(TradingAccount::DISCRIMINATOR);
     d.push(kind);
@@ -139,7 +155,10 @@ fn a_first_layout_account_is_upgraded_in_place_and_its_owner_withdraws() {
     sent.ok();
     assert_eq!(sent.events::<tredio::events::AccountUpgraded>()[0].usdc, 25 * USDC);
     let a: TradingAccount = s.w.account(&acct);
-    assert_eq!((a.kind, a.label, a.wallet, a.rent_payer, a.nonce, a.usdc, a.perp_seq, a.open_perps, a.bump), (0, 1, pk(&wallet.pubkey()), pk(&wallet.pubkey()), 3, 25 * USDC, 4, 0, bump));
+    assert_eq!(
+        (a.kind, a.label, a.wallet, a.rent_payer, a.nonce, a.usdc, a.perp_seq, a.open_perps, a.bump),
+        (0, 1, pk(&wallet.pubkey()), pk(&wallet.pubkey()), 3, 25 * USDC, 4, 0, bump)
+    );
     assert_eq!((a.sessions[0].key, a.sessions[0].expires, a.sessions[0].daily_cap, a.sessions[0].spent), (pk(&session.pubkey()), NOW + 86_400, 50 * USDC, 7));
     assert!(a.sessions[1..].iter().all(|x| x.key == Default::default()));
     assert_eq!(s.w.svm.get_account(&acct).unwrap().data.len(), 8 + <TradingAccount as anchor_lang::Space>::INIT_SPACE);
@@ -150,8 +169,15 @@ fn a_first_layout_account_is_upgraded_in_place_and_its_owner_withdraws() {
 
     // The owner uses it again: grants a session and withdraws everything.
     let grant = OwnerAction::GrantSession(SessionGrant { session: pk(&Keypair::new().pubkey()), expires: NOW + 600, allowed: 1, daily_cap: 1 });
-    s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::OwnerCall { action: grant }, vec![r(s.config), w(acct), rs(wallet.pubkey()), r(ix_sysvar()), none(), none(), none()])])
-        .ok();
+    s.w.send(
+        &[&wallet],
+        vec![ix(
+            tredio_id(),
+            tredio::instruction::OwnerCall { action: grant },
+            vec![r(s.config), w(acct), rs(wallet.pubkey()), r(ix_sysvar()), none(), none(), none()],
+        )],
+    )
+    .ok();
     s.w.send(&[&wallet], vec![withdraw(25 * USDC)]).ok();
     assert_eq!(s.w.account::<TradingAccount>(&acct).usdc, 0);
     assert_eq!(s.w.token_balance(&wallet_ata), 25 * USDC + 2);

@@ -27,14 +27,13 @@ use solana_keypair::Keypair;
 use solana_signer::Signer;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use tredio::ext::{RULE_HAIRCUT, RULE_OPEN_FILLS};
 use tredio::instructions::{
-    exposure, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionClosed, PositionOpened,
-    Series,
-    MAX_MAX_OI_PER_SIDE, MIN_MAX_OI_PER_SIDE, SEATS, STAGE_GRADUATED,
+    exposure, oi_cap, Curve, Earner, Holding, Market, OrderArgs, PerpMarket, PerpPosition, PerpRefunded, PerpRequest, Pool, Position, PositionClosed,
+    PositionOpened, Series, MAX_MAX_OI_PER_SIDE, MIN_MAX_OI_PER_SIDE, SEATS, STAGE_GRADUATED,
 };
 use tredio::registry::MAX_INDEX;
 use tredio::state::{Config, TradingAccount};
-use tredio::ext::{RULE_HAIRCUT, RULE_OPEN_FILLS};
 use tredio_program_tests::kit::*;
 use tredio_program_tests::oracle_kit::*;
 use tredio_program_tests::release_kit::{deposit_insurance_ix, extend_pool, extend_registry, marker_of, pool_ext, reconcile_ix, set_perp_rules};

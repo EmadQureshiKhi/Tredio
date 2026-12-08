@@ -36,7 +36,8 @@ fn p3_the_admin_sets_the_fair_value_parameters_and_the_book_follows_them() {
     let payer = o.s.w.payer.insecure_clone();
     let place = |o: &mut Oracle, dir: u8, tick: u16| {
         let order = OrderArgs { side: SIDE_UP, dir, tick, size: 1_000_000, tif: GTC, max_fills: 1 };
-        let metas = vec![r(o.s.config), r(o.registry), r(series), w(m), w(acct), w(position_of(&acct, id)), rs(wallet.pubkey()), ws(payer.pubkey()), r(system())];
+        let metas =
+            vec![r(o.s.config), r(o.registry), r(series), w(m), w(acct), w(position_of(&acct, id)), rs(wallet.pubkey()), ws(payer.pubkey()), r(system())];
         o.s.w.send(&[&wallet], vec![ix(tredio_id(), tredio::instruction::Place { order }, metas)])
     };
     place(&mut o, SELL, 700).ok();
@@ -46,7 +47,10 @@ fn p3_the_admin_sets_the_fair_value_parameters_and_the_book_follows_them() {
             unsafe { std::ptr::read_unaligned(a.data[8..].as_ptr() as *const tredio::instructions::Market) }
         };
         let seq = mk.books[1][..mk.len[1] as usize].last().map(|x| x.seq).unwrap();
-        o.s.w.send(&[], vec![ix(tredio_id(), tredio::instruction::PruneOrder { side: SIDE_UP, dir: SELL, seq }, vec![r(o.s.config), r(o.registry), r(series), w(m)])])
+        o.s.w.send(
+            &[],
+            vec![ix(tredio_id(), tredio::instruction::PruneOrder { side: SIDE_UP, dir: SELL, seq }, vec![r(o.s.config), r(o.registry), r(series), w(m)])],
+        )
     };
     prune(&mut o).fails_with("OrderInBand");
 

@@ -25,7 +25,14 @@ fn setup(pool_usdc: u64) -> Perps {
     let pool = pda(&[b"pool"], &tredio_id());
     let admin = o.s.w.payer.insecure_clone();
     o.s.w
-        .send(&[], vec![ix(tredio_id(), tredio::instruction::InitPool { max_oi_per_side: 1_000_000 * USDC }, vec![r(o.s.config), w(pool), ws(admin.pubkey()), r(system())])])
+        .send(
+            &[],
+            vec![ix(
+                tredio_id(),
+                tredio::instruction::InitPool { max_oi_per_side: 1_000_000 * USDC },
+                vec![r(o.s.config), w(pool), ws(admin.pubkey()), r(system())],
+            )],
+        )
         .ok();
     let (house, _s, acct) = trader(&mut o, pool_usdc, 0);
     o.s.w.send(&[&house], vec![ix(tredio_id(), tredio::instruction::DepositPool { amount: pool_usdc }, vec![w(pool), w(acct), rs(house.pubkey())])]).ok();
@@ -68,7 +75,14 @@ impl Perps {
         self.o
             .s
             .w
-            .send(&[signer], vec![ix(tredio_id(), tredio::instruction::RequestClose { acceptable_index }, vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey())])])
+            .send(
+                &[signer],
+                vec![ix(
+                    tredio_id(),
+                    tredio::instruction::RequestClose { acceptable_index },
+                    vec![r(self.o.s.config), r(self.o.registry), w(acct), w(pos), rs(signer.pubkey())],
+                )],
+            )
             .ok();
     }
     fn execute(&mut self, acct: Address, pos: Address) -> Sent {
@@ -81,7 +95,19 @@ impl Perps {
             vec![ix(
                 tredio_id(),
                 tredio::instruction::ExecutePerp {},
-                vec![w(self.o.s.config), r(self.o.registry), w(self.pool), w(market), w(trend), w(earner), w(acct), w(pos), w(payer.pubkey()), ws(payer.pubkey()), r(system())],
+                vec![
+                    w(self.o.s.config),
+                    r(self.o.registry),
+                    w(self.pool),
+                    w(market),
+                    w(trend),
+                    w(earner),
+                    w(acct),
+                    w(pos),
+                    w(payer.pubkey()),
+                    ws(payer.pubkey()),
+                    r(system()),
+                ],
             )],
         )
     }
