@@ -32,8 +32,19 @@ The pictures marked as the owner's own belong to the owner, who confirmed that T
 Tredio's own UI scenes, rendered with `assets/brand/export.sh scenes` from `assets/brand/visuals/studio.html`.
 Every trend, account name and number in them is illustrative.
 
-- `public/assets/img/hero.webp`: the film card in the hero, until the film is ready.
+- `public/assets/img/hero.webp`: the film card's still, shown if the film cannot play.
 - `src/app/opengraph-image.jpg` and `twitter-image.jpg`: the link cards.
+
+## The hero film
+
+`public/assets/video/hero-film.mp4` (50 s) and its poster `public/assets/img/hero-film-poster.webp` are rendered from code (`internal/landing-video`, not tracked).
+The trends and index values in it are devnet's at the time of rendering.
+
+- Music: "Electro Dreams" by Arulo, from Mixkit, under the Mixkit Stock Music Free License (https://mixkit.co/license/#musicFree); its first 50 s, faded at the end.
+- Sound effects: Mixkit's "Fast small sweep transition", "Explainer video pops whoosh light pop", "Modern click box check", "Interface device click" and "Coins sound", under the Mixkit Sound Effects Free License (https://mixkit.co/license/#sfxFree).
+- The four sounds under the opening words come from the owner's own film soundtrack.
+- Market marks on the cards come from Simple Icons (CC0); the marks themselves are trademarks of their owners (OpenAI, NVIDIA, Epic Games, the Premier League, Rockstar Games, Sony, Nintendo, Google, Spotify, Reddit, Uber, Microsoft, Oracle).
+- The Solana and Solflare logos are their own files, as in "Built with".
 
 ## Logos in "Built with"
 

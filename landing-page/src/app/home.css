@@ -90,6 +90,8 @@
   will-change: transform; box-shadow: 0 2.5vw 8vw rgba(6, 24, 58, 0.55); background: #0b0b10;
 }
 .hx-card > img, .hx-card > video { width: 100%; height: 100%; object-fit: cover; }
+/* The film is 16:9 and keeps its words 200 px in from each side, so cover crops nothing that matters down to 3:2; narrower windows show all of it. */
+@media (min-width: 1024px) and (max-aspect-ratio: 3 / 2) { .hx-card > video { object-fit: contain; } }
 /* Holds the card above the words and the wordmark, also while its intro moves it. */
 .hx-card-in { position: absolute; inset: 0; z-index: 40; pointer-events: none; }
 .hx-card-in .hx-card { pointer-events: auto; }
@@ -116,7 +118,7 @@
   .hx-eye { position: relative; width: 100%; height: 72vw; max-height: 62svh; object-position: 50% 30%; flex: none; order: 1; }
   .hx-rays { top: 20vw; height: 160vw; -webkit-mask-image: none; mask-image: none; opacity: 0.8; }
   .hx-card-in { position: relative; inset: auto; z-index: 3; order: 2; }
-  .hx-card { position: relative; width: 90vw; height: auto; aspect-ratio: 16 / 10; margin: -16vw auto 0; transform: none !important; border-radius: 4vw; flex: none; }
+  .hx-card { position: relative; width: 90vw; height: auto; aspect-ratio: 16 / 9; margin: -16vw auto 0; transform: none !important; border-radius: 4vw; flex: none; }
   .hx-copy { position: relative; inset: auto; padding: 7vw 5vw 2vw; display: flex; flex-direction: column; gap: 5vw; order: 3; }
   .hx-l, .hx-r { position: relative; left: auto; right: auto; bottom: auto; width: auto; }
   .hx-l::before, .hx-r::before { display: none; }
