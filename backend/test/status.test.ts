@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { describeHealth, heldTrends, oracleFreshness, publicIssue } from "../src/status";
+import { describeHealth, heldTrends, oracleFreshness, publicIssue, readingKeys } from "../src/status";
 
 const SPONSOR = "8Y6p2utz4KwTVkNDHwvuTSWmdxgVVi8jEPv42Qv19QvU";
 const KEEPER = "FLmgpNmij9jAGNDzSGZnK7nCTqBwdZqNtBJkBMwiufu5";
@@ -54,5 +54,8 @@ describe("public status", () => {
       // Nothing read at all: held.
     ]);
     expect([...heldTrends(latest, ["topic:two", "topic:one", "topic:none"], now)].sort()).toEqual(["topic:none", "topic:one"]);
+    // A relisted trend's readings sit under its topic's base name.
+    expect([...heldTrends(latest, ["topic:two.2", "topic:none.3"], now)].sort()).toEqual(["topic:none.3"]);
+    expect(readingKeys(["topic:two.2", "topic:one"])).toEqual(["topic:two.2", "topic:two", "topic:one"]);
   });
 });

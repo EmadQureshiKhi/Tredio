@@ -21,7 +21,7 @@ import { moderationRoutes } from "../social/moderation";
 import { openStoredSignal, signalAccessActive, signalsRoutes } from "../signals/routes";
 import { type MemoSender, readTransaction } from "../signals/chain";
 import { socialRoutes } from "../social/routes";
-import { heldTrends, parseServices, serviceDetails, status } from "../status";
+import { heldTrends, parseServices, readingKeys, serviceDetails, status } from "../status";
 import { AccountKeys, ChainUnavailableError, issueUserToken, SIGNER_CHECK_TTL_MS, SignInError, type UserVars, userAuth } from "./user-auth";
 import { UsedSignatures } from "./used-signatures";
 import { type OwnerReader, ownerApprovalRoutes, OwnerApprovals } from "./owner-approval";
@@ -1178,7 +1178,7 @@ export function createApp(d: AppDeps): Hono {
           {
             oracleStaleSec: d.cfg.ORACLE_STALE_SEC,
             rotating: new Set(rotating ? [rotating.identifier] : []),
-            held: async (ids, nowSec) => heldTrends(await d.store.latest(ids), ids, nowSec),
+            held: async (ids, nowSec) => heldTrends(await d.store.latest(readingKeys(ids)), ids, nowSec),
             aiReviews: d.ai.enabled,
           },
           Math.floor(now() / 1000),

@@ -1,6 +1,7 @@
 import { measurable, type Readings } from "@tredio/sdk";
 import type { ChainReader } from "./chain";
 import { addressUrl } from "./deployment";
+import { baseOf } from "./identifiers";
 
 /**
  * The public status view: each service's health endpoint, the oracle's freshness and signer set,
@@ -141,7 +142,13 @@ export const HEAD_STALE_SEC = 60;
  * trading on them pauses; that is the method working, not the oracle down.
  */
 export function heldTrends(latest: ReadonlyMap<string, Readings>, identifiers: readonly string[], nowSec: number): Set<string> {
-  return new Set(identifiers.filter((id) => !measurable(latest.get(id) ?? {}, nowSec)));
+  // The collector files a relisted trend's readings (`<base>.2`) under its topic's base name.
+  return new Set(identifiers.filter((id) => !measurable(latest.get(id) ?? latest.get(baseOf(id)) ?? {}, nowSec)));
+}
+
+/** The identifiers whose readings `heldTrends` may need: each one and its topic's base name. */
+export function readingKeys(identifiers: readonly string[]): string[] {
+  return [...new Set(identifiers.flatMap((id) => [id, baseOf(id)]))];
 }
 
 /**

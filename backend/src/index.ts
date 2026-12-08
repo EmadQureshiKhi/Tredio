@@ -39,7 +39,7 @@ import { Store } from "./store";
 import { IndexerReader } from "./indexer";
 import { backendErrors } from "./errors";
 import { SourceStats } from "./sources/stats";
-import { heldTrends } from "./status";
+import { heldTrends, readingKeys } from "./status";
 import { secretsOf, SystemMonitor } from "./system";
 import { MemoSender, signerFromSeed } from "./signals/chain";
 
@@ -201,7 +201,7 @@ const system = new SystemMonitor({
     const r = await store.activeRotation();
     return new Set(r ? [r.identifier] : []);
   },
-  held: async (ids, nowSec) => heldTrends(await store.latest(ids), ids, nowSec),
+  held: async (ids, nowSec) => heldTrends(await store.latest(readingKeys(ids)), ids, nowSec),
   jobIntervals: { collector: cfg.COLLECT_INTERVAL_SEC, radar: cfg.RADAR_INTERVAL_SEC, history: cfg.HISTORY_INTERVAL_SEC, calls: 60, notify: 15 },
   refreshSec: {
     lunarcrush: cfg.LUNARCRUSH_REFRESH_SEC,
