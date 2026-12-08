@@ -74,14 +74,14 @@
     <td align="center" width="50%">
       <a href="https://youtu.be/82dRpHmTRgw"><img src="https://img.youtube.com/vi/82dRpHmTRgw/hqdefault.jpg" alt="Tredio technical demo on YouTube" width="420"></a>
       <br>
-      <a href="https://youtu.be/82dRpHmTRgw"><b>Technical demo</b></a> (6:17)
+      <a href="https://youtu.be/82dRpHmTRgw"><b>Technical demo</b></a>
       <br>
       The whole app on devnet, every trade a real transaction, then the signers, the enclave and <code>pnpm judge</code>.
     </td>
     <td align="center" width="50%">
       <a href="https://youtu.be/RcvZRiP7WLk"><img src="https://img.youtube.com/vi/RcvZRiP7WLk/hqdefault.jpg" alt="Tredio pitch on YouTube" width="420"></a>
       <br>
-      <a href="https://youtu.be/RcvZRiP7WLk"><b>Pitch</b></a> (3:40)
+      <a href="https://youtu.be/RcvZRiP7WLk"><b>Pitch</b></a>
       <br>
       The problem, how Tredio works, why Solana, traction and what comes next.
     </td>
