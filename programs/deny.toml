@@ -13,6 +13,14 @@ ignore = [
   # sBPF, and only token-2022's confidential-transfer types (which Tredio never calls) depend on it; 5.x is not
   # yet allowed by solana-curve25519.
   { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; programs run on sBPF and never call the confidential-transfer code" },
+  # serde_json is reached through Anchor's build-time IDL code and token-2022's unused confidential-transfer
+  # types. No program deserializes RawValue, so untrusted JSON cannot reach either RawValue advisory on sBPF.
+  # Keep the lockfile pinned to the deployed reproducible build and review these again with the next release.
+  { id = "RUSTSEC-2026-0649", reason = "no RawValue deserialization in the programs; dependency path is build-time IDL or unused confidential-transfer code" },
+  { id = "RUSTSEC-2026-0650", reason = "no RawValue deserialization in the programs; dependency path is build-time IDL or unused confidential-transfer code" },
+  # No program has a bool-keyed map. The only JSON inputs are source-controlled build-time IDL documents, not
+  # untrusted input on chain, so the non-UTF-8 error-path bug is not reachable here.
+  { id = "RUSTSEC-2026-0659", reason = "no bool-keyed map or untrusted JSON deserialization in the programs" },
 ]
 
 [bans]
