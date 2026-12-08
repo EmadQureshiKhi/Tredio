@@ -24,13 +24,20 @@ const schema = z.object({
   /** The last moment the personas act: a UTC date (to the end of that day) or a full timestamp. */
   ACTIVITY_UNTIL: z.string().min(10),
   /** Actions across all personas a day, at random moments over their waking hours. */
-  ACTIONS_PER_DAY: z.coerce.number().positive().default(240),
+  ACTIONS_PER_DAY: z.coerce.number().positive().default(600),
   MIN_GAP_SEC: z.coerce.number().nonnegative().default(5),
   /** Faucet draws: below FAUCET_BELOW_USDC in the account, draw FAUCET_DRAW_USDC (the faucet's daily limit applies). */
   FAUCET_BELOW_USDC: z.coerce.number().nonnegative().default(20),
   FAUCET_DRAW_USDC: z.coerce.number().positive().default(200),
   /** How long each session grant lasts (at most 30 days); it is renewed when less than a day is left. */
   SESSION_DAYS: z.coerce.number().positive().max(30).default(7),
+  /**
+   * Tredio's API, for the personas' social side (calls, posts, signals, copies and Autopilot rules);
+   * without it they only trade. The personas sign in with their own keys, as the app does.
+   */
+  API_URL: optional(z.string().url()),
+  /** Social turns a day across all personas are the sum of their call and post rates, times this. */
+  SOCIAL_PACE: z.coerce.number().nonnegative().default(1),
   /** Ignore the personas' waking hours (for trials). */
   ALWAYS_AWAKE: z.enum(["true", "false"]).default("false"),
 });

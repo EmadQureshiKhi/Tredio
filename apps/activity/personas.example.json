@@ -1,7 +1,19 @@
 [
-  { "name": "Mila Kovac", "handle": "mila_k", "style": "momentum", "utcOffset": 1, "wallet": "keys/mila_k-wallet.json", "session": "keys/mila_k-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20 },
-  { "name": "Owen Hartley", "handle": "owenh", "style": "contrarian", "utcOffset": 0, "wallet": "keys/owenh-wallet.json", "session": "keys/owenh-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20 },
-  { "name": "Leo Tanaka", "handle": "leo_perps", "style": "perps", "utcOffset": 9, "wallet": "keys/leo_perps-wallet.json", "session": "keys/leo_perps-session.json", "dailyCapUsdc": 120, "minTradeUsdc": 2, "maxTradeUsdc": 15 },
-  { "name": "Priya Raman", "handle": "priya_coins", "style": "coins", "utcOffset": 5.5, "wallet": "keys/priya_coins-wallet.json", "session": "keys/priya_coins-session.json", "dailyCapUsdc": 100, "minTradeUsdc": 2, "maxTradeUsdc": 12 },
-  { "name": "Nina Alvarez", "handle": "nina_swing", "style": "swing", "utcOffset": -5, "wallet": "keys/nina_swing-wallet.json", "session": "keys/nina_swing-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 25 }
+  {
+    "name": "Mila Kovac", "handle": "mila_k", "style": "momentum", "utcOffset": 0, "wallet": "p1-wallet.json", "session": "p1-session.json", "dailyCapUsdc": 100, "minTradeUsdc": 2, "maxTradeUsdc": 10,
+    "social": { "identity": "p1-identity.json", "bio": "Demo trader run by the Tredio team. Momentum on attention: I ride what is rising and cut what stalls.", "callsPerDay": 2, "postsPerDay": 2, "copies": [{ "handle": "leo_perps", "marginUsdc": 3 }], "autopilotDailyCapUsdc": 60 }
+  },
+  {
+    "name": "Leo Tanaka", "handle": "leo_perps", "style": "perps", "utcOffset": 9, "wallet": "p3-wallet.json", "session": "p3-session.json", "dailyCapUsdc": 120, "minTradeUsdc": 2, "maxTradeUsdc": 15,
+    "social": { "identity": "p3-identity.json", "bio": "Demo trader run by the Tredio team. Attention perps, both ways. Paid signals on every perp I open or close.", "callsPerDay": 2, "postsPerDay": 1.5, "channel": { "priceUsdc": 2, "periodDays": 7, "revealDelaySec": 7200 } }
+  },
+  {
+    "name": "Hana Moriyama", "handle": "hana_m", "style": "momentum", "utcOffset": 9, "wallet": "p7-wallet.json", "session": "p7-session.json", "dailyCapUsdc": 100, "minTradeUsdc": 2, "maxTradeUsdc": 12,
+    "social": { "identity": "p7-identity.json", "bio": "Demo trader run by the Tredio team. Momentum, and I copy Leo's signals with Autopilot.", "callsPerDay": 2, "postsPerDay": 1, "buys": [{ "handle": "leo_perps", "copy": true, "marginUsdc": 3 }], "autopilotDailyCapUsdc": 60 }
+  },
+  {
+    "name": "Nina Alvarez", "handle": "nina_swing", "style": "swing", "utcOffset": -5, "wallet": "p5-wallet.json", "session": "p5-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20,
+    "social": { "identity": "p5-identity.json", "bio": "Demo trader run by the Tredio team. Swing trader. Autopilot rules do most of my work.", "callsPerDay": 1.5, "postsPerDay": 1.5, "rules": 2, "autopilotDailyCapUsdc": 60 }
+  },
+  { "name": "Owen Hartley", "handle": "owenh", "style": "contrarian", "utcOffset": 0, "wallet": "p4-wallet.json", "session": "p4-session.json", "dailyCapUsdc": 150, "minTradeUsdc": 2, "maxTradeUsdc": 20 }
 ]

@@ -32,7 +32,7 @@ Service keypairs go in `deploy/keys/` (gitignored) and are named in each env fil
 | `market-maker.env` | `apps/market-maker/.env.example` | The state file is on the `mm-state` volume. |
 | `autopilot.env` | `apps/autopilot/.env.example` | `DATABASE_URL=...@postgres:5432/tredio`, `AUTOPILOT_SPONSOR_URL=http://relayer:4100` |
 | `topup.env` | `apps/topup/.env.example` | The fleet refill: which keys it keeps funded, and from which treasury key. |
-| `activity.env` | `apps/activity/.env.example` | `BACKEND_URL=http://backend:4000`; the demo traders' personas in `env/activity-personas.json`. |
+| `activity.env` | `apps/activity/.env.example` | `API_URL=http://backend:4000`, `FUNDER_KEYPAIR=/run/secrets/fleet-treasury.json`, `ADMIN_KEYPAIR` empty; the personas file and every persona's wallet, session and identity keys in `keys/activity/` (accounts opened and labelled beforehand). |
 
 The hosted backend needs a new database: its schema (`backend/src/db/schema`) is applied on start.
 Then:

@@ -28,6 +28,11 @@ type Log = (fields: Record<string, unknown>, msg: string) => void;
 
 export const holdingAddress = (account: Address, trendNumber: number): Promise<Address> => pdas.holding(account, trendNumber);
 
+/** The SPL Memo program (v2). */
+export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr" as Address;
+/** A memo (the app sends the same one when it buys early access). */
+export const memoInstruction = (text: string): Instruction => ({ programAddress: MEMO_PROGRAM, accounts: [], data: new TextEncoder().encode(text) });
+
 export interface SetupOptions {
   /** Opens and labels a trader not labelled yet; without it such a trader is left out, never traded unlabelled. */
   admin: KeyPairSigner | null;
@@ -58,7 +63,6 @@ export class Trader {
     return sent.signature;
   }
 
-  /** Opens and labels the account, grants the session and tops up SOL when needed. Safe to repeat. */
   /** Opens the account and labels it in one transaction (it never exists without its bot label), or labels an open one. */
   private async openOrLabel(exists: boolean, admin: KeyPairSigner): Promise<void> {
     const label = await tredio.getSetLabelInstructionAsync({ account: this.account, authority: admin, label: LABEL_BOT });
@@ -91,6 +95,41 @@ export class Trader {
       const grant = { session: this.session.address, expires: BigInt(now + Math.round(o.sessionDays * 86_400)), allowed: SESSION_ACTIONS, dailyCap: cap };
       await this.send("grant session", [await tredio.getOwnerCallInstructionAsync({ account: this.account, signer: this.wallet, action: { __kind: "GrantSession", fields: [grant] } })], 80_000);
     }
+  }
+
+  /** The account's sessions as the chain holds them now. */
+  async sessions(): Promise<Array<{ key: Address; expires: number; allowed: number; dailyCap: bigint }>> {
+    const acct = await tredio.fetchTradingAccount(this.rpc, this.account);
+    return acct.data.sessions.map((s) => ({ key: s.key, expires: Number(s.expires), allowed: s.allowed, dailyCap: s.dailyCap }));
+  }
+
+  /** USDC in the trading account. */
+  async usdc(): Promise<number> {
+    return num((await tredio.fetchTradingAccount(this.rpc, this.account)).data.usdc);
+  }
+
+  /** The wallet grants `key` a session (the owner's request, as the app sends it for Autopilot). */
+  async grantSession(g: { session: Address; expires: number; allowed: number; dailyCap: bigint }): Promise<string> {
+    const grant = { session: g.session, expires: BigInt(g.expires), allowed: g.allowed, dailyCap: g.dailyCap };
+    return this.send("grant autopilot session", [await tredio.getOwnerCallInstructionAsync({ account: this.account, signer: this.wallet, action: { __kind: "GrantSession", fields: [grant] } })], 80_000);
+  }
+
+  /**
+   * Pays another trading account from this one, beside a memo, in one transaction: the owner withdraws
+   * `amount` to its wallet's USDC account and deposits it into `to` (how the app buys early access to
+   * paid signals).
+   */
+  async pay(to: Address, amount: bigint, memo: string): Promise<string> {
+    const [ata] = await findAssociatedTokenPda({ owner: this.wallet.address, mint: this.usdcMint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
+    const withdraw = await tredio.getOwnerCallInstructionAsync({ account: this.account, signer: this.wallet, destination: ata, action: { __kind: "Withdraw", amount, destination: ata } });
+    const deposit = await tredio.getDepositInstructionAsync({ account: to, source: ata, depositor: this.wallet, amount });
+    return this.send("pay", [withdraw, deposit, memoInstruction(memo)], 160_000);
+  }
+
+  /** The persona's open perps, by trend number (long or short). */
+  async perpSides(): Promise<Map<number, "long" | "short">> {
+    const perps = await ownedBy(this.rpc, tredio.PERP_POSITION_DISCRIMINATOR, tredio.getPerpPositionDecoder(), this.account);
+    return new Map(perps.filter((p) => p.state === 1).map((p) => [p.trendNumber, p.isLong ? "long" : "short"] as const));
   }
 
   /** What the persona holds and may still spend, against what everyone sees. */

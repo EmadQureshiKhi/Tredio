@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Demo traders the team runs on devnet: bot-labelled accounts that mint sets, take book orders, trade perps and trend coins through their own session keys on a schedule, so a visitor sees a live market.",
+  "description": "Demo traders the team runs on devnet: bot-labelled accounts that mint sets, take book orders, trade perps and trend coins through their own session keys on a schedule, and post calls, threads and paid signals, copy each other and run Autopilot rules through the API, so a visitor sees a live market.",
   "author": "Emad Qureshi",
   "license": "MIT",
   "scripts": {
@@ -15,6 +15,7 @@
     "@solana-program/system": "0.16.0",
     "@solana-program/token": "0.18.0",
     "@solana/kit": "8.6.0",
+    "@tredio/autopilot": "workspace:*",
     "@tredio/sdk": "workspace:*",
     "hono": "4.12.18",
     "zod": "4.6.5"
