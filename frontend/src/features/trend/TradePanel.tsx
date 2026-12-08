@@ -20,32 +20,35 @@ const STICKY_TOP = 88;
 const BOTTOM_GAP = 24;
 
 /**
- * On wide screens the panel sticks under the header, capped to the window; before it sticks it
- * starts lower down the page, so it fits the space left below where it starts. Its end, with the
- * submit button, is then never below the fold.
+ * On wide screens the panel keeps its own height and sticks: under the header when it fits the window,
+ * otherwise once its end (the submit button) is in view, so a tall ticket scrolls with the page and then
+ * stays put. Nothing changes size while the page scrolls, and nothing scrolls inside the panel.
  */
-function useFitToWindow() {
+function useStickyFit() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    const anchor = el?.parentElement;
+    if (!el || !anchor) return;
     const wide = window.matchMedia("(min-width: 1024px)");
     let frame = 0;
     const fit = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        el.style.maxHeight = wide.matches ? `${Math.max(320, window.innerHeight - Math.max(el.getBoundingClientRect().top, STICKY_TOP) - BOTTOM_GAP)}px` : "";
+        anchor.style.top = wide.matches ? `${Math.min(STICKY_TOP, window.innerHeight - el.offsetHeight - BOTTOM_GAP)}px` : "";
       });
     };
     fit();
-    window.addEventListener("scroll", fit, { passive: true });
+    const size = new ResizeObserver(fit);
+    size.observe(el);
     window.addEventListener("resize", fit);
     wide.addEventListener("change", fit);
     return () => {
       cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", fit);
+      size.disconnect();
       window.removeEventListener("resize", fit);
       wide.removeEventListener("change", fit);
+      anchor.style.top = "";
     };
   }, []);
   return ref;
@@ -60,15 +63,14 @@ export default function TradePanel({ trend, className }: { trend: Trend; classNa
     { value: "coin" as const, label: "Coin" },
   ];
   const current = tab;
-  const panel = useFitToWindow();
+  const panel = useStickyFit();
   return (
     <Card ref={panel} className={cn("flex flex-col gap-4 p-4 sm:p-5", className)} data-testid="trade-panel">
       <div>
         <Segmented label="How to trade" value={current} onChange={setTab} options={options} />
         <p className="mt-2.5 text-pretty text-[12.5px] leading-[18px] text-text-3">{BLURB[current]}</p>
       </div>
-      {/* A panel taller than the window scrolls inside, under its fixed tabs, so its end stays reachable. */}
-      <div className="-mx-4 -mb-4 -mt-1 min-h-0 overflow-y-auto overscroll-contain rounded-b-[var(--radius-card)] px-4 pb-4 pt-1 sm:-mx-5 sm:-mb-5 sm:px-5 sm:pb-5" data-testid="trade-panel-body">
+      <div className="-mt-1 pt-1" data-testid="trade-panel-body">
         {/*
           Switching tickets: the old one goes at once and the new one fades in (CSS, from its starting
           style) as the panel eases to its height. Nothing waits on the old ticket's exit, which a

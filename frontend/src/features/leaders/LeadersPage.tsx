@@ -26,6 +26,7 @@ export default function LeadersPage({ initialTab }: { initialTab: LeadersTab }) 
   return (
     <div className="flex flex-col gap-6 [font-feature-settings:'calt'_0]">
       <PageHeader
+        art="athena"
         title="Leaders"
         description="Callers ranked by how often their calls on attention come true, traders by what they realized across every market, and Autopilot by what its rules made. Every record comes from settled trades."
         action={

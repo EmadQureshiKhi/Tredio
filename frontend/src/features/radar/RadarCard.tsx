@@ -47,7 +47,7 @@ export function RadarCard({
   const lead = headline(c);
   const signal = c.signal;
   return (
-    <article className={cn("flex flex-col rounded-2xl border border-dashed border-line-strong bg-surface p-4", className)} data-testid="radar-candidate">
+    <article data-glow className={cn("flex flex-col rounded-2xl border border-dashed border-line-strong bg-surface p-4", className)} data-testid="radar-candidate">
       <div className="flex h-6 items-center justify-between gap-2">
         <span className="text-[11.5px] font-strong uppercase tracking-[0.06em] text-text-3">{assetClassLabel(c.assetClass)}</span>
         {queueBadge(c.queue, c.pick)}

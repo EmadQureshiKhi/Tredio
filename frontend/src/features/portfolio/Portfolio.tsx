@@ -1,7 +1,7 @@
 "use client";
 import { ArrowDownToLine, LogIn, Radar, Wallet } from "lucide-react";
 import { useMemo } from "react";
-import { Button, ButtonLink, Card, cn, ErrorNote, Num, Reveal, Skeleton } from "@/components/ui";
+import { Button, ButtonLink, Card, cn, ErrorNote, Num, Reveal, Skeleton, HeroArt } from "@/components/ui";
 import { tokenNumber } from "@/lib/format";
 import { useSheets } from "@/lib/sheets";
 import { CoinSection } from "./CoinSection";
@@ -22,7 +22,8 @@ export default function Portfolio() {
 
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <header className="relative flex flex-col gap-3 overflow-hidden rounded-[24px] border border-line bg-surface px-5 py-6 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8">
+        <HeroArt art="temple" />
         <div className="min-w-0">
           <h1 className="font-display text-[30px] leading-[1.1] text-text sm:text-[36px]">Portfolio</h1>
           <p className="mt-2 max-w-2xl text-[14px] leading-[22px] text-text-2">Everything your account holds, valued live.</p>

@@ -47,6 +47,7 @@ export function TrendCard({ trend: t, className, morph = true }: { trend: Trend;
       onPointerEnter={warm}
       onFocus={warm}
       onTouchStart={warm}
+      data-glow
       className={cn("group flex h-full flex-col gap-4 rounded-[var(--radius-card)] border border-line bg-surface p-5 shadow-card transition-[border-color,transform] duration-200 hover:-translate-y-0.5 hover:border-line-strong", className)}
     >
       <div className="flex items-start justify-between gap-3">

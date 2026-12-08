@@ -5,7 +5,7 @@ import { AnimatePresence, m } from "framer-motion";
 import Link from "next/link";
 import { useState } from "react";
 import { FORWARD } from "@/components/shell/PageTransition";
-import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, listItem, Skeleton } from "@/components/ui";
+import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, listItem, Skeleton, HeroArt } from "@/components/ui";
 import { describeError, useAccount } from "@/lib/account/AccountProvider";
 import { ApiError, autopilot, type RuleDetail, type StoredRule } from "@/lib/api";
 import { ago, usdc } from "@/lib/format";
@@ -359,7 +359,7 @@ function SignedOut() {
   return (
     <div className="flex flex-col gap-8">
       <section className="relative overflow-hidden rounded-[24px] border border-line bg-surface px-6 py-8 sm:px-10 sm:py-10">
-        <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary-soft blur-3xl" />
+        <HeroArt art="beam" position="50% 35%" />
         <p className="flex items-center gap-2 font-strong text-[12px] uppercase tracking-[0.14em] text-primary">
           <Bot className="size-4" aria-hidden />
           Autopilot
@@ -379,7 +379,7 @@ function SignedOut() {
       </section>
       <ol className="grid gap-4 md:grid-cols-3">
         {STEPS.map(({ icon: Icon, title, body }, i) => (
-          <li key={title} className="flex flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-5">
+          <li key={title} data-glow className="flex flex-col gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-5 transition-[border-color,transform] duration-200 hover:-translate-y-0.5 hover:border-line-strong">
             <div className="flex items-center gap-3">
               <span className="flex size-9 items-center justify-center rounded-xl bg-primary-soft text-primary">
                 <Icon className="size-[18px]" aria-hidden />
@@ -391,10 +391,10 @@ function SignedOut() {
           </li>
         ))}
       </ol>
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Card className="order-2 p-5 lg:order-1">
+      <div className={cn("grid items-start gap-6", bot && "lg:grid-cols-[minmax(0,1fr)_360px]")}>
+        <Card className="order-2 p-5 sm:p-6 lg:order-1">
           <SectionTitle title="Before you switch anything on" />
-          <RiskNotes className="mt-3" />
+          <RiskNotes className="mt-4" columns={!bot} />
         </Card>
         {bot ? <LeaderCard address={bot} bot href={href(bot)} className="order-1 lg:order-2" /> : null}
       </div>

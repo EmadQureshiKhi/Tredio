@@ -21,3 +21,4 @@ export { Switch } from "./Switch";
 export { TxStatus } from "./TxStatus";
 export { useDesktop, useMedia } from "./useMedia";
 export { AccountTag } from "./AccountTag";
+export { HeroArt, type Art } from "./HeroArt";

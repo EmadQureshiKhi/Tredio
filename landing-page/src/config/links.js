@@ -18,6 +18,10 @@ export const SITE_DESCRIPTION =
 // The one address for every question (support, partners, press, security).
 export const CONTACT_EMAIL = "contact@tredio.bid";
 
+// Tredio on X.
+export const X_URL = "https://x.com/trytredio";
+export const X_HANDLE = "@trytredio";
+
 // Footer legal pages, shared by the desktop and mobile footers.
 export const LEGAL_LINKS = [
   { title: "Cookie policy", href: "/cookies" },

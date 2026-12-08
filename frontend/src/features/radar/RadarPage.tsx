@@ -51,6 +51,7 @@ export default function RadarPage() {
   return (
     <div className="flex flex-col gap-6" data-testid="radar-page">
       <PageHeader
+        art="pyramid"
         back={{ href: "/", label: "Markets" }}
         title="On the radar"
         description="Topics the radar found and approved, waiting for a live slot. Tap Notify me to hear the second one lists: the topics most people wait on become community picks and list first."

@@ -37,6 +37,7 @@ export default function CopyPage() {
   return (
     <div className="flex flex-col gap-8 [font-feature-settings:'calt'_0]">
       <PageHeader
+        art="harbor"
         title="Copy trading"
         description="Follow a trader's attention perps from your own account: every open, add, trim and close, scaled to your size and held inside caps you choose."
       />

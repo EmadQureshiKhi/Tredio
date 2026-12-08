@@ -8,7 +8,7 @@ import { IS_DEVNET } from "@/lib/config";
  * The plain risks of automated leveraged trading, said before anything runs. With a leverage the
  * liquidation distance is worked out for that rule.
  */
-export function RiskNotes({ leverage, maintenanceMargin = 0, className }: { leverage?: number; maintenanceMargin?: number; className?: string }) {
+export function RiskNotes({ leverage, maintenanceMargin = 0, columns, className }: { leverage?: number; maintenanceMargin?: number; columns?: boolean; className?: string }) {
   const lev = leverage && Number.isFinite(leverage) && leverage >= 1 ? leverage : null;
   const liq = lev ? Math.max(0, (1 / lev - maintenanceMargin) * 100) : null;
   const items = [
@@ -36,9 +36,9 @@ export function RiskNotes({ leverage, maintenanceMargin = 0, className }: { leve
     },
   ];
   return (
-    <ul className={cn("flex flex-col gap-3.5", className)} data-testid="risk-notes">
+    <ul className={cn(columns ? "grid gap-x-8 gap-y-5 md:grid-cols-2" : "flex flex-col gap-3.5", className)} data-testid="risk-notes">
       {items.map(({ icon: Icon, title, body }) => (
-        <li key={title} className="flex gap-3">
+        <li key={title} className={cn("flex gap-3", columns && "rounded-2xl border border-line bg-surface-2/60 p-4")}>
           <Icon className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden />
           <div className="min-w-0">
             <p className="font-strong text-[13.5px] leading-5 text-text">{title}</p>

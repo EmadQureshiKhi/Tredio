@@ -17,9 +17,9 @@ const absolute = (path: string) => `${appOrigin()}${path}`;
 
 /** X's web intent for a new post with `text` and an optional link card for `url`. */
 export function xIntentUrl({ text, url }: { text: string; url?: string }): string {
-  const q = new URLSearchParams({ text });
+  const q = new URLSearchParams({ text, via: "trytredio" });
   if (url) q.set("url", url);
-  return `https://twitter.com/intent/tweet?${q.toString()}`;
+  return `https://x.com/intent/post?${q.toString()}`;
 }
 
 /** Opens the X intent in a new tab (from a click handler, so pop-up blockers allow it). */

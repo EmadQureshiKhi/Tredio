@@ -38,7 +38,7 @@ export function LeaderCard({
 }) {
   const title = name ?? (bot ? "Tredio bot" : shortAddress(address));
   return (
-    <article data-testid={bot ? "bot-card" : "leader-card"} className={cn("relative flex flex-col gap-4 overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface p-5 shadow-card", className)}>
+    <article data-glow data-testid={bot ? "bot-card" : "leader-card"} className={cn("relative flex flex-col gap-4 overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface p-5 shadow-card transition-[border-color,transform] duration-200 hover:-translate-y-0.5 hover:border-line-strong", className)}>
       {bot ? <div aria-hidden className="pointer-events-none absolute -right-20 -top-20 size-56 rounded-full bg-primary-soft blur-3xl" /> : null}
       <div className="relative flex min-w-0 items-center gap-3">
         {bot ? (

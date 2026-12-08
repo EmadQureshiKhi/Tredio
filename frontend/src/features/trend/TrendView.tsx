@@ -89,7 +89,7 @@ function Loaded({ detail }: { detail: TrendDetail }) {
           <MarketCard detail={detail} />
         </div>
         <div className="min-w-0 [grid-area:trade] lg:sticky lg:top-[88px] lg:self-start" data-trade-anchor>
-          <TradePanel trend={trend} className="lg:max-h-[calc(100dvh-112px)]" />
+          <TradePanel trend={trend} />
         </div>
         <div className="flex min-w-0 flex-col gap-6 [grid-area:sources]">
           <SourcesCard detail={detail} relisted={relisted} />

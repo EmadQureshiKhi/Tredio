@@ -17,7 +17,8 @@ export default function DepositPage() {
   const account = useAccount();
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6">
-      <PageHeader title="Add funds" description="Every market on Tredio settles in USDC, held for your account by the Tredio program on Solana. You never need SOL: Tredio pays the fees." />
+      <PageHeader
+        art="library" title="Add funds" description="Every market on Tredio settles in USDC, held for your account by the Tredio program on Solana. You never need SOL: Tredio pays the fees." />
       {!account.ready ? (
         <Skeleton className="h-64 rounded-2xl" />
       ) : !account.authenticated ? (

@@ -1,6 +1,7 @@
 "use client";
 import { ChevronDown } from "lucide-react";
 import Link from "next/link";
+import { type Art, HeroArt } from "@/components/ui";
 import { BACK } from "@/components/shell/PageTransition";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/components/ui";
@@ -10,9 +11,10 @@ import { cn } from "@/components/ui";
  * app's visual language: display serif titles, quiet secondary text, 1 px line borders.
  */
 
-export function PageHeader({ title, description, action, back }: { title: ReactNode; description?: ReactNode; action?: ReactNode; back?: { href: string; label: string } }) {
+export function PageHeader({ title, description, action, back, art }: { title: ReactNode; description?: ReactNode; action?: ReactNode; back?: { href: string; label: string }; art?: Art }) {
   return (
-    <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <header className={art ? "relative flex flex-col gap-4 overflow-hidden rounded-[24px] border border-line bg-surface px-5 py-6 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8" : "flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between"}>
+      {art ? <HeroArt art={art} /> : null}
       <div className="min-w-0">
         {back ? (
           <Link href={back.href} transitionTypes={BACK} className="mb-2 inline-flex items-center gap-1 font-strong text-[13px] text-text-3 transition-colors hover:text-text">

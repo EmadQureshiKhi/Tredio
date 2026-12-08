@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "Tredio", statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
   // Naming the card keeps link previews large: a twitter field without one falls back to a small card.
-  twitter: { card: "summary_large_image" },
+  twitter: { card: "summary_large_image", site: "@trytredio" },
 };
 
 export const viewport: Viewport = {

@@ -2,7 +2,7 @@
 import { Bot, LogIn, Monitor, Moon, Plus, Search, Settings, Sun, Trophy, TrendingUp, Users, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, cn, Num } from "@/components/ui";
 import { useAccount } from "@/lib/account/AccountProvider";
 import { USDC_DECIMALS } from "@/lib/config";
@@ -26,8 +26,25 @@ const NAV = [
 
 const isActive = (pathname: string, href: string) => (href === "/" ? pathname === "/" || pathname.startsWith("/t/") : pathname.startsWith(href));
 
+/** Cards marked data-glow carry a soft light that follows the pointer across them (globals.css). */
+function useCardGlow() {
+  useEffect(() => {
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    const move = (e: PointerEvent) => {
+      const el = e.target instanceof Element ? (e.target.closest("[data-glow]") as HTMLElement | null) : null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--gx", `${e.clientX - r.left}px`);
+      el.style.setProperty("--gy", `${e.clientY - r.top}px`);
+    };
+    document.addEventListener("pointermove", move, { passive: true });
+    return () => document.removeEventListener("pointermove", move);
+  }, []);
+}
+
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  useCardGlow();
   return (
     <div className="min-h-dvh lg:pl-[236px]">
       <Sidebar pathname={pathname} />
@@ -74,6 +91,9 @@ function Sidebar({ pathname }: { pathname: string }) {
             {status.data?.ok ? "All systems live" : status.isLoading ? "Checking" : "Status"}
           </Link>
           <div className="flex items-center gap-0.5">
+            <a href="https://x.com/trytredio" target="_blank" rel="noopener noreferrer" className="rounded-lg p-1.5 text-text-3 transition-colors hover:bg-surface-2 hover:text-text" aria-label="Tredio on X" title="Tredio on X">
+              <svg viewBox="0 0 24 24" aria-hidden className="size-3.5 fill-current"><path d="M18.9 1.2h3.7l-8 9.1 9.4 12.5h-7.4l-5.8-7.6-6.6 7.6H.5l8.6-9.8L0 1.2h7.6l5.2 6.9 6.1-6.9Zm-1.3 19.4h2L6.5 3.3H4.3l13.3 17.3Z" /></svg>
+            </a>
             <Link href="/settings" className="rounded-lg p-1.5 text-text-3 transition-colors hover:bg-surface-2 hover:text-text" aria-label="Settings" title="Settings">
               <Settings className="size-4" aria-hidden />
             </Link>

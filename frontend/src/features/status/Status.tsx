@@ -1,7 +1,7 @@
 "use client";
 import { Activity, Boxes, Cpu, FileCode2, Fuel, KeyRound, Radio } from "lucide-react";
 import type { ReactNode } from "react";
-import { Badge, Card, cn, ErrorNote, ExplorerLink, RefreshIcon, Skeleton } from "@/components/ui";
+import { Badge, Card, cn, ErrorNote, ExplorerLink, RefreshIcon, Skeleton, HeroArt } from "@/components/ui";
 import { DEPLOYMENT, explorerAddress, solscanAddress } from "@/lib/config";
 import type { SystemStatus } from "@/lib/api";
 import { integer, shortAddress } from "@/lib/format";
@@ -30,7 +30,8 @@ export default function Status() {
   const since = s ? Math.max(0, now / 1000 - s.at) : 0;
   return (
     <div className="flex flex-col gap-6 lg:gap-8">
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <header className="relative flex flex-col gap-3 overflow-hidden rounded-[24px] border border-line bg-surface px-5 py-6 sm:flex-row sm:items-end sm:justify-between sm:px-8 sm:py-8">
+        <HeroArt art="hall" />
         <div className="min-w-0">
           <h1 className="font-display text-[30px] leading-[1.1] text-text sm:text-[36px]">System status</h1>
           <p className="mt-2 max-w-2xl text-[14px] leading-[22px] text-text-2">The live health of everything behind Tredio, checked every ten seconds.</p>

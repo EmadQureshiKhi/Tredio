@@ -3,7 +3,7 @@ import { ArrowDownToLine, ChevronRight, History, LogIn, Plus, Radar } from "luci
 import { AnimatePresence, m } from "framer-motion";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { Button, cn, Empty, ErrorNote, listItem, Num, Reveal, Segmented, Skeleton, useMedia } from "@/components/ui";
+import { Button, cn, Empty, ErrorNote, listItem, Num, Reveal, Segmented, Skeleton, useMedia, HeroArt } from "@/components/ui";
 import { action, useActivity } from "@/features/portfolio/activity";
 import { useAccount } from "@/lib/account/AccountProvider";
 import type { Trend } from "@/lib/api";
@@ -148,7 +148,7 @@ function SignedOutHero({ className }: { className?: string }) {
   const open = useSheets((s) => s.open);
   return (
     <section className={cn("relative overflow-hidden rounded-[24px] border border-line bg-surface px-5 py-6 sm:px-10 sm:py-10", className)}>
-      <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-primary-soft blur-3xl" />
+      <HeroArt art="eye" position="52% 30%" />
       <p className="font-strong text-[11.5px] uppercase tracking-[0.14em] text-primary sm:text-[12px]">Attention markets</p>
       <h2 className="mt-2.5 max-w-xl font-display text-[30px] leading-[1.08] text-text sm:mt-3 sm:text-[44px]">Trade the narrative itself.</h2>
       <p className="mt-2.5 max-w-xl text-[14px] leading-[22px] text-text-2 sm:mt-3 sm:text-[15px] sm:leading-6">
@@ -182,7 +182,8 @@ function WideBalanceHero({ className }: { className?: string }) {
   const balance = useUsdcBalance(account.address);
   const open = useSheets((s) => s.open);
   return (
-    <section className={cn("flex-row items-end justify-between gap-5 rounded-[24px] border border-line bg-surface px-8 py-7", className)}>
+    <section className={cn("relative flex-row items-end justify-between gap-5 overflow-hidden rounded-[24px] border border-line bg-surface px-8 py-7", className)}>
+      <HeroArt art="eye" position="52% 30%" />
       <div>
         <p className="text-[13px] text-text-2">Your balance</p>
         <p className="num-display mt-1 font-display text-[52px] leading-none text-text">

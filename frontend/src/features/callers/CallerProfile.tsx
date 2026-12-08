@@ -3,7 +3,7 @@ import { Bot, Check, Copy, Link2, Megaphone, PenLine, UserRound } from "lucide-r
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Segmented, Skeleton } from "@/components/ui";
+import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Segmented, Skeleton, HeroArt } from "@/components/ui";
 import { useAccount } from "@/lib/account/AccountProvider";
 import { ApiError } from "@/lib/api";
 import { explorerAddress } from "@/lib/config";
@@ -70,7 +70,8 @@ function Caller({ data }: { data: CallerData }) {
 
   return (
     <div className="flex flex-col gap-8 [font-feature-settings:'calt'_0]" data-testid="caller-profile" data-caller={caller.address}>
-      <section className="flex flex-col gap-5 rounded-[24px] border border-line bg-surface p-6 sm:flex-row sm:items-start sm:justify-between sm:p-8">
+      <section className="relative flex flex-col gap-5 overflow-hidden rounded-[24px] border border-line bg-surface p-6 sm:flex-row sm:items-start sm:justify-between sm:p-8">
+        <HeroArt art="rider" />
         <div className="flex min-w-0 gap-4">
           <Avatar address={caller.address} size={64} />
           <div className="min-w-0">

@@ -1,6 +1,6 @@
 import React from "react";
 import Link from "next/link";
-import { CONTACT_EMAIL, LEGAL_LINKS, NAV_ITEMS } from "@/config/links";
+import { CONTACT_EMAIL, LEGAL_LINKS, NAV_ITEMS, X_HANDLE, X_URL } from "@/config/links";
 import { LOCKUP_T, LOCKUP_VIEWBOX, LOCKUP_WORD } from "@/components/brand/Logo";
 
 export default function MobileFooter() {
@@ -21,6 +21,10 @@ export default function MobileFooter() {
           className="mt-4 inline-block text-[15px] text-white underline decoration-white/30 underline-offset-4"
         >
           {CONTACT_EMAIL}
+        </a>
+        <a href={X_URL} target="_blank" rel="noopener noreferrer" className="mt-2 flex w-fit items-center gap-2 text-[15px] text-white underline decoration-white/30 underline-offset-4">
+          <svg viewBox="0 0 24 24" aria-hidden className="size-[0.9em] fill-current"><path d="M18.9 1.2h3.7l-8 9.1 9.4 12.5h-7.4l-5.8-7.6-6.6 7.6H.5l8.6-9.8L0 1.2h7.6l5.2 6.9 6.1-6.9Zm-1.3 19.4h2L6.5 3.3H4.3l13.3 17.3Z" /></svg>
+          {X_HANDLE}
         </a>
       </div>
 

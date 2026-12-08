@@ -3,7 +3,7 @@ import { Hanken_Grotesk, JetBrains_Mono, Newsreader } from "next/font/google";
 import LenisSmoothScroll from "@/components/Lenis/LenisScroll";
 import PageTransition from "@/components/page-transition/PageTransition";
 import { WaitlistProvider } from "@/components/waitlist/Waitlist";
-import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/config/links";
+import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL, X_HANDLE } from "@/config/links";
 
 // Open fonts (SIL OFL 1.1): Hanken Grotesk for text and UI (variable, light to bold) and Newsreader
 // for display lines (variable, with its optical sizes). "Third" is Hanken Grotesk at medium weight,
@@ -48,6 +48,7 @@ export const metadata = {
   },
   twitter: {
     card: "summary_large_image",
+    site: X_HANDLE,
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
   },
