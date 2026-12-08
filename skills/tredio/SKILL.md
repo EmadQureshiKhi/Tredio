@@ -10,6 +10,7 @@ A radar proposes trends, an AI review checks each one, and an oracle scores each
 The registry accepts a report only with Ed25519 signatures from a threshold of its signer set (4 of 6 on devnet, one in an attested Confidential Space enclave), verified on chain through the Ed25519 precompile over the exact report bytes.
 Each trend gets Up/Down series on Tredio's own order book, an attention perp (up to 3x) and a trend coin on a bonding curve.
 Tredio runs on Solana devnet; its USDC there comes from Tredio's faucet program and has no value.
+Videos: the [technical demo](https://youtu.be/82dRpHmTRgw) walks the whole app, and the [pitch](https://youtu.be/RcvZRiP7WLk) tells the story; the code is at https://github.com/EmadQureshiKhi/Tredio.
 
 ## Units and rules
 
@@ -22,7 +23,7 @@ Tredio runs on Solana devnet; its USDC there comes from Tredio's faucet program 
   Orders a session key places are anchored: they may not fill more than 0.10 USDC away from the fair value the index implies, and only while the index is fresh.
 - Perps: long or short the index, 1x to 3x, 10% maintenance, skew funding, the pool as counterparty; one contract is worth 1 USDC per index point.
   Opens and closes are requests that fill at the first index a newer report sets (the keeper executes them), bounded by an acceptable index; an open no report answers within about 3 minutes is refunded, and a close waits for its report however long it takes.
-  Each side's open interest is capped at the pool's cash times 2 times the index over 100 points (at least a fifth); an open past the cap is refunded, so check the room `get_perp_market` shows first.
+  Each side's open interest is capped at the pool's cash times 2 times the index over 100 points (at least a fifth), shared among the live trends, and a long counts the larger of its notional and its size times 100 minus the index; an open past the cap is refunded, so check the room `get_perp_market` shows first.
 - Coins: one per trend, on a bonding curve with a 1% fee, a floor that ratchets with the trend's peak attention, and at most 20% price impact per trade; at 2,000 USDC of reserve the curve graduates into a pool with locked liquidity.
 - Freshness: an index older than the registry's staleness limit (900 s on devnet) is stale; series do not open, session orders and new perps are refused, until the next report.
 

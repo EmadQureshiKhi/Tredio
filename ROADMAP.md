@@ -13,7 +13,7 @@ This page is the order of work from here, and each item says where it stands now
    An independent audit firm reviews `tredio` next.
    The upgrade authority and the admin role sit behind a 2-of-3 Squads multisig on devnet; mainnet's members are independent, with a time lock.
 3. **Fresher readings.**
-   The oracle leaves any reading past its window out of the blend, so a slow source only narrows the index; mainnet runs every source on a paid plan.
+   Since 2026-12-06 the oracle holds each reading until its source sends a newer one, so a slow source keeps its last value instead of moving the index with the clock; mainnet runs every source on a paid plan.
 4. **Budgets that persist.**
    The sponsor's budgets live in memory and reset on a restart, harmless on devnet; they move to Postgres before launch.
 

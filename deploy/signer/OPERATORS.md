@@ -21,11 +21,11 @@ It holds no funds and sends no transactions: the coordinator collects the signat
 
 - A Linux host with Docker (1 vCPU and 1 GB of memory are enough), reachable on ports 80 and 443.
 - A DNS name pointing at it (Caddy gets its certificate from Let's Encrypt).
-- Optionally your own Helius keys (chain reads; otherwise Solana's public endpoint) and LunarCrush keys (without one, your signer cannot count LunarCrush readings, and still signs while the other sources answer, since LunarCrush carries at most half of an index).
+- Optionally your own Helius keys (chain reads; otherwise Solana's public endpoint) and LunarCrush keys (without one, your signer cannot count LunarCrush readings, and refuses reports where LunarCrush carries more than half of an index, which happens on trends read only by LunarCrush and Bluesky).
 
 ## Steps
 
-1. Get the code: `git clone <the Tredio repository> && cd tredio && pnpm install`.
+1. Get the code: `git clone https://github.com/EmadQureshiKhi/Tredio tredio && cd tredio && pnpm install`.
 2. Make your key on the host, and keep it there:
    `bun apps/oracle/src/new-signer-key.ts deploy/signer/keys/oracle-signer.json`
    (or `solana-keygen new --no-bip39-passphrase -o deploy/signer/keys/oracle-signer.json`).

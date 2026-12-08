@@ -69,7 +69,24 @@
 
 ## Demo video
 
-**Demo video: coming soon.**
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/82dRpHmTRgw"><img src="https://img.youtube.com/vi/82dRpHmTRgw/maxresdefault.jpg" alt="Tredio technical demo on YouTube" width="420"></a>
+      <br>
+      <a href="https://youtu.be/82dRpHmTRgw"><b>Technical demo</b></a> (6:17)
+      <br>
+      The whole app on devnet, every trade a real transaction, then the signers, the enclave and <code>pnpm judge</code>.
+    </td>
+    <td align="center" width="50%">
+      <a href="https://youtu.be/RcvZRiP7WLk"><img src="https://img.youtube.com/vi/RcvZRiP7WLk/maxresdefault.jpg" alt="Tredio pitch on YouTube" width="420"></a>
+      <br>
+      <a href="https://youtu.be/RcvZRiP7WLk"><b>Pitch</b></a> (3:40)
+      <br>
+      The problem, how Tredio works, why Solana, traction and what comes next.
+    </td>
+  </tr>
+</table>
 
 ## Try it
 
@@ -94,7 +111,7 @@ Five minutes in the app, then one command for the checks.
   A trend matched to a [Phoenix](https://phoenix.trade) market shows its price on the same axis, so you can see whether attention moved first.
 - **Settlement nobody has to argue about.**
   An Up/Down series settles on the first signed report after its expiry, a public number every signer computed from the same readings.
-  With no signed report within 900 s of its expiry, anyone may void it two days later: each Up and each Down token then pays 0.50 USDC, so a complete set still returns 1 USDC (22 of 128 so far: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
+  With no signed report within 900 s of its expiry, anyone may void it two days later: each Up and each Down token then pays 0.50 USDC, so a complete set still returns 1 USDC (22 of 128 as of 2026-12-06: twenty 15-minute drill series on the first day on devnet, when the oracle ran only during trials, and two whose trend only one source measured at the time; SECURITY.md J6).
 - **It is hard to fake.**
   The index counts distinct creators across X, YouTube, TikTok, Reddit, Instagram and news (through LunarCrush), Wikipedia readers and distinct people on Bluesky.
   No source carries more than half of it (three quarters when Bluesky is the only other), Bluesky (which anyone can post to) at most a quarter, and each update moves at most 20%.
@@ -273,7 +290,7 @@ pnpm security           # the programs' static checks
 ## Built with
 
 Solana, Anchor, Solflare and the Wallet Standard, `@solana/kit` with a Codama-generated client, Helius RPC, LiteSVM, solana-verify, Squads, Lean 4, Bun, Hono, Postgres and Next.js.
-The index reads LunarCrush (social data from LunarCrush), Bluesky, Wikipedia, Hacker News, Nansen, CoinGecko and GeckoTerminal (and GDELT until 2026-12-06).
+The index reads LunarCrush (social data from LunarCrush), Bluesky, Wikipedia, Hacker News and Nansen (and GDELT until 2026-12-06); the radar also reads CoinGecko and GeckoTerminal.
 The figures in this README are drawn by [assets/readme/make_readme_art.py](assets/readme/make_readme_art.py) in the brand's own colours and fonts.
 
 ## License

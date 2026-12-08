@@ -35,7 +35,7 @@ Exits are unbounded, so a stop is never refunded back into the position.
 Positions the chain closed without an order (a liquidation, a retired trend's settlement, the owner's own close) are recorded from the program's events.
 
 Sends go through the sponsor (`AUTOPILOT_SPONSOR_URL`, `apps/relayer`), which pays the fee and the position's rent; when it declines for now, the executor's own `AUTOPILOT_FEE_PAYER_KEYPAIR` pays.
-The sponsor's per-signer budgets count every account's trades against the one executor key, so a busy day needs the fee payer.
+The sponsor books each transaction to the trading account it acts for (`actingFor`), so every account's Autopilot trades draw on that account's own allowance.
 
 ## Rules, copies and signals
 

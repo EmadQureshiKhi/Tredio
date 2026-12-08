@@ -2,8 +2,8 @@
 // Null when the record was not there at build time; pages then leave the addresses out.
 export const DEPLOYMENT = process.env.TREDIO_DEPLOYMENT ? JSON.parse(process.env.TREDIO_DEPLOYMENT) : null;
 
-// Where the source code is published. Set NEXT_PUBLIC_SOURCE_URL at build time once the repository is public.
-export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || "";
+// Where the source code is published (NEXT_PUBLIC_SOURCE_URL overrides it, for a fork).
+export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || "https://github.com/EmadQureshiKhi/Tredio";
 
 export const SECURITY_EMAIL = "security@tredio.bid";
 

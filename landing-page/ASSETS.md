@@ -49,7 +49,7 @@ The trends and index values in it are devnet's at the time of rendering.
 ## Logos in "Built with"
 
 The "Runs on" group shows each tool's own logo file, used unmodified; Lean publishes no logo for dark backgrounds and Solana Verify has no mark, so both are set as names.
-The "Attention data" group shows each source's own logo file, used unmodified, only to say which sources the index reads.
+The "Attention data" group shows each source's own logo file, used unmodified, only to say which sources the index and the radar read (CoinGecko and GeckoTerminal feed the radar only).
 Neither group claims endorsement or partnership, and the section says so next to the logos.
 The owner has said they have permission to show these logos; Solflare's terms ask for prior written consent and Solana's guidelines ask for written permission before its mark is shown beside other logos.
 
@@ -66,4 +66,4 @@ The owner has said they have permission to show these logos; Solflare's terms as
 | `public/assets/logos/wikipedia-wordmark.svg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Wikipedia-wordmark-en_(white).svg) | [Wikimedia trademark policy](https://foundation.wikimedia.org/wiki/Policy:Trademark_policy): unmodified, as a hyperlink to a Wikimedia site, without suggesting endorsement. |
 | `public/assets/logos/bluesky.svg` | [Bluesky brand assets](https://bsky.social/about/support/icons) (logo with wordmark, blue) | Its [brand guidelines](https://bsky.social/about/support/branding) grant no trademark licence and ask that its logo is not combined with other logos; here it sits in its own card. The owner has permission to show it. |
 
-LunarCrush shows its logo beside "Social data from LunarCrush", as its terms ask, with LunarCrush's permission; Hacker News and GDELT appear only in the legal pages, by name.
+LunarCrush shows its logo beside "Social data from LunarCrush", as its terms ask, with LunarCrush's permission; Hacker News appears only in the legal pages, by name.

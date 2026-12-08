@@ -14,7 +14,7 @@ The [Caddyfile](Caddyfile) takes the visitor's address from `CF-Connecting-IP` o
 Without a proxy in front, point the names straight at the machine and open 80 and 443 to everyone; nothing else changes.
 
 ```bash
-git clone <this repository> tredio && cd tredio/deploy
+git clone https://github.com/EmadQureshiKhi/Tredio tredio && cd tredio/deploy
 mkdir -p env keys
 ```
 
@@ -97,7 +97,7 @@ The enclave reads its LunarCrush keys at start and again every hour, so a key ad
 The enclave keeps no disk, so a Caddy that asks Let's Encrypt asks again at every boot, and Let's Encrypt issues at most five certificates for one hostname in a week.
 Instead the image names a second secret, `tredio-enclave-tls` (`TLS_SECRET`): one PEM text with the certificate chain (server certificate first) and its private key, here a Cloudflare Origin CA certificate for `signer-6.tredio.bid` (Cloudflare's SSL mode for the zone must be Full or Full (strict)).
 At start `apps/oracle/src/enclave-tls.ts` reads it through the image's attestation like the LunarCrush keys, checks that the key belongs to the certificate, that it covers `SIGNER_DOMAIN` and has not expired, writes both to `/dev/shm/tredio-tls` (memory, mode 600) and only then starts Caddy with `Caddyfile.origin`.
-While the secret cannot be read it retries (30 s, doubling up to 10 minutes) and logs why; it never falls back to Let's Encrypt, and the enclave is unreachable meanwhile (Cloudflare answers 525), while the five hosts still reach the threshold of 4.
+While the secret cannot be read it retries (30 s, doubling up to 10 minutes) and logs why; it never falls back to Let's Encrypt, and the enclave is unreachable meanwhile (Cloudflare answers 525), while the five hosts still reach the threshold of 4 once the enclave has been silent for 600 s, each update then within 20% of the last index the enclave signed.
 
 ```bash
 cat origin-cert.pem origin-key.pem | gcloud secrets versions add tredio-enclave-tls --data-file=-

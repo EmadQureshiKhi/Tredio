@@ -36,7 +36,7 @@ History rows are keyed by `(signature, log_index)`, the event's line in its tran
 - Perps: `perp_positions` (keyed by owner and per-account `seq`, with their state), `perp_history`, `perp_funding`, `pool_deposits`.
 - Trend coins: `curves` (mirrored reserve, sold, floor and pool), `coin_trades`, `coin_balances`, `coin_moves`.
 - Curation: `curation`, `curation_claims`.
-- Accounts: `accounts` (kind, owner, sponsorship and `label`: 0 a person, 1 house, 2 a bot), `sessions`, `deposits`, `withdrawals`.
+- Accounts: `accounts` (kind, owner, sponsorship and `label`: 0 a person, 1 house, 2 a demo trader or team test account), `sessions`, `deposits`, `withdrawals`.
 - Faucet: `faucet_drips`.
 - View `outcome_holdings`: everything an account owns of a series (its position, its seat, and its resting sell orders).
 

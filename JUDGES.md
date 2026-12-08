@@ -3,6 +3,7 @@
 Tredio is an attention market on Solana: attention perps and Up/Down series on Tredio's own on-chain order book, on an index that four of six oracle signers must sign before the program records it, one of them in a hardware enclave anyone can check.
 This page lists each claim with where to see it and how to check it yourself, then the scope of this build.
 Everything runs on Solana devnet with test USDC; explorer links use `?cluster=devnet`.
+Videos: the [technical demo](https://youtu.be/82dRpHmTRgw) (6:17) walks the whole app with real devnet transactions, and the [pitch](https://youtu.be/RcvZRiP7WLk) (3:40) tells the story.
 
 ## Known limits, first
 
@@ -14,7 +15,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 - Anyone counting a raw source can estimate a new reading before the index takes it: about two hours for LunarCrush (with their own key), minutes for a Wikipedia day.
 - One perps pool backs every trend. Since 2026-12-07 an insurance fund stands in front of it (5,000 test USDC and a tenth of each perp fee), and a close the pool cannot pay in full is paid pro rata, the same in any order (a Lean theorem and a fuzz property; a position under water that nobody liquidated is the exception). The open-interest caps keep a shortfall out of reach on devnet, so the haircut is tested in LiteSVM.
 - The program's fair-value model (behind the rest band, the session anchor and the house's quotes) takes its change rate, volatility and drift from the registry since 2026-12-07 (Squads proposal 27): one change every 40 minutes and 15% daily volatility, from the index history (`scripts/calibrate-fair.ts`; the model had assumed every ten minutes and 60%), and no drift until a longer history shows its sign (provisional: measured again on a week of the wider scale, on 2026-12-14). So a 15-minute series at the money now prices Up near 0.16 (most end where they opened, and ties go Down), and 24-hour and 7-day series stay near 0.50.
-- The most-discussed trends sat near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88). Trends listed from 2026-12-07 12:00 UTC are measured on a wider scale (LunarCrush saturates at 100,000 creators instead of 20,000, Wikipedia at 300,000 views instead of 150,000), and the whole board listed again then (its markets settled at their last index first), so the top now spreads from about 81 to 91. Bluesky's count still stops at 1,000 people, which the busiest trends reach.
+- The most-discussed trends sat near the top of the scale (on 2026-12-06, 11 of 25 live trends above 88). Trends listed from 2026-12-07 12:00 UTC are measured on a wider scale (LunarCrush saturates at 100,000 creators instead of 20,000, Wikipedia at 300,000 views instead of 150,000), and the whole board listed again then (its markets settled at their last index first), so the top spread from about 81 to 91 on 2026-12-07 (about 79 to 93 on 2026-12-08). Bluesky's count still stops at 1,000 people, which the busiest trends reach.
 - No independent audit of the program yet; [SECURITY.md](SECURITY.md) lists every review round's findings and what was fixed.
 
 ## In five minutes
@@ -24,7 +25,7 @@ Everything runs on Solana devnet with test USDC; explorer links use `?cluster=de
 2. Draw test USDC on the deposit page, open a trend, and buy Up or open a perp.
    The trade needs no second prompt: your session key signs it, within limits the program enforces.
 3. Open the status page to see the oracle's signer set, the enclave signer's attestation, the last report and the service fleet.
-4. Open any trend that is trading to see its index, the sources behind it and the book; one that matches a Phoenix market (Microsoft, `equity:msft`, matched to Phoenix's MSFT by its ticker) shows that market's price beside its index.
+4. Open any trend that is trading to see its index, the sources behind it and the book; one that matches a Phoenix market (Microsoft, `equity:msft.2`, matched to Phoenix's MSFT by its ticker) shows that market's price beside its index.
    A trend with fewer than two live sources holds its index and pauses trading until a second source reads it again; the status page counts those apart.
 5. Trade from a Blink: open any trend's Share menu and Copy Blink link, or open `app.tredio.bid/blink/<trend>`.
    Any Solana wallet with a little devnet SOL signs one transaction that opens its account, draws test USDC and trades; the card then says what you hold.

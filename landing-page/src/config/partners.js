@@ -52,13 +52,13 @@ export const DATA_SOURCES = [
   },
   {
     name: "CoinGecko",
-    role: "Data powered by CoinGecko",
+    role: "Trending coins for the radar, data powered by CoinGecko",
     logo: { src: "/assets/logos/coingecko.svg", ratio: 1000 / 219, scale: 0.94 },
     href: "https://www.coingecko.com/",
   },
   {
     name: "GeckoTerminal",
-    role: "On-chain data powered by GeckoTerminal",
+    role: "Trending pools for the radar, on-chain data powered by GeckoTerminal",
     logo: { src: "/assets/logos/geckoterminal.svg", ratio: 1002 / 191, scale: 0.94 },
     href: "https://www.geckoterminal.com/",
   },
@@ -70,7 +70,7 @@ export const DATA_SOURCES = [
   },
   {
     name: "Bluesky",
-    role: "Posts and trending topics",
+    role: "Distinct people posting",
     logo: { src: "/assets/logos/bluesky.svg", ratio: 1148 / 252, scale: 0.86 },
     href: "https://bsky.app",
   },

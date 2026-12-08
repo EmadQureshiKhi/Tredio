@@ -5,10 +5,15 @@
 > People trade it through Up/Down outcome series settled in USDC on Tredio's own on-chain order book, attention perps up to 3x and trend coins on bonding curves.
 > The app runs on Solana devnet; every balance there is a test asset with no monetary value.
 
+## Links
+
+- [Website](https://tredio.bid) and [code](https://github.com/EmadQureshiKhi/Tredio).
+- Videos: [technical demo](https://youtu.be/82dRpHmTRgw) and [pitch](https://youtu.be/RcvZRiP7WLk).
+
 ## Pages
 
 - `/`: live trends and their attention index.
-- `/t/{identifier}`: one trend (for example `/t/topic:world-cup`), with its index history, trading and the calls people made on it.
+- `/t/{identifier}`: one trend (for example `/t/person:donald-trump.2`), with its index history, trading and the calls people made on it.
 - `/portfolio`: what the signed-in account holds, valued live.
 - `/autopilot`: rules that trade a trend's attention perp when its attention moves.
 - `/copy`: follow a trader's attention perps from your own account, or copy a leader's paid signals.

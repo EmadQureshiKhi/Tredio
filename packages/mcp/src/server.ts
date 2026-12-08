@@ -301,7 +301,7 @@ export function createServer(d: ServerDeps): McpServer {
     "get_perp_market",
     {
       title: "Get a perp market",
-      description: "A trend's attention perp: open interest long and short (contracts and USDC notional) and the room left on each side under its cap (the pool's cash times 2 times the index over 100 points, at least a fifth, at most the pool's ceiling), the skew funding rate and which side pays it, the last mark, the pool that takes the other side, and the rules (up to 3x, 10% maintenance, fills at the next oracle report).",
+      description: "A trend's attention perp: open interest long and short (contracts and USDC notional) and the room left on each side under its cap (the pool's cash times 2 times the index over 100 points (at least a fifth, at most the pool's ceiling), shared among the live trends; a long counts the larger of its notional and its size times 100 minus the index), the skew funding rate and which side pays it, the last mark, the pool that takes the other side, and the rules (up to 3x, 10% maintenance, fills at the next oracle report).",
       inputSchema: { trend: trendArg },
       annotations: READ_ONLY,
     },

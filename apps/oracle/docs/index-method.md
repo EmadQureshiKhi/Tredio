@@ -259,9 +259,9 @@ A signer whose key is not in the registry's set (read from each signer's `/healt
 Every signer counts and checks everything it signs itself; none relies on another's count.
 The signatures that go on chain are the enclave's whenever it signed, then the first hosts to sign, normally the primaries', so the public audit shows every host signing over a day.
 
-The program's enclave rule, once switched on, refuses a report the attested enclave key did not sign unless the enclave has signed nothing for its fallback time, and every listing without it.
+The program's enclave rule, on since 2026-12-07 (Squads proposal 23), refuses a report the attested enclave key did not sign unless the enclave has signed nothing for its fallback time, and every listing without it.
 So every proposal asks the enclave at once and waits for its answer, up to its own timeout (`signerTimeoutMs`, 10 s), even after three or four hosts have signed; its signature then goes on chain with three hosts'.
-A report the enclave refused, failed or did not answer in time still goes out with four hosts' signatures and the program decides: inside the fallback time it refuses it in simulation, which costs nothing, and the next run tries again.
+The coordinator drops the items an answering enclave refuses and asks again for the rest; a report the enclave failed or did not answer in time still goes out with four hosts' signatures and the program decides: inside the fallback time it refuses it in simulation, which costs nothing, and the next run tries again.
 A listing without the enclave's signature is not sent; its slot stays free for the next run.
 A stack with no enclave URL (the deployment's `enclave.url`, or a signer whose `/health` shows an attestation) waits for no enclave, as before.
 
@@ -271,11 +271,11 @@ Its protection holds by quorum: a report carrying a newer window was signed by f
 
 ## Run ids
 
-A report's run id must be above the registry's last one (the program refuses any other), and a signer refuses one more than 64 ahead of the chain's or its own clock.
-The coordinator starts each run at the larger of the chain's last run id plus one and the observation time, and gives every set of bytes it asks for its own run id: a retry without the items a signer refused, and the batch after one that did not land, each take the next id.
+A report's run id must be above the registry's last one (the program refuses any other), and a signer refuses one more than 120,000 (two minutes in milliseconds) ahead of its own clock.
+The coordinator starts each run at the larger of the chain's last run id plus one and the clock in milliseconds, and gives every set of bytes it asks for its own run id: a retry without the items a signer refused, and the batch after one that did not land, each take the next id.
 Each signer records every run id it signs with the SHA-256 of the exact bytes (a host on disk, written before the signature leaves; the enclave in memory, since its key is new at every boot) and refuses other bytes under a run id it already signed; asking again for the same bytes gets the same signature.
 It does not refuse lower run ids: the registry takes only increasing ids anyway, so refusing them would protect nothing and would stop a signer after a step back in the coordinator's clock.
-A host whose record is lost (a new volume, a damaged file) refuses every run id it could have signed before (up to the larger of the chain's last run id and the time it started, plus 64), about a minute of refusals.
+A host whose record is lost (a new volume, a damaged file) refuses every run id it could have signed before (up to the larger of the chain's last run id and the time it started, plus the 120,000 lead), about two minutes of refusals.
 
 ## What a run reports
 

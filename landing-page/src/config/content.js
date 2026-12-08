@@ -128,7 +128,7 @@ export const NUMBERS = [
   {
     number: "100",
     heading: "Attention, scored 0 to 100",
-    content: "Six sources become one index. The oracle checks it every minute and records it on Solana when it moves, and at least every seven minutes.",
+    content: "Five sources become one index. The oracle checks it every minute and records it on Solana when it moves, and at least every seven minutes.",
     tex: "wave",
   },
   {

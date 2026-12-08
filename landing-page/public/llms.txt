@@ -13,6 +13,8 @@
 - [Security](https://tredio.bid/security): how to report an issue, and the deployed programs with their reproducible build hashes.
 - [Source](https://tredio.bid/source): where the code lives and how to rebuild the programs and compare their bytes.
 - [This file](https://tredio.bid/llms.txt): the reference for agents.
+- [Technical demo video](https://youtu.be/82dRpHmTRgw) and [pitch video](https://youtu.be/RcvZRiP7WLk).
+- [Code](https://github.com/EmadQureshiKhi/Tredio): the programs, oracle, services, app and site.
 
 ## API
 
@@ -43,7 +45,7 @@ The API answers index values in points (51.86 is 51.86 points); on chain they ha
 
 ## How it works
 
-1. Radar: LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, Wikipedia pageviews, Hacker News, Nansen, CoinGecko and GeckoTerminal propose trends and feed their indexes (GDELT news counts were in the blend until 2026-12-06), and a language model helps review them.
+1. Radar: LunarCrush (distinct creators on X, YouTube, TikTok, Reddit, Instagram and news), Bluesky, Wikipedia pageviews, Hacker News and Nansen propose trends and feed their indexes, CoinGecko and GeckoTerminal propose trends (GDELT news counts were in the blend until 2026-12-06), and a language model helps review them.
 2. Oracle: each signer counts every reading again from the public sources, with the search terms the trend's listing fixed, recomputes the index (at least two live sources, none above half of it where three or more read it, Bluesky at most a quarter) and reads the chain itself before signing; the coordinator submits a report once four of the six signers have signed (one signs inside a hardware enclave whose attestation anyone can check), and the registry checks every signature.
 3. Audit: an hourly public job fetches every report and listing from the chain and checks each signature again over the exact bytes.
 4. Markets: each trend gets 24-hour and 7-day Up/Down series on Tredio's own order book, an attention perp and a trend coin, all in one Solana program.

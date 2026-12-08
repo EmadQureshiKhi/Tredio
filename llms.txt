@@ -18,6 +18,7 @@
 - App: https://app.tredio.bid (a passkey or Solflare; no SOL needed, test USDC from the deposit page).
 - Website: https://tredio.bid, with https://tredio.bid/llms.txt for the hosted product and its API.
 - API: https://api.tredio.bid (JSON; `GET /v1/status`, `/v1/trends`, `/v1/leaderboard/traders`, `/v1/x402`).
+- Videos: technical demo https://youtu.be/82dRpHmTRgw, pitch https://youtu.be/RcvZRiP7WLk.
 - The `tredio` program: https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet
 
 ## Run and test
@@ -35,6 +36,7 @@
 - `pnpm verify --chain-only` runs the devnet checks alone, with no key and no build.
 - `pnpm audit:index` verifies every report and listing in a window from chain data alone; it also runs hourly in CI.
 - `pnpm verify:enclave` checks the enclave signer's attestation against Google's keys.
+- `pnpm recompute` recomputes every live index from the API's published readings and compares it with the newest report.
 - [deployments/devnet.json](deployments/devnet.json): every program id, account, role, signer and build hash.
 
 ## Code
