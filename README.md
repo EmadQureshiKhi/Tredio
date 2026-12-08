@@ -18,8 +18,8 @@
   <a href="https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet"><img src="https://img.shields.io/badge/Solana-devnet-2B6BC0?style=flat-square" alt="Solana devnet"></a>
   <a href="programs"><img src="https://img.shields.io/badge/Anchor-1.2.2-101417?style=flat-square" alt="Anchor 1.2.2"></a>
   <a href="proofs/README.md"><img src="https://img.shields.io/badge/Lean_4-20_theorems-9C93E8?style=flat-square" alt="Lean 4: 20 theorems"></a>
-  <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-LiteSVM_%C2%B7_fuzzing_%C2%B7_Lean-2B6BC0?style=flat-square" alt="Tests: LiteSVM, fuzzing, Lean"></a>
-  <a href=".github/workflows/audit.yml"><img src="https://img.shields.io/badge/index_audit-hourly-101417?style=flat-square" alt="Index audit: hourly"></a>
+  <a href="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/ci.yml"><img src="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/audit.yml"><img src="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/audit.yml/badge.svg" alt="Index audit"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-DACEC1?style=flat-square" alt="License: MIT"></a>
   <a href="https://x.com/trytredio"><img src="https://img.shields.io/badge/follow-%40trytredio-101417?style=flat-square&logo=x&logoColor=white" alt="Follow @trytredio on X"></a>
 </p>
