@@ -21,11 +21,12 @@
   <a href="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/ci.yml"><img src="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/audit.yml"><img src="https://github.com/EmadQureshiKhi/Tredio/actions/workflows/audit.yml/badge.svg" alt="Index audit"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-DACEC1?style=flat-square" alt="License: MIT"></a>
+  <a href="https://tredio.bid"><img src="https://img.shields.io/badge/website-tredio.bid-9C93E8?style=flat-square" alt="Landing page: tredio.bid"></a>
   <a href="https://x.com/trytredio"><img src="https://img.shields.io/badge/follow-%40trytredio-101417?style=flat-square&logo=x&logoColor=white" alt="Follow @trytredio on X"></a>
 </p>
 
 <p align="center">
-  <a href="https://tredio.bid"><b>Website</b></a>
+  <a href="https://tredio.bid"><b>Landing page</b></a>
   &nbsp;·&nbsp;
   <a href="https://app.tredio.bid"><b>App</b></a>
   &nbsp;·&nbsp;
