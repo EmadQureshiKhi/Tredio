@@ -3,7 +3,7 @@ import { Eye, KeyRound, Lock, Plus, Radio, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Skeleton } from "@/components/ui";
+import { AccountTag, Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Skeleton } from "@/components/ui";
 import { useAccount } from "@/lib/account/AccountProvider";
 import type { SignalBody, SignalChannel, SignalItem } from "@/lib/api";
 import { explorerTx, USDC_DECIMALS } from "@/lib/config";
@@ -228,6 +228,7 @@ function ChannelCard({ channel: c }: { channel: SignalChannel }) {
         <span className="flex min-w-0 items-center gap-2.5">
           <Avatar address={c.leader} size={32} />
           <span className="truncate font-strong text-[15px] text-text">{channelName(c)}</span>
+          <AccountTag label={c.label} size="xs" />
         </span>
         <Badge tone="neutral" className="num">
           {tokenAmount(BigInt(c.price_usdc), USDC_DECIMALS)} USDC / {c.period_days}d

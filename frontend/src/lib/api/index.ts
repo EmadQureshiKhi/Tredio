@@ -279,6 +279,8 @@ export interface AttentionMarketRow {
 /** A trader to copy, by realized PnL in USDC (backend TraderRow plus Autopilot followers). */
 export interface CopyLeaderRow extends RecordFields {
   account: string;
+  /** The account's on-chain label: 2 for the team's demo traders. */
+  label?: AccountLabel;
   realizedPnlUsdc: number;
   volumeUsdc: number;
   closedTrades: number;
@@ -321,7 +323,8 @@ export const autopilot = {
   requestGrant: (dailyCap: bigint, validDays: number) =>
     api<{ session: { session: string; expires: number; allowed: number; dailyCap: string } }>("/v1/autopilot/grant", { body: { dailyCap: dailyCap.toString(), validDays }, auth: true }),
   markets: () => api<{ markets: AttentionMarketRow[] }>("/v1/autopilot/markets"),
-  leaders: () => api<{ leaders: CopyLeaderRow[] }>("/v1/autopilot/leaders"),
+  // Demo traders included, each tagged by its label.
+  leaders: () => api<{ leaders: CopyLeaderRow[] }>("/v1/autopilot/leaders?demo=1"),
   confirmGrant: () => api<{ grant: Grant }>("/v1/autopilot/grant/confirm", { body: {}, auth: true }),
   follows: () => api<{ follows: Follow[] }>("/v1/follows", { auth: true }),
   /** Following or changing caps: the passkey approves the leader and these settings first. */
@@ -349,6 +352,8 @@ export interface Call {
   resolves_at: number;
   closing_index: number | null;
   outcome: "open" | "hit" | "miss" | "void";
+  /** The on-chain label of the caller's linked account: 2 for the team's demo traders. */
+  label?: AccountLabel;
 }
 
 export interface CallCreated {
@@ -370,6 +375,7 @@ export interface Post {
   reply_to: number | null;
   call_id: number | null;
   created_at: string;
+  label?: AccountLabel;
 }
 
 export interface CallerRow {
@@ -377,6 +383,7 @@ export interface CallerRow {
   address: string;
   handle: string | null;
   linked_account: string | null;
+  label?: AccountLabel;
   hits: number;
   misses: number;
   open: number;
@@ -391,7 +398,7 @@ export interface CallerRow {
 }
 
 export interface CallerProfileView {
-  caller: { address: string; handle: string | null; bio: string | null; linked_account: string | null; created_at: string };
+  caller: { address: string; handle: string | null; bio: string | null; linked_account: string | null; created_at: string; label?: AccountLabel };
   /** Over every call the caller made (as the leaderboard counts them); `calls` is the newest 100. */
   stats: CallerRecord & { total: number };
   calls: Call[];
@@ -433,6 +440,7 @@ export interface SignalChannel {
   leaderId?: string;
   handle: string | null;
   account: string | null;
+  label?: AccountLabel;
   /** USDC, atomic (6 decimals), for one period of early access. */
   price_usdc: string;
   period_days: number;

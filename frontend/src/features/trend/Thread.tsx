@@ -5,7 +5,7 @@ import { KeyRound, MessageSquare, Target } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, Card, CardHeader, cn, Empty, ErrorNote, listItem, Segmented } from "@/components/ui";
+import { AccountTag, Badge, Button, Card, CardHeader, cn, Empty, ErrorNote, listItem, Segmented } from "@/components/ui";
 import { describeError, useAccount } from "@/lib/account/AccountProvider";
 import { type Call, type Post, social, type Trend, trends } from "@/lib/api";
 import { ago, countdown, points, shortAddress } from "@/lib/format";
@@ -88,11 +88,12 @@ export default function Thread({ trend }: { trend: Trend }) {
   );
 }
 
-function Who({ address, handle }: { address: string; handle: string | null | undefined }) {
+function Who({ address, handle, label }: { address: string; handle: string | null | undefined; label?: number | null }) {
   return (
     <Link href={`/c/${handle ?? address}`} className="flex min-w-0 items-center gap-2 rounded-lg transition-opacity hover:opacity-80">
       <Avatar address={address} size={22} />
       <span className={cn("truncate text-[13px]", handle ? "font-strong text-text" : "num font-mono text-text-2")}>{handle ? `@${handle}` : shortAddress(address)}</span>
+      <AccountTag label={label} size="xs" />
     </Link>
   );
 }
@@ -108,7 +109,7 @@ function CallRow({ call: c, identifier, name }: { call: Call; identifier: string
   return (
     <div className="flex flex-col gap-2 py-3.5" data-testid="call-row">
       <div className="flex items-center justify-between gap-3">
-        <Who address={c.caller} handle={c.handle} />
+        <Who address={c.caller} handle={c.handle} label={c.label} />
         <span className="shrink-0 text-[12px] text-text-3">{ago(Number(c.called_at), now)}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -130,7 +131,7 @@ function PostRow({ post: p }: { post: Post }) {
   return (
     <div className="flex flex-col gap-1.5 py-3.5" data-testid="post-row">
       <div className="flex items-center justify-between gap-3">
-        <Who address={p.caller} handle={p.handle} />
+        <Who address={p.caller} handle={p.handle} label={p.label} />
         <span className="shrink-0 text-[12px] text-text-3">{ago(Math.floor(new Date(p.created_at).getTime() / 1000))}</span>
       </div>
       <p className="whitespace-pre-wrap break-words text-[14px] leading-[22px] text-text">{p.body}</p>

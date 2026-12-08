@@ -3,7 +3,7 @@ import { Bot, Check } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, cn, Skeleton, Sparkline } from "@/components/ui";
+import { AccountTag, Badge, Button, cn, Skeleton, Sparkline } from "@/components/ui";
 import { recordNote } from "@/features/leaders/record";
 import type { DirectoryLeader } from "@/features/copy/leaders";
 import { compact, shortAddress, usdc } from "@/lib/format";
@@ -53,7 +53,7 @@ export function LeaderCard({
             <Link href={href} className="truncate font-strong text-[15px] leading-6 text-text hover:underline hover:underline-offset-4">
               {title}
             </Link>
-            {bot ? <Badge tone="primary">Official</Badge> : null}
+            {bot ? <Badge tone="primary">Official</Badge> : <AccountTag label={leader?.label} size="xs" />}
           </div>
           <p className="line-clamp-2 text-[12.5px] leading-[18px] text-text-2">{subtitle ?? (bot ? "Public Autopilot rules on attention perps" : "Attention perps and Up/Down series on Tredio")}</p>
         </div>

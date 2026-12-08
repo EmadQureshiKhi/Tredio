@@ -3,7 +3,7 @@ import { Bot, Check, Copy, Link2, Megaphone, PenLine, UserRound } from "lucide-r
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Avatar } from "@/components/shell/AppShell";
-import { Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Segmented, Skeleton, HeroArt } from "@/components/ui";
+import { AccountTag, Badge, Button, ButtonLink, Card, cn, Empty, ErrorNote, ExplorerLink, Segmented, Skeleton, HeroArt } from "@/components/ui";
 import { useAccount } from "@/lib/account/AccountProvider";
 import { ApiError } from "@/lib/api";
 import { explorerAddress } from "@/lib/config";
@@ -79,7 +79,7 @@ function Caller({ data }: { data: CallerData }) {
               <h1 className="truncate font-display text-[30px] leading-[1.1] text-text sm:text-[36px]" data-testid="caller-name">
                 {name}
               </h1>
-              {mine ? <Badge tone="primary">You</Badge> : null}
+              {mine ? <Badge tone="primary">You</Badge> : <AccountTag label={caller.label} />}
             </div>
             {caller.bio ? <p className="mt-2 max-w-xl break-words text-[14.5px] leading-[22px] text-text-2">{caller.bio}</p> : null}
             <div className="mt-3 flex flex-wrap items-center gap-2">

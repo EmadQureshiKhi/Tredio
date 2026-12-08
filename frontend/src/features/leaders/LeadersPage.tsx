@@ -127,7 +127,7 @@ function CallerLine({ c, rank, mine }: { c: CallerRow; rank: number | null; mine
         <span className="min-w-0">
           <span className="flex items-center gap-1.5">
             <span className="truncate font-strong text-[14px] text-text">{c.handle ? `@${c.handle}` : shortAddress(c.address)}</span>
-            {mine ? <Badge tone="primary">You</Badge> : null}
+            {mine ? <Badge tone="primary">You</Badge> : <AccountTag label={c.label} size="xs" />}
           </span>
           <span className="block truncate text-[12px] text-text-3 md:hidden">
             {resolved ? `${Math.round(c.hitRate * 100)}% of ${resolved} · score ${(c.score * 100).toFixed(1)}` : "No calls resolved yet"} · {c.open} open
@@ -207,7 +207,7 @@ function TraderLine({ account, caller }: { account: string; caller: CallerRow | 
           <span className="min-w-0">
             <span className="flex items-center gap-1.5">
               <span className="truncate font-strong text-[14px] text-text">{name}</span>
-              {bot ? <Badge tone="primary">Official</Badge> : null}
+              {bot ? <Badge tone="primary">Official</Badge> : <AccountTag label={caller?.label} size="xs" />}
             </span>
             <span className="block truncate text-[12px] text-text-3 md:hidden">{s ? `${s.trades} trades · ${s.trades ? `${Math.round(s.winRate * 100)}% wins` : "no closes yet"} · ${perf.data!.followers} following` : "Loading"}</span>
           </span>
