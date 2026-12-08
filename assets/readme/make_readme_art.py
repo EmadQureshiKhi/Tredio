@@ -1027,6 +1027,8 @@ def trust() -> Figure:
         Item("pnpm recompute", "every live index from the published readings, equal to what was signed", mono=True),
         Item("pnpm verify:enclave", "Google's attestation: the hardware, the image digest, its key in the signer set", mono=True),
         Item("pnpm verify --chain-only", "build hashes, the signer set, the multisig, and that the vault covers what it owes", mono=True),
+        Item("pnpm claims", "every claim in JUDGES.md: its files, tests and devnet transactions exist", mono=True),
+        Item("pnpm judge", "every keyless check with timings, tests included, leaving the working tree as it was", mono=True),
     ])
     return Figure(
         "Trust",

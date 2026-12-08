@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet"><img src="https://img.shields.io/badge/Solana-devnet-2B6BC0?style=flat-square&logo=solana&logoColor=white" alt="Solana devnet"></a>
+  <a href="https://explorer.solana.com/address/HLQE2bR9SvDDbk3UeksqdZkAUdVbt3CttV6ycWdeGRhN?cluster=devnet"><img src="https://img.shields.io/badge/Solana-devnet-2B6BC0?style=flat-square" alt="Solana devnet"></a>
   <a href="programs"><img src="https://img.shields.io/badge/Anchor-1.2.2-101417?style=flat-square" alt="Anchor 1.2.2"></a>
   <a href="proofs/README.md"><img src="https://img.shields.io/badge/Lean_4-20_theorems-9C93E8?style=flat-square" alt="Lean 4: 20 theorems"></a>
   <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/badge/tests-LiteSVM_%C2%B7_fuzzing_%C2%B7_Lean-2B6BC0?style=flat-square" alt="Tests: LiteSVM, fuzzing, Lean"></a>
@@ -79,7 +79,7 @@ Five minutes in the app, then one command for the checks.
 | 1. Sign in | [app.tredio.bid](https://app.tredio.bid) | Connect Solflare (or another Solana wallet), or use a passkey. One approval opens your trading account and a week-long session key; Tredio's sponsor pays the fees, so you never need SOL. |
 | 2. Trade | Deposit page, then any trend | Draw test USDC, open a trend, and buy Up or open a perp. Your session key signs the trade, within limits the program enforces, with no second prompt. |
 | 3. Look under the hood | [app.tredio.bid/status](https://app.tredio.bid/status) | The oracle's signer set, the enclave signer's attestation, the last report and the service fleet. |
-| 4. Trade from a link | `app.tredio.bid/blink/<trend>` | Every live trend is a Blink: one transaction your own wallet signs opens an account, draws test USDC and trades. |
+| 4. Trade from a link | `app.tredio.bid/blink/<trend>` | Every live trend is a Blink: one transaction your own wallet signs and pays for (it needs a little devnet SOL) opens an account, draws test USDC and trades. |
 | 5. Check it all | Your terminal | `pnpm install && pnpm judge` runs every keyless check against devnet, with a pass or fail line and timings. |
 
 [JUDGES.md](JUDGES.md) maps every claim to its files, tests and devnet transactions.
@@ -219,7 +219,7 @@ bun scripts/squads.ts status   # the multisig, its members and threshold, and wh
 
 | Check | Needs | Reads |
 | --- | --- | --- |
-| `pnpm judge`, `pnpm claims`, `pnpm verify --chain-only`, `pnpm audit:index`, `pnpm recompute`, `pnpm verify:enclave` | Node, pnpm and Bun; no key | Tredio's read-only RPC relay, with Solana's public endpoint as the fallback |
+| `pnpm judge`, `pnpm claims`, `pnpm verify --chain-only`, `pnpm audit:index`, `pnpm recompute`, `pnpm verify:enclave` | No key | Tredio's read-only RPC relay, with Solana's public endpoint as the fallback |
 | The same with `--direct` | The same | Only Solana's public endpoint, so nothing depends on a Tredio server (slower: roughly 3 to 4 minutes for `pnpm judge --quick` instead of about 30 seconds) |
 | The same with `HELIUS_API_KEYS` or `SOLANA_RPC_URLS` | Your own RPC keys | Your providers |
 
